@@ -134,6 +134,16 @@
   const resultsContent = document.getElementById("results-content");
   const corpusInput = document.getElementById("corpus_inr");
   const corpusHint = document.getElementById("corpus_hint");
+  const incomeInput = document.getElementById("expected_monthly_income_inr");
+  const incomeHint = document.getElementById("income_hint");
+  const incomeRealisticNote = document.getElementById("income_realistic_note");
+  const horizonInput = document.getElementById("horizon_months");
+  const horizonHint = document.getElementById("horizon_hint");
+  const btnPurposeIncome = document.getElementById("btn-purpose-income");
+  const btnPurposeGrowth = document.getElementById("btn-purpose-growth");
+  const monthlyIncomeBox = document.getElementById("monthly-income-box");
+  const growthModeNote = document.getElementById("growth-mode-note");
+  let lumpPurpose = "income";
 
   function formatIndianWords(num) {
     const n = Number(num) || 0;
@@ -142,23 +152,56 @@
     return formatINR(n);
   }
 
-  if (corpusInput && corpusHint) {
-    corpusInput.addEventListener("input", () => {
-      corpusHint.textContent = formatIndianWords(corpusInput.value);
-    });
+  function updateLumpHints() {
+    const corpus = Number((corpusInput && corpusInput.value) || 0);
+    const inc = Number((incomeInput && incomeInput.value) || 0);
+    const months = Number((horizonInput && horizonInput.value) || 36);
+    const estMaxMonthly = Math.round(corpus * 0.006); // ~7.2% p.a. indicative monthly interest
+
+    if (corpusHint) corpusHint.textContent = formatIndianWords(corpus);
+    if (horizonHint) horizonHint.textContent = `${months} months (${(months / 12).toFixed(1)} Years)`;
+    if (incomeHint) {
+      incomeHint.textContent = `${formatINR(inc)}/mo`;
+      incomeHint.classList.toggle("warn", inc > estMaxMonthly && estMaxMonthly > 0);
+    }
+    if (incomeRealisticNote) {
+      if (inc > estMaxMonthly && estMaxMonthly > 0) {
+        incomeRealisticNote.textContent = `Note: Pure FD interest on ${formatIndianWords(corpus)} is ~${formatINR(estMaxMonthly)}/mo; higher payout needs principal drawdown.`;
+      } else {
+        incomeRealisticNote.textContent = `Realistic pure FD interest on ${formatIndianWords(corpus)}: up to ~${formatINR(estMaxMonthly)}/mo`;
+      }
+    }
   }
+
+  function setLumpPurpose(purpose) {
+    lumpPurpose = purpose === "growth" ? "growth" : "income";
+    if (btnPurposeIncome) btnPurposeIncome.classList.toggle("active", lumpPurpose === "income");
+    if (btnPurposeGrowth) btnPurposeGrowth.classList.toggle("active", lumpPurpose === "growth");
+    if (monthlyIncomeBox) monthlyIncomeBox.classList.toggle("hidden", lumpPurpose === "growth");
+    if (growthModeNote) growthModeNote.classList.toggle("hidden", lumpPurpose === "income");
+    if (lumpPurpose === "income" && incomeInput && Number(incomeInput.value) <= 0) {
+      const corpus = Number((corpusInput && corpusInput.value) || 1000000);
+      incomeInput.value = Math.max(500, Math.round((corpus * 0.0055) / 500) * 500);
+    }
+    updateLumpHints();
+  }
+
+  if (btnPurposeIncome) btnPurposeIncome.addEventListener("click", () => setLumpPurpose("income"));
+  if (btnPurposeGrowth) btnPurposeGrowth.addEventListener("click", () => setLumpPurpose("growth"));
+  if (corpusInput) corpusInput.addEventListener("input", updateLumpHints);
+  if (incomeInput) incomeInput.addEventListener("input", updateLumpHints);
+  if (horizonInput) horizonInput.addEventListener("input", updateLumpHints);
 
   document.querySelectorAll(".amt-chip").forEach((btn) => {
     btn.addEventListener("click", () => {
       const target = document.getElementById(btn.dataset.target);
       if (target) {
         target.value = btn.dataset.val;
-        if (btn.dataset.target === "corpus_inr" && corpusHint) {
-          corpusHint.textContent = formatIndianWords(btn.dataset.val);
-        }
+        updateLumpHints();
       }
     });
   });
+  updateLumpHints();
 
   // Mode Tabs
   const tabLump = document.getElementById("tab-lump");
@@ -483,7 +526,7 @@
       const selectedBanks = Array.from(lumpForm.querySelectorAll('input[name="lump_banks"]:checked')).map((el) => el.value);
       const payload = {
         corpus_inr: Number(document.getElementById("corpus_inr").value),
-        expected_monthly_income_inr: Number(document.getElementById("expected_monthly_income_inr").value || 0),
+        expected_monthly_income_inr: lumpPurpose === "growth" ? 0 : Number(document.getElementById("expected_monthly_income_inr").value || 0),
         horizon_months: Number(document.getElementById("horizon_months").value),
         tax_slab_pct: Number(document.getElementById("lump_tax_slab").value),
         policy_stance: document.getElementById("lump_policy").value,
@@ -551,15 +594,15 @@
   function syncFormFromParsed(mode, input) {
     if (!input) return;
     if (mode === "lump_sum") {
-      if (corpusInput) {
-        corpusInput.value = input.corpus_inr;
-        if (corpusHint) corpusHint.textContent = formatIndianWords(input.corpus_inr);
-      }
-      document.getElementById("expected_monthly_income_inr").value = input.expected_monthly_income_inr || 0;
-      document.getElementById("horizon_months").value = input.horizon_months || 36;
+      if (corpusInput) corpusInput.value = input.corpus_inr;
+      const incVal = Number(input.expected_monthly_income_inr || 0);
+      if (incomeInput) incomeInput.value = incVal;
+      setLumpPurpose(incVal > 0 ? "income" : "growth");
+      if (horizonInput) horizonInput.value = input.horizon_months || 36;
       document.getElementById("lump_tax_slab").value = String(input.tax_slab_pct ?? 20);
       document.getElementById("lump_senior").checked = Boolean(input.senior_citizen);
       document.getElementById("lump_reinvest").checked = Boolean(input.reinvest_interest);
+      updateLumpHints();
     } else if (mode === "monthly_goals") {
       document.getElementById("monthly_savings_inr").value = input.monthly_savings_inr;
       document.getElementById("annual_step_up_pct").value = input.annual_step_up_pct;

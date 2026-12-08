@@ -28,7 +28,7 @@ A zero-dependency, security-hardened Python 3.13 + SQLite + responsive HTML/CSS/
 
 ### 2. Start in 1 Click or Enter Your Own Numbers
 - **Fastest Start:** Click one of the three starter cards (*Earn Monthly Income from ₹10L*, *Save Monthly for Travel & Jewellery*, or *Safe PSU Monthly Income (₹15L)*) — or type your own sentence in the **"Ask in plain language"** box.
-- **Mode A (Lump-Sum Income & Safety Ladder):** Enter your lump sum (or tap `₹2L`, `₹5L`, `₹10L`, `₹25L`), monthly income needed (`0` for pure compounding), and duration in months.
+- **Mode A (Lump-Sum Income & Safety Ladder):** Enter your lump sum (or tap `₹2L`, `₹5L`, `₹10L`, `₹25L`), toggle between **Monthly Income** (with live realistic FD interest guide) and **Grow My Money** (full quarterly compounding), and pick your duration (`1 Yr`–`5 Yrs` quick chips).
 - **Mode B (Monthly Savings + Increment Goals):** Enter your monthly savings (or tap `₹15k`–`₹75k`), expected annual raise `%`, and add recurring goals like *Travel every 1Y* or *Jewellery every 3Y*.
 - **Optional Settings Panel:** Expand **"Optional: Choose Specific Banks, Tax Bracket, Senior Citizen & RBI Outlook"** to customize tax slab (`0%`–`30%`), Senior Citizen (`60+`) status, RBI interest rate trend, bank tiers, or specific banks.
 

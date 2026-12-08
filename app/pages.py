@@ -59,7 +59,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=3" />
+  <link rel="stylesheet" href="/static/styles.css?v=4" />
 </head>
 <body data-page="{escape_html(path)}">
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -142,8 +142,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
     </div>
   </div>
 
-  <script src="/static/i18n.js?v=3" defer></script>
-  <script src="/static/app.js?v=3" defer></script>
+  <script src="/static/i18n.js?v=4" defer></script>
+  <script src="/static/app.js?v=4" defer></script>
 </body>
 </html>"""
 
@@ -256,10 +256,13 @@ def render_home_page(csrf_token: str) -> str:
         <!-- Mode A Form -->
         <form id="lump-form" class="mode-form" novalidate>
           <div class="form-field">
-            <label for="corpus_inr" data-i18n="lbl_corpus">Total Lump-Sum Amount to Invest (₹)</label>
+            <div class="label-with-hint">
+              <label for="corpus_inr" data-i18n="lbl_corpus">1. How much do you want to invest? (₹)</label>
+              <span class="hint-badge" id="corpus_hint">₹10,00,000 (10.00 Lakhs)</span>
+            </div>
             <input id="corpus_inr" name="corpus_inr" type="number" min="5000" max="100000000" step="1000" value="1000000" required />
             <div class="amt-row">
-              <small class="hint" id="corpus_hint">₹10,00,000 (10.00 Lakhs)</small>
+              <span class="muted quick-lbl" data-i18n="lbl_quick_pick">Quick pick:</span>
               <div class="amt-chips">
                 <button type="button" class="chip amt-chip" data-target="corpus_inr" data-val="200000">₹2L</button>
                 <button type="button" class="chip amt-chip" data-target="corpus_inr" data-val="500000">₹5L</button>
@@ -269,17 +272,58 @@ def render_home_page(csrf_token: str) -> str:
             </div>
             <span class="field-error" data-err="corpus_inr"></span>
           </div>
-          <div class="form-grid">
-            <div class="form-field">
-              <label for="expected_monthly_income_inr" data-i18n="lbl_expected_income">Monthly Income Needed (₹, 0 = Pure Growth)</label>
-              <input id="expected_monthly_income_inr" name="expected_monthly_income_inr" type="number" min="0" max="10000000" step="500" value="5500" />
-              <span class="field-error" data-err="expected_monthly_income_inr"></span>
+
+          <div class="form-field">
+            <label data-i18n="lbl_lump_goal">2. What do you want from this money?</label>
+            <div class="purpose-toggle" role="radiogroup" aria-label="Lump sum goal">
+              <button type="button" id="btn-purpose-income" class="purpose-btn active" data-purpose="income">
+                <strong data-i18n="purpose_income_t">Monthly Income</strong>
+                <span data-i18n="purpose_income_s">Fixed payout every month</span>
+              </button>
+              <button type="button" id="btn-purpose-growth" class="purpose-btn" data-purpose="growth">
+                <strong data-i18n="purpose_growth_t">Grow My Money</strong>
+                <span data-i18n="purpose_growth_s">Reinvest all interest for max returns</span>
+              </button>
             </div>
-            <div class="form-field">
-              <label for="horizon_months" data-i18n="lbl_horizon">Investment Horizon (Months)</label>
-              <input id="horizon_months" name="horizon_months" type="number" min="6" max="120" value="36" required />
-              <span class="field-error" data-err="horizon_months"></span>
+          </div>
+
+          <div id="monthly-income-box" class="form-field">
+            <div class="label-with-hint">
+              <label for="expected_monthly_income_inr" data-i18n="lbl_expected_income">Target Monthly Income (₹/month)</label>
+              <span class="hint-badge" id="income_hint">₹5,500/mo</span>
             </div>
+            <input id="expected_monthly_income_inr" name="expected_monthly_income_inr" type="number" min="0" max="10000000" step="500" value="5500" />
+            <div class="amt-row">
+              <span class="muted quick-lbl" id="income_realistic_note">Realistic pure interest on ₹10.00 Lakhs: up to ~₹6,000/mo</span>
+              <div class="amt-chips">
+                <button type="button" class="chip amt-chip" data-target="expected_monthly_income_inr" data-val="3000">₹3k</button>
+                <button type="button" class="chip amt-chip" data-target="expected_monthly_income_inr" data-val="5500">₹5.5k</button>
+                <button type="button" class="chip amt-chip" data-target="expected_monthly_income_inr" data-val="10000">₹10k</button>
+              </div>
+            </div>
+            <span class="field-error" data-err="expected_monthly_income_inr"></span>
+          </div>
+
+          <div id="growth-mode-note" class="info-box hidden" data-i18n="growth_mode_note">
+            All interest compounds quarterly inside your FDs so you get maximum wealth at maturity (no monthly withdrawal).
+          </div>
+
+          <div class="form-field">
+            <div class="label-with-hint">
+              <label for="horizon_months" data-i18n="lbl_horizon">3. For how long? (Duration in Months)</label>
+              <span class="hint-badge" id="horizon_hint">36 months (3.0 Years)</span>
+            </div>
+            <input id="horizon_months" name="horizon_months" type="number" min="6" max="120" value="36" required />
+            <div class="amt-row">
+              <span class="muted quick-lbl" data-i18n="lbl_quick_pick">Quick pick:</span>
+              <div class="amt-chips">
+                <button type="button" class="chip amt-chip" data-target="horizon_months" data-val="12">1 Yr</button>
+                <button type="button" class="chip amt-chip" data-target="horizon_months" data-val="24">2 Yrs</button>
+                <button type="button" class="chip amt-chip" data-target="horizon_months" data-val="36">3 Yrs</button>
+                <button type="button" class="chip amt-chip" data-target="horizon_months" data-val="60">5 Yrs</button>
+              </div>
+            </div>
+            <span class="field-error" data-err="horizon_months"></span>
           </div>
 
           <details class="adv-settings">
