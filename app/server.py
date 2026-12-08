@@ -49,6 +49,7 @@ from app.db import (
     save_plan_interaction,
     save_rate_alert,
     set_analytics_consent,
+    superadmin_activity_dashboard,
 )
 from app.math_engine import plan_lump_sum_strategy, plan_monthly_goals_strategy
 from app.pages import (
@@ -329,6 +330,13 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             payload["admin_invite_code"] = ADMIN_INVITE_CODE
             self._send_json(200, payload, sid, is_new)
             return
+        if path == "/api/superadmin/dashboard":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user or current_user["role"] != "SUPERADMIN":
+                self._send_json(403, {"error": "SuperAdmin role required."}, sid, is_new)
+                return
+            self._send_json(200, superadmin_activity_dashboard(db_path=self.db_path), sid, is_new)
+            return
 
         # Custom 404 for unknown routes
         self._send_html(404, render_404_page(csrf, path), sid, is_new)
@@ -557,8 +565,13 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/auth/logout":
-            detach_user_from_session(sid, db_path=self.db_path)
-            self._send_json(200, {"logged_out": True}, sid, is_new)
+            new_guest_sid = detach_user_from_session(sid, db_path=self.db_path)
+            self._send_json(
+                200,
+                {"logged_out": True, "csrf_token": generate_csrf_token(new_guest_sid)},
+                new_guest_sid,
+                True,
+            )
             return
 
         if path == "/api/portfolio":

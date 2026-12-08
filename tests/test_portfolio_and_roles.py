@@ -139,12 +139,13 @@ class TestPortfolioAndRoles(unittest.TestCase):
         st_ulist_forbidden, _ = self._get("/api/admin/users")
         self.assertEqual(st_ulist_forbidden, 403)
 
-        # Logout and verify FIRST-USER bootstrap creates SUPERADMIN without an invite code
-        self._post("/api/auth/logout", {}, rotated_csrf)
+        # Logout rotates session & CSRF token; verify FIRST-USER bootstrap creates SUPERADMIN without invite code
+        _, lo1 = self._post("/api/auth/logout", {}, rotated_csrf)
+        guest_csrf = lo1["csrf_token"]
         st_super, super_body = self._post(
             "/api/auth/register",
             {"username": "super_owner", "display_name": "Super Owner", "role": "SUPERADMIN", "password": "super123"},
-            rotated_csrf,
+            guest_csrf,
         )
         self.assertEqual(st_super, 201)
         self.assertEqual(super_body["user"]["role"], "SUPERADMIN")
@@ -154,17 +155,18 @@ class TestPortfolioAndRoles(unittest.TestCase):
         self.assertTrue(sess_after_boot["has_admin"])
 
         # After bootstrap, secondary ADMIN without invite code & public SUPERADMIN fail (422)
-        self._post("/api/auth/logout", {}, super_csrf)
+        _, lo2 = self._post("/api/auth/logout", {}, super_csrf)
+        guest_csrf2 = lo2["csrf_token"]
         st_no_code, _ = self._post(
             "/api/auth/register",
             {"username": "bad_admin", "display_name": "Bad Admin", "role": "ADMIN", "password": "admin123"},
-            super_csrf,
+            guest_csrf2,
         )
         self.assertEqual(st_no_code, 422)
         st_dup_super, _ = self._post(
             "/api/auth/register",
             {"username": "bad_super", "display_name": "Bad Super", "role": "SUPERADMIN", "password": "admin123"},
-            super_csrf,
+            guest_csrf2,
         )
         self.assertEqual(st_dup_super, 422)
 
@@ -178,7 +180,7 @@ class TestPortfolioAndRoles(unittest.TestCase):
                 "admin_invite_code": ADMIN_INVITE_CODE,
                 "password": "admin123",
             },
-            super_csrf,
+            guest_csrf2,
         )
         self.assertEqual(st_admin, 201)
         admin_csrf = admin_body["csrf_token"]
@@ -215,6 +217,103 @@ class TestPortfolioAndRoles(unittest.TestCase):
         # Purge dormant guest sessions
         st_purge, _ = self._post("/api/admin/users/purge-dormant", {}, admin_csrf)
         self.assertEqual(st_purge, 200)
+
+    def test_logged_in_user_planner_persistence_and_superadmin_dashboard(self) -> None:
+        _, sess0 = self._get("/api/session")
+        csrf0 = sess0["csrf_token"]
+
+        # Register USER, create a plan, rate alert & feedback preference
+        st_reg, reg_body = self._post(
+            "/api/auth/register",
+            {"username": "alice_saver", "display_name": "Alice Saver", "role": "USER", "password": "Alice1234"},
+            csrf0,
+        )
+        self.assertEqual(st_reg, 201)
+        user_csrf = reg_body["csrf_token"]
+
+        st_plan, plan_body = self._post(
+            "/api/plan/natural",
+            {"prompt": "I have 10 lakh and need constant monthly income for 3 years"},
+            user_csrf,
+        )
+        self.assertEqual(st_plan, 200)
+        strat_id = plan_body["strategy"]["strategy_id"]
+
+        st_alert, _ = self._post(
+            "/api/alerts", {"bank_id": "sbi", "direction": "ABOVE_OR_EQUAL", "target_rate": 7.5}, user_csrf
+        )
+        self.assertEqual(st_alert, 201)
+
+        st_fb, _ = self._post(
+            "/api/feedback",
+            {"strategy_id": strat_id, "rating": "adjust", "reason_tag": "prefer_psu", "comment": "Prefer PSU"},
+            user_csrf,
+        )
+        self.assertEqual(st_fb, 201)
+
+        # Logout isolates back to clean guest session
+        st_out, out_body = self._post("/api/auth/logout", {}, user_csrf)
+        self.assertEqual(st_out, 200)
+        _, guest_sess = self._get("/api/session")
+        self.assertIsNone(guest_sess["current_user"])
+        self.assertEqual(len(guest_sess["history"]), 0)
+        self.assertEqual(len(guest_sess["alerts"]), 0)
+        self.assertEqual(guest_sess["preferences"]["preferred_bank_tiers"], ["PSU", "PRIVATE", "SFB"])
+
+        # Simulate completely brand-new browser session & login again -> data must restore
+        self.cookies.clear()
+        _, fresh_sess = self._get("/api/session")
+        st_in, in_body = self._post(
+            "/api/auth/login",
+            {"username": "alice_saver", "password": "Alice1234"},
+            fresh_sess["csrf_token"],
+        )
+        self.assertEqual(st_in, 200)
+        _, restored = self._get("/api/session")
+        self.assertEqual(restored["current_user"]["username"], "alice_saver")
+        self.assertEqual(len(restored["history"]), 1)
+        self.assertEqual(len(restored["alerts"]), 1)
+        self.assertEqual(restored["preferences"]["preferred_bank_tiers"], ["PSU", "PRIVATE"])
+        self.assertEqual(len(restored["feedback_history"]), 1)
+
+        # Logout alice, bootstrap SUPERADMIN, verify SUPERADMIN dashboard vs ADMIN 403
+        self._post("/api/auth/logout", {}, in_body["csrf_token"])
+        self.cookies.clear()
+        _, s_fresh = self._get("/api/session")
+        st_sup, sup_body = self._post(
+            "/api/auth/register",
+            {"username": "super_boss", "display_name": "Super Boss", "role": "SUPERADMIN", "password": "Super1234"},
+            s_fresh["csrf_token"],
+        )
+        self.assertEqual(st_sup, 201)
+
+        st_dash, dash = self._get("/api/superadmin/dashboard")
+        self.assertEqual(st_dash, 200)
+        self.assertGreaterEqual(dash["summary"]["total_plans"], 1)
+        alice_stats = next(u for u in dash["per_user_activity"] if u["username"] == "alice_saver")
+        self.assertEqual(alice_stats["plans_count"], 1)
+        self.assertEqual(alice_stats["alerts_count"], 1)
+        self.assertEqual(alice_stats["feedback_count"], 1)
+        self.assertGreater(len(dash["recent_activities"]), 0)
+
+        # Logout super_boss and verify regular ADMIN gets 403 on superadmin dashboard
+        self._post("/api/auth/logout", {}, sup_body["csrf_token"])
+        self.cookies.clear()
+        _, s_adm = self._get("/api/session")
+        st_reg_adm, _ = self._post(
+            "/api/auth/register",
+            {
+                "username": "regular_admin",
+                "display_name": "Regular Admin",
+                "role": "ADMIN",
+                "admin_invite_code": ADMIN_INVITE_CODE,
+                "password": "Admin1234",
+            },
+            s_adm["csrf_token"],
+        )
+        self.assertEqual(st_reg_adm, 201)
+        st_adm_dash, _ = self._get("/api/superadmin/dashboard")
+        self.assertEqual(st_adm_dash, 403)
 
     def test_auth_bruteforce_rate_limit_and_sql_injection_safety(self) -> None:
         _, sess = self._get("/api/session")

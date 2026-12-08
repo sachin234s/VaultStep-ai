@@ -554,3 +554,64 @@ input:focus, select:focus, textarea:focus { outline: 2px solid #10b981; border-c
   .goal-row { grid-template-columns: 1fr; }
   .bar-row { grid-template-columns: 56px 1fr 84px; }
 }
+
+/* Persistent Top-Left Identity Bar & SuperAdmin Dashboard */
+.top-identity-bar {
+  background: #090e1a;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 0.82rem;
+  color: #e2e8f0;
+}
+.top-identity-inner {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 6px 20px;
+  flex-wrap: wrap;
+}
+.global-user-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.global-user-bar a { color: #6ee7b7; text-decoration: none; font-weight: 600; }
+.global-user-bar a:hover { text-decoration: underline; }
+.user-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.user-dot.auth { background: #22c55e; box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.25); }
+.user-dot.guest { background: #94a3b8; }
+.top-handle { color: #94a3b8; font-size: 0.78rem; }
+.top-role-badge {
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+  border: 1px solid rgba(110, 231, 183, 0.35);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.btn-topbar {
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 6px;
+  padding: 2px 10px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-topbar:hover { background: rgba(248, 113, 113, 0.25); border-color: #fca5a5; color: #fff; }
+.superadmin-sub-heading {
+  margin: 18px 0 8px;
+  font-size: 1rem;
+  color: var(--ink);
+}
+#superadmin-dashboard-panel .kpi-grid { margin-bottom: 14px; }

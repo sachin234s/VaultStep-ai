@@ -115,11 +115,12 @@ VaultStep works seamlessly in **Guest Mode**, or you can create an optional acco
 | **`USER`** | Individual & Family Savers | Syncs existing FDs/RDs across sessions; tracks multiple family holders (`Self`, `Spouse`) separately for DICGC ₹5L caps. |
 | **`SENIOR`** | Senior Citizens (60+ yrs) | Automatically enables Senior Citizen `+0.50%` rates and `₹1,00,000` Section 194A TDS thresholds in the planner. |
 | **`ADMIN`** | Bank Rate Managers | Unlocks **Official Rate Publishing** on `/rates` and the **Admin User & Role Management Console** on `/account` (change user roles, remove accounts, view the secondary-admin invite code, purge dormant guest sessions). Requires an invite code once an Admin exists. |
-| **`SUPERADMIN`** | First-User Owner / Lead Admin | Created by the **very first administrator** with **no invite code required** (bootstrap mode), or promoted by an existing `SUPERADMIN`. Holds all `ADMIN` powers and cannot be demoted or deleted by secondary `ADMIN` users. |
+| **`SUPERADMIN`** | First-User Owner / Lead Admin | Created by the **very first administrator** with **no invite code required** (bootstrap mode), or promoted by an existing `SUPERADMIN`. Unlocks the **SuperAdmin Platform & User Activity Dashboard** (per-user deposits, plans generated, alerts, feedback, and recent platform activity) in addition to all `ADMIN` powers. |
 
-> **First-Time Setup Tip:** If no administrator exists yet, open `/account` and click **Setup First SuperAdmin** (or select `SUPERADMIN` / `ADMIN` in the Role dropdown). No invite code is needed for the first administrator; afterward, you can promote users or copy the secondary-admin invite code directly from the Admin Console.
-
-> If you add deposits as a Guest and then register or sign in during the same session, your guest deposits automatically migrate into your account.
+> **First-Time Setup & Persistent Login:**
+> - **First Admin Setup:** If no administrator exists yet, open `/account` and click **Setup First SuperAdmin** (no invite code needed).
+> - **Persistent Top-Left Bar & Saved State:** Once signed in, your name, `@username`, role badge, and a **Sign Out** button stay visible at the **top left of every tab**. All your generated plans, feedback preferences, rate alerts, and deposits automatically save under your user account (`user:<id>`) and restore whenever you sign back in.
+> - **Guest Migration:** Deposits, plans, and alerts created in Guest Mode during the same session automatically merge into your account when you register or sign in.
 
 ---
 

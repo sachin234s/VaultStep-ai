@@ -60,8 +60,8 @@ All `POST` requests require:
 ### Auth & Session
 - `GET /api/session` — Returns `csrf_token`, `current_user`, `has_admin`, `preferences`, `history`, `alerts`, `maturity_alerts`, `portfolio_summary`, `feedback_history`.
 - `POST /api/auth/register` — Registers `USER`, `SENIOR`, `ADMIN`, or first-user `SUPERADMIN` (no invite code needed when `count_admin_users == 0`; afterward `ADMIN` requires `admin_invite_code` and `SUPERADMIN` requires promotion). Rotates `session_id` and returns updated `csrf_token`. Rate-limited (`8 req/min`).
-- `POST /api/auth/login` — Verifies PBKDF2 password (timing-safe dummy hash on unknown user), rotates `session_id`, migrates guest deposits, returns updated `csrf_token`. Rate-limited (`8 req/min` per IP & per username).
-- `POST /api/auth/logout` — Detaches `user_id` from session.
+- `POST /api/auth/login` — Verifies PBKDF2 password (timing-safe dummy hash on unknown user), rotates `session_id`, restores `user:<id>` planner history/preferences/alerts/deposits and merges guest records, returns updated `csrf_token`. Rate-limited (`8 req/min` per IP & per username).
+- `POST /api/auth/logout` — Parks `user:<id>` records safely under an internal owner anchor session and issues a rotated clean guest `session_id` + `csrf_token`.
 - `POST /api/session/reset` — DPDP Act 2023 erasure for current session & guest deposits.
 
 ### Planning & Feedback
@@ -77,6 +77,7 @@ All `POST` requests require:
 - `POST /api/rates/simulate` — Simulates `delta_bps` (`-200..+200`) and evaluates `ACTIVE` rate alerts.
 - `POST /api/admin/rates/update` — **RBAC Protected (`ADMIN`/`SUPERADMIN`, `403` otherwise)** official rate publisher.
 - `GET /api/admin/users` — **RBAC Protected (`ADMIN`/`SUPERADMIN`)** lists registered users, deposit counts, dormant session counts, and the active `admin_invite_code`.
+- `GET /api/superadmin/dashboard` — **RBAC Protected (`SUPERADMIN` only, `403` otherwise)** returns aggregate platform KPIs, per-user activity breakdown (deposits, plans, alerts, feedback), and recent activity feed.
 - `POST /api/admin/users/role` / `delete` / `purge-dormant` — **RBAC Protected (`ADMIN`/`SUPERADMIN`)** update user roles (only `SUPERADMIN` can assign/modify `SUPERADMIN`), remove dormant/unwanted accounts (with self/superadmin guards), and purge dormant guest sessions.
 - `POST /api/alerts` — Creates `ABOVE_OR_EQUAL` / `BELOW_OR_EQUAL` rate alert.
 

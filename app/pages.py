@@ -83,11 +83,20 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=8" />
+  <link rel="stylesheet" href="/static/styles.css?v=9" />
 </head>
 <body data-page="{escape_html(path)}">
   <a class="skip-link" href="#main-content">Skip to main content</a>
   <header class="site-header">
+    <div class="top-identity-bar">
+      <div class="container top-identity-inner">
+        <div id="global-user-bar" class="global-user-bar">
+          <span class="user-dot guest" aria-hidden="true"></span>
+          <span>Guest Session · <a href="/account">Sign In / Register</a></span>
+        </div>
+        <button id="global-logout-btn" type="button" class="btn-topbar hidden">Sign Out</button>
+      </div>
+    </div>
     <div class="container header-inner">
       <a class="brand" href="/">
         <img src="/favicon-32x32.png" alt="VaultStep emblem showing ascending deposit steps" width="32" height="32" />
@@ -171,7 +180,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </div>
 
   <script src="/static/i18n.js?v=8" defer></script>
-  <script src="/static/app.js?v=8" defer></script>
+  <script src="/static/app.js?v=9" defer></script>
 </body>
 </html>"""
 
@@ -757,6 +766,49 @@ def render_account_page(csrf_token: str) -> str:
           <div id="register-form-error" class="form-alert hidden" role="alert"></div>
           <button type="submit" class="btn btn-secondary btn-block">Create Account &amp; Sign In</button>
         </form>
+      </div>
+    </section>
+
+    <section id="superadmin-dashboard-panel" class="card hidden">
+      <div class="card-header">
+        <div>
+          <h2>SuperAdmin Platform &amp; User Activity Dashboard</h2>
+          <p id="superadmin-dash-sub" class="muted">Loading platform summary &amp; per-user activity...</p>
+        </div>
+        <button id="btn-refresh-superadmin" type="button" class="btn btn-secondary btn-sm">Refresh Activity</button>
+      </div>
+      <div id="superadmin-kpi-grid" class="kpi-grid"></div>
+      <h3 class="superadmin-sub-heading">User-Specific Activity Summary</h3>
+      <div class="table-wrap">
+        <table class="data-table" id="superadmin-activity-table">
+          <thead>
+            <tr>
+              <th>User</th>
+              <th>Role</th>
+              <th>Status</th>
+              <th>Deposits (₹ Total)</th>
+              <th>Plans Run</th>
+              <th>Alerts</th>
+              <th>Feedback</th>
+              <th>Last Activity</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <h3 class="superadmin-sub-heading">Recent Platform Activity</h3>
+      <div class="table-wrap">
+        <table class="data-table" id="superadmin-recent-table">
+          <thead>
+            <tr>
+              <th>Timestamp (UTC)</th>
+              <th>User / Actor</th>
+              <th>Action</th>
+              <th>Summary</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
       </div>
     </section>
 

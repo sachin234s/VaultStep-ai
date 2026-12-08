@@ -75,7 +75,9 @@ Given `monthly_savings`, `annual_step_up_pct`, and $G$ recurring goals $\{(name_
 │                    Browser / Mobile PWA Frontend                        │
 │  • 1-Click Starter Cards + Progressive Disclosure (Mode A & Mode B)     │
 │  • Existing FD/RD Portfolio & Maturity Alerts (/portfolio)              │
+│  • Persistent Top-Left Logged-In Identity & Sign-Out Bar (all tabs)      │
 │  • Optional Account & Role Management (/account: USER/SENIOR/ADMIN/SUPERADMIN)│
+│  • SuperAdmin User Activity & Platform Summary Dashboard (/account)      │
 │  • Multilingual i18n (English | हिन्दी | ಕನ್ನಡ) via static/i18n.js       │
 │  • Rate Matrix & Alert Simulator (/rates) • Session History & Feedback  │
 │  • 20-Point Launch Readiness (404, Meta, OG, Robots, Sitemap, DPDP)     │
@@ -126,6 +128,8 @@ erDiagram
     STRATEGY_RESPONSES ||--o{ USER_FEEDBACK : "receives"
     SESSIONS ||--o{ RATE_ALERTS : "watches"
     USERS ||--o{ USER_DEPOSITS : "owns (owner_key=user:id)"
+    USERS ||--o{ PLANNER_REQUESTS : "owns (owner_key=user:id)"
+    USERS ||--o{ RATE_ALERTS : "owns (owner_key=user:id)"
     SESSIONS ||--o{ USER_DEPOSITS : "owns guest (owner_key=sess:sid)"
 
     USERS {
@@ -179,12 +183,12 @@ erDiagram
 1. `users` — `id`, `username` (UNIQUE), `display_name`, `role` (`USER` / `SENIOR` / `ADMIN` / `SUPERADMIN`), `password_hash` (PBKDF2-HMAC-SHA256), `created_at`
 2. `sessions` — `session_id` (UUID), `user_id` (optional FK), `created_at`, `last_seen_at`, `consent_analytics`
 3. `user_deposits` — `id`, `owner_key` (`user:<id>` or `sess:<sid>`), `holder_name`, `holder_is_senior`, `bank_id`, `bank_name`, `deposit_type` (`FD` / `RD`), `principal_or_monthly_inr`, `interest_rate_pct`, `start_date`, `maturity_date`, `auto_renew`, `notes`, `created_at`
-4. `learned_preferences` — `session_id`, `preferred_bank_tiers` (JSON), `liquidity_weight`, `safety_first`, `split_rd_preference`, `updated_at`
-5. `planner_requests` — `id`, `session_id`, `mode` (`lump_sum` / `monthly_goals` / `natural_language`), `input_payload` (JSON), `created_at`
-6. `strategy_responses` — `id`, `request_id`, `session_id`, `strategy_payload` (JSON), `policy_stance`, `created_at`
-7. `user_feedback` — `id`, `session_id`, `strategy_id`, `widget_area`, `rating` (`helpful` / `adjust`), `reason_tag`, `comment`, `created_at`
+4. `learned_preferences` — `session_id`, `owner_key`, `preferred_bank_tiers` (JSON), `liquidity_weight`, `safety_first`, `split_rd_preference`, `updated_at`
+5. `planner_requests` — `id`, `session_id`, `owner_key`, `mode` (`lump_sum` / `monthly_goals` / `natural_language`), `input_payload` (JSON), `created_at`
+6. `strategy_responses` — `id`, `request_id`, `session_id`, `owner_key`, `strategy_payload` (JSON), `policy_stance`, `created_at`
+7. `user_feedback` — `id`, `session_id`, `owner_key`, `strategy_id`, `widget_area`, `rating` (`helpful` / `adjust`), `reason_tag`, `comment`, `created_at`
 8. `rate_snapshots` — `bank_id`, `bank_name`, `tier`, `tenure_label`, `tenure_months`, `fd_rate`, `senior_fd_rate`, `rd_rate`, `senior_rd_rate`, `updated_at`
-9. `rate_alerts` — `id`, `session_id`, `bank_id`, `target_rate`, `direction`, `channel`, `status`, `triggered_message`, `created_at`
+9. `rate_alerts` — `id`, `session_id`, `owner_key`, `bank_id`, `target_rate`, `direction`, `channel`, `status`, `triggered_message`, `created_at`
 10. `analytics_events` — `id`, `session_id`, `event_name`, `page_path`, `meta_json`, `created_at` (stored only when user accepts analytics in cookie banner)
 
 ---

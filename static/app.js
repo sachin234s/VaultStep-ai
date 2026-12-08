@@ -86,6 +86,41 @@
     });
   }
 
+  // Persistent Top-Left User Identity Bar & Global Sign-Out
+  const globalUserBar = document.getElementById("global-user-bar");
+  const globalLogoutBtn = document.getElementById("global-logout-btn");
+  let onAccountRefreshHook = null;
+
+  function applyGlobalUserBar(sess) {
+    if (!globalUserBar) return;
+    const u = sess && sess.current_user;
+    if (u) {
+      globalUserBar.innerHTML = `<span class="user-dot auth" aria-hidden="true"></span><strong>${esc(u.display_name)}</strong> <span class="top-handle">@${esc(u.username)}</span> <span class="top-role-badge">${esc(u.role)}</span>`;
+      if (globalLogoutBtn) globalLogoutBtn.classList.remove("hidden");
+    } else {
+      globalUserBar.innerHTML = `<span class="user-dot guest" aria-hidden="true"></span><span>Guest Mode · <a href="/account">Sign In / Register</a></span>`;
+      if (globalLogoutBtn) globalLogoutBtn.classList.add("hidden");
+    }
+  }
+
+  if (globalLogoutBtn) {
+    globalLogoutBtn.addEventListener("click", async () => {
+      try {
+        const res = await apiFetch("/api/auth/logout", { method: "POST", body: "{}" });
+        updateCsrfToken(res.csrf_token);
+        if (onAccountRefreshHook) {
+          await onAccountRefreshHook();
+        } else {
+          window.location.reload();
+        }
+      } catch (_) {}
+    });
+  }
+
+  if (globalUserBar && pagePath !== "/account") {
+    apiFetch("/api/session", { method: "GET" }).then(applyGlobalUserBar).catch(() => {});
+  }
+
   // ======================== RATES PAGE LOGIC ========================
   const ratesTable = document.getElementById("rates-table");
   if (ratesTable) {
@@ -294,11 +329,75 @@
     const adminSummary = document.getElementById("admin-guest-summary");
     const adminInviteHint = document.getElementById("admin-invite-hint");
     const adminStatus = document.getElementById("admin-action-status");
+    const superPanel = document.getElementById("superadmin-dashboard-panel");
+    const superDashSub = document.getElementById("superadmin-dash-sub");
+    const superKpiGrid = document.getElementById("superadmin-kpi-grid");
+    const superActivityTbody = document.querySelector("#superadmin-activity-table tbody");
+    const superRecentTbody = document.querySelector("#superadmin-recent-table tbody");
     const regRoleSel = document.getElementById("reg_role");
     const adminCodeBox = document.getElementById("reg_admin_code_box");
     const bootstrapHint = document.getElementById("reg_bootstrap_hint");
     let hasAdmin = false;
     let activeActorRole = null;
+
+    async function loadSuperAdminDashboard() {
+      if (!superPanel) return;
+      try {
+        const dash = await apiFetch("/api/superadmin/dashboard", { method: "GET" });
+        const s = dash.summary;
+        superPanel.classList.remove("hidden");
+        if (superDashSub) {
+          superDashSub.textContent = `Roles: USER (${s.role_counts.USER || 0}) · SENIOR (${s.role_counts.SENIOR || 0}) · ADMIN (${s.role_counts.ADMIN || 0}) · SUPERADMIN (${s.role_counts.SUPERADMIN || 0})`;
+        }
+        if (superKpiGrid) {
+          superKpiGrid.innerHTML = `
+            <div class="kpi"><span class="kpi-label">Registered Users</span><span class="kpi-value">${s.total_users}</span><span class="kpi-sub">Active ${s.active_users} · Dormant ${s.dormant_users} · Guests ${s.guest_sessions_total}</span></div>
+            <div class="kpi"><span class="kpi-label">Tracked Deposits</span><span class="kpi-value">${formatINR(s.total_portfolio_inr)}</span><span class="kpi-sub">${s.total_deposits} FD/RD account(s)</span></div>
+            <div class="kpi"><span class="kpi-label">AI Plans Run</span><span class="kpi-value">${s.total_plans}</span><span class="kpi-sub">Lump-Sum ${s.lump_sum_plans} · Step-Up ${s.monthly_goal_plans}</span></div>
+            <div class="kpi"><span class="kpi-label">Alerts &amp; Feedback</span><span class="kpi-value">${s.total_alerts} Alerts</span><span class="kpi-sub">${s.triggered_alerts} triggered · ${s.total_feedback} feedback (${s.helpful_feedback} helpful)</span></div>
+          `;
+        }
+        if (superActivityTbody) {
+          superActivityTbody.innerHTML = dash.per_user_activity.length
+            ? dash.per_user_activity
+                .map(
+                  (u) => `<tr>
+                    <td><strong>@${esc(u.username)}</strong><div class="muted">${esc(u.display_name)}</div></td>
+                    <td><span class="pill">${esc(u.role)}</span></td>
+                    <td><span class="${u.is_dormant ? "badge-notice" : "badge-active"}">${u.is_dormant ? "Dormant" : "Active"}</span></td>
+                    <td>${u.deposit_count} (${formatINR(u.deposit_total_inr)})</td>
+                    <td>${u.plans_count}</td>
+                    <td>${u.alerts_count}</td>
+                    <td>${u.feedback_count}</td>
+                    <td>${esc(u.last_plan_at || u.last_seen_at || u.created_at || "-")}</td>
+                  </tr>`
+                )
+                .join("")
+            : '<tr><td colspan="8" class="muted">No registered user activity yet.</td></tr>';
+        }
+        if (superRecentTbody) {
+          superRecentTbody.innerHTML = dash.recent_activities.length
+            ? dash.recent_activities
+                .map(
+                  (a) => `<tr>
+                    <td>${esc(a.timestamp)}</td>
+                    <td><strong>${esc(a.actor)}</strong></td>
+                    <td>${esc(a.action)}</td>
+                    <td>${esc(a.detail)}</td>
+                  </tr>`
+                )
+                .join("")
+            : '<tr><td colspan="4" class="muted">No recent platform activity recorded yet.</td></tr>';
+        }
+      } catch (_) {
+        superPanel.classList.add("hidden");
+      }
+    }
+
+    const btnRefreshSuper = document.getElementById("btn-refresh-superadmin");
+    if (btnRefreshSuper) {
+      btnRefreshSuper.addEventListener("click", loadSuperAdminDashboard);
+    }
 
     function syncAdminRegistrationUI() {
       if (!regRoleSel) return;
@@ -382,6 +481,7 @@
             adminStatus.textContent = "Updated user role.";
             adminStatus.classList.remove("hidden");
             renderAdminUsers(res.summary, currentUserId);
+            if (activeActorRole === "SUPERADMIN") await loadSuperAdminDashboard();
           } catch (err) {
             adminStatus.textContent = err.message;
             adminStatus.classList.remove("hidden");
@@ -400,6 +500,7 @@
             adminStatus.textContent = "Deleted user account and associated data.";
             adminStatus.classList.remove("hidden");
             renderAdminUsers(res.summary, currentUserId);
+            if (activeActorRole === "SUPERADMIN") await loadSuperAdminDashboard();
           } catch (err) {
             adminStatus.textContent = err.message;
             adminStatus.classList.remove("hidden");
@@ -428,12 +529,16 @@
           adminStatus.classList.remove("hidden");
         }
         const sess = await apiFetch("/api/session", { method: "GET" });
-        if (sess.current_user) renderAdminUsers(res.summary, sess.current_user.id);
+        if (sess.current_user) {
+          renderAdminUsers(res.summary, sess.current_user.id);
+          if (sess.current_user.role === "SUPERADMIN") await loadSuperAdminDashboard();
+        }
       });
     }
 
     async function refreshAccountStatus() {
       const sess = await apiFetch("/api/session", { method: "GET" });
+      applyGlobalUserBar(sess);
       hasAdmin = Boolean(sess.has_admin);
       activeActorRole = sess.current_user ? sess.current_user.role : null;
       syncAdminRegistrationUI();
@@ -444,21 +549,28 @@
             <div>
               <strong>Signed in as ${esc(u.display_name)} (@${esc(u.username)})</strong>
               <span class="pill">Role: ${esc(u.role)}</span>
-              <div class="muted">Deposits tracked: ${sess.portfolio_summary.total_deposits} • Role permissions active.</div>
+              <div class="muted">Deposits tracked: ${sess.portfolio_summary.total_deposits} • Saved plans: ${(sess.history || []).length} • Rate alerts: ${(sess.alerts || []).length}</div>
             </div>
             <button id="btn-logout" type="button" class="btn btn-secondary btn-sm">Sign Out</button>
           </div>
         `;
         document.getElementById("btn-logout").addEventListener("click", async () => {
-          await apiFetch("/api/auth/logout", { method: "POST", body: "{}" });
+          const lo = await apiFetch("/api/auth/logout", { method: "POST", body: "{}" });
+          updateCsrfToken(lo.csrf_token);
           await refreshAccountStatus();
         });
+        if (u.role === "SUPERADMIN") {
+          await loadSuperAdminDashboard();
+        } else if (superPanel) {
+          superPanel.classList.add("hidden");
+        }
         if (isAdminRole(u.role)) {
           await loadAdminUsers(u.id);
         } else if (adminPanel) {
           adminPanel.classList.add("hidden");
         }
       } else {
+        if (superPanel) superPanel.classList.add("hidden");
         if (!hasAdmin) {
           accountCard.innerHTML = `
             <div class="label-with-hint">
@@ -532,6 +644,7 @@
       }
     });
 
+    onAccountRefreshHook = refreshAccountStatus;
     refreshAccountStatus();
     return;
   }
