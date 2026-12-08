@@ -103,6 +103,13 @@
     }
 
     loadRates();
+    apiFetch("/api/session", { method: "GET" }).then((sess) => {
+      const adminBox = document.getElementById("admin-rate-box");
+      if (adminBox && sess.current_user && sess.current_user.role === "ADMIN") {
+        adminBox.classList.remove("hidden");
+      }
+    }).catch(() => {});
+
     if (tierFilter) {
       tierFilter.addEventListener("change", () => loadRates(tierFilter.value));
     }
@@ -111,16 +118,231 @@
         e.preventDefault();
         const bankId = document.getElementById("sim-bank").value;
         const deltaBps = Number(document.getElementById("sim-delta").value);
-        const res = await apiFetch("/api/rates/simulate", {
+        const sess = await apiFetch("/api/session", { method: "GET" }).catch(() => ({}));
+        const isAdmin = sess.current_user && sess.current_user.role === "ADMIN";
+        const endpoint = isAdmin ? "/api/admin/rates/update" : "/api/rates/simulate";
+        const res = await apiFetch(endpoint, {
           method: "POST",
           body: JSON.stringify({ bank_id: bankId, delta_bps: deltaBps }),
         });
-        const s = res.simulation;
+        const s = res.simulation || res.published;
         simStatus.classList.remove("hidden");
-        simStatus.innerHTML = `<strong>Market Update Applied:</strong> ${esc(s.bank_name)} adjusted by ${s.delta_bps > 0 ? "+" : ""}${s.delta_bps} bps (peak FD now ${Number(s.new_peak_fd_rate).toFixed(2)}%). <strong>${s.alerts_triggered}</strong> session alert(s) triggered.`;
+        simStatus.innerHTML = `<strong>${isAdmin ? "Official Admin Rate Update Published:" : "Market Simulation Applied:"}</strong> ${esc(s.bank_name)} adjusted by ${s.delta_bps > 0 ? "+" : ""}${s.delta_bps} bps (peak FD now ${Number(s.new_peak_fd_rate).toFixed(2)}%). <strong>${s.alerts_triggered}</strong> alert(s) triggered.`;
         await loadRates(tierFilter ? tierFilter.value : "");
       });
     }
+    return;
+  }
+
+  // ======================== PORTFOLIO PAGE LOGIC ========================
+  const portfolioForm = document.getElementById("portfolio-form");
+  if (portfolioForm) {
+    const portList = document.getElementById("portfolio-list");
+    const portKpis = document.getElementById("portfolio-summary-kpis");
+    const portDicgc = document.getElementById("portfolio-dicgc-box");
+    const portAlerts = document.getElementById("portfolio-alerts-banner");
+    const portPolicy = document.getElementById("port-policy-select");
+    const startInput = document.getElementById("dep_start");
+    const matInput = document.getElementById("dep_maturity");
+    if (startInput && !startInput.value) startInput.value = new Date().toISOString().slice(0, 10);
+    if (matInput && !matInput.value) {
+      const dt = new Date();
+      dt.setDate(dt.getDate() + 20);
+      matInput.value = dt.toISOString().slice(0, 10);
+    }
+
+    function renderPortfolio(portfolio) {
+      const s = portfolio.summary;
+      portKpis.innerHTML = `
+        <div class="kpi"><span>Tracked Deposits</span><strong>${s.total_deposits}</strong></div>
+        <div class="kpi"><span>Urgent (≤5 Days) / 1-Mo</span><strong>${s.urgent_5_day_count} urgent • ${s.notice_1_month_count} soon</strong></div>
+        <div class="kpi"><span>Est. Maturity Total</span><strong>${formatINR(s.total_estimated_maturity_inr)}</strong></div>
+      `;
+
+      if (portfolio.maturity_alerts && portfolio.maturity_alerts.length) {
+        portAlerts.classList.remove("hidden");
+        portAlerts.innerHTML = `🔔 <strong>Maturity Action Alerts:</strong><br/>` + portfolio.maturity_alerts.map((a) => `• ${esc(a.message)}`).join("<br/>");
+      } else {
+        portAlerts.classList.add("hidden");
+      }
+
+      if (portfolio.dicgc_warnings && portfolio.dicgc_warnings.length) {
+        portDicgc.innerHTML = `<div class="banner-warn"><strong>DICGC ₹5L Overlap Alert:</strong> ${portfolio.dicgc_warnings.map((w) => esc(w)).join(" | ")}</div>`;
+      } else {
+        portDicgc.innerHTML = s.total_deposits > 0 ? `<div class="banner-ok">All holders &amp; banks are safely within ₹5,00,000 DICGC insurance limits.</div>` : "";
+      }
+
+      if (!portfolio.deposits.length) {
+        portList.innerHTML = `<p class="muted">No existing FDs/RDs added yet. Add one on the left or click "Load Sample Family Deposits" above to preview 5-day &amp; 1-month alerts.</p>`;
+        return;
+      }
+
+      portList.innerHTML = portfolio.deposits
+        .map((d) => {
+          const badgeClass = d.alert_stage === "URGENT_5_DAY" || d.alert_stage === "MATURED"
+            ? "badge-urgent"
+            : d.alert_stage === "NOTICE_1_MONTH"
+            ? "badge-notice"
+            : "badge-active";
+          const badgeLabel = d.days_to_maturity <= 0
+            ? "MATURED"
+            : `${d.days_to_maturity} day(s) left`;
+          const re = d.reinvestment_plan;
+          return `<div class="split-card">
+            <div class="split-card-top">
+              <div>
+                <span class="${badgeClass}">${esc(badgeLabel)}</span>
+                <strong> ${esc(d.holder_name)}${d.holder_is_senior ? " (60+)" : ""} — ${esc(d.bank_name)} (${esc(d.deposit_type)})</strong><br/>
+                <span class="muted">${d.deposit_type === "RD" ? "Monthly: " : "Principal: "}${formatINR(d.principal_or_monthly_inr)} @ ${Number(d.interest_rate_pct).toFixed(2)}% • Matures: ${esc(d.maturity_date)} ${d.auto_renew ? "• Auto-Renew ON" : ""}</span>
+                ${d.notes ? `<div class="muted">Note: ${esc(d.notes)}</div>` : ""}
+              </div>
+              <div class="split-card-metrics">
+                <strong>${formatINR(d.estimated_maturity_inr)}</strong><br/>
+                <span class="muted">Est. Maturity</span>
+              </div>
+            </div>
+            <div class="reinvest-summary">
+              <strong>AI Reinvestment Strategy:</strong> ${esc(re.summary)}
+            </div>
+            <details class="exec-details">
+              <summary>${esc(t("expand_steps"))}</summary>
+              <ul class="exec-steps-list">${re.steps.map((st) => `<li>${esc(st)}</li>`).join("")}</ul>
+            </details>
+            <div class="dep-actions">
+              <button type="button" class="btn btn-secondary btn-sm btn-del-dep" data-dep-id="${d.id}">Remove</button>
+            </div>
+          </div>`;
+        })
+        .join("");
+
+      portList.querySelectorAll(".btn-del-dep").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const res = await apiFetch("/api/portfolio/delete", {
+            method: "POST",
+            body: JSON.stringify({ deposit_id: Number(btn.dataset.depId) }),
+          });
+          renderPortfolio(res.portfolio);
+        });
+      });
+    }
+
+    async function loadPortfolio() {
+      const pol = portPolicy ? portPolicy.value : "RATE_CUT_EXPECTED";
+      const res = await apiFetch(`/api/portfolio?policy=${encodeURIComponent(pol)}&lang=${encodeURIComponent(i18n.getLang())}`, { method: "GET" });
+      renderPortfolio(res.portfolio);
+    }
+
+    portfolioForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById("portfolio-form-error");
+      errBox.classList.add("hidden");
+      portfolioForm.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
+      try {
+        const res = await apiFetch("/api/portfolio", {
+          method: "POST",
+          body: JSON.stringify({
+            holder_name: document.getElementById("dep_holder_name").value,
+            holder_is_senior: document.getElementById("dep_senior").checked,
+            bank_id: document.getElementById("dep_bank_id").value,
+            deposit_type: document.getElementById("dep_type").value,
+            principal_or_monthly_inr: Number(document.getElementById("dep_amount").value),
+            interest_rate_pct: Number(document.getElementById("dep_rate").value),
+            start_date: document.getElementById("dep_start").value,
+            maturity_date: document.getElementById("dep_maturity").value,
+            auto_renew: document.getElementById("dep_auto_renew").checked,
+            notes: document.getElementById("dep_notes").value,
+          }),
+        });
+        renderPortfolio(res.portfolio);
+      } catch (err) {
+        errBox.textContent = err.message || "Check deposit fields.";
+        errBox.classList.remove("hidden");
+        if (err.fieldErrors) {
+          Object.entries(err.fieldErrors).forEach(([f, msg]) => {
+            const sp = portfolioForm.querySelector(`[data-err="${f}"]`);
+            if (sp) sp.textContent = msg;
+          });
+        }
+      }
+    });
+
+    document.getElementById("btn-load-sample-portfolio").addEventListener("click", async () => {
+      const res = await apiFetch("/api/portfolio/sample", { method: "POST", body: "{}" });
+      renderPortfolio(res.portfolio);
+    });
+    if (portPolicy) portPolicy.addEventListener("change", loadPortfolio);
+    window.addEventListener("vs:lang-changed", loadPortfolio);
+    loadPortfolio();
+    return;
+  }
+
+  // ======================== ACCOUNT / ROLE PAGE LOGIC ========================
+  const accountCard = document.getElementById("account-status-card");
+  if (accountCard) {
+    async function refreshAccountStatus() {
+      const sess = await apiFetch("/api/session", { method: "GET" });
+      if (sess.current_user) {
+        const u = sess.current_user;
+        accountCard.innerHTML = `
+          <div class="label-with-hint">
+            <div>
+              <strong>Signed in as ${esc(u.display_name)} (@${esc(u.username)})</strong>
+              <span class="pill">Role: ${esc(u.role)}</span>
+              <div class="muted">Deposits tracked: ${sess.portfolio_summary.total_deposits} • Role permissions active.</div>
+            </div>
+            <button id="btn-logout" type="button" class="btn btn-secondary btn-sm">Sign Out</button>
+          </div>
+        `;
+        document.getElementById("btn-logout").addEventListener("click", async () => {
+          await apiFetch("/api/auth/logout", { method: "POST", body: "{}" });
+          await refreshAccountStatus();
+        });
+      } else {
+        accountCard.innerHTML = `<strong>Guest Session Active</strong><div class="muted">You can plan and track deposits anonymously, or sign in / create an account below to persist deposits across sessions or unlock Senior / Admin roles.</div>`;
+      }
+    }
+
+    document.getElementById("login-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById("login-form-error");
+      errBox.classList.add("hidden");
+      try {
+        await apiFetch("/api/auth/login", {
+          method: "POST",
+          body: JSON.stringify({
+            username: document.getElementById("login_username").value,
+            password: document.getElementById("login_password").value,
+          }),
+        });
+        await refreshAccountStatus();
+      } catch (err) {
+        errBox.textContent = err.message || "Sign in failed.";
+        errBox.classList.remove("hidden");
+      }
+    });
+
+    document.getElementById("register-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById("register-form-error");
+      errBox.classList.add("hidden");
+      try {
+        await apiFetch("/api/auth/register", {
+          method: "POST",
+          body: JSON.stringify({
+            username: document.getElementById("reg_username").value,
+            display_name: document.getElementById("reg_display").value,
+            role: document.getElementById("reg_role").value,
+            password: document.getElementById("reg_password").value,
+          }),
+        });
+        await refreshAccountStatus();
+      } catch (err) {
+        errBox.textContent = err.message || "Registration failed.";
+        errBox.classList.remove("hidden");
+      }
+    });
+
+    refreshAccountStatus();
     return;
   }
 
@@ -353,20 +575,23 @@
     } else {
       const s = strategy.summary;
       const maxCap = Math.max(...strategy.yearly_projection.map((y) => y.monthly_savings_capacity_inr), 1);
+      const allBuckets = strategy.surplus_allocation
+        ? [...strategy.goal_allocations, strategy.surplus_allocation]
+        : strategy.goal_allocations;
       bodyHtml += `
         <div class="kpi-grid">
           <div class="kpi"><span>${esc(t("kpi_goal_rds"))}</span><strong>${formatINR(s.total_monthly_goal_rd_inr)}/mo</strong></div>
-          <div class="kpi"><span>${esc(t("kpi_y1_surplus"))}</span><strong>${s.feasible_year_1 ? "+" + formatINR(s.year1_surplus_inr) : "-" + formatINR(s.year1_shortfall_inr)}</strong></div>
-          <div class="kpi"><span>${esc(t("kpi_5yr_corpus"))}</span><strong>${formatINR(s.projected_5yr_surplus_corpus_inr)}</strong></div>
+          <div class="kpi"><span>${esc(t("kpi_y1_surplus"))}</span><strong>${s.feasible_year_1 ? "+" + formatINR(s.year1_surplus_inr) + "/mo" : "-" + formatINR(s.year1_shortfall_inr) + "/mo"}</strong></div>
+          <div class="kpi"><span>${esc(t("kpi_total_deployed"))}</span><strong>${formatINR(s.total_allocated_monthly_inr ?? s.total_monthly_goal_rd_inr)}/mo</strong></div>
         </div>
         <div class="${s.feasible_year_1 ? "banner-ok" : "banner-warn"}">
           ${s.feasible_year_1
-            ? `Year 1 is feasible! Remaining ${formatINR(s.year1_surplus_inr)}/mo sweeps into a wealth-builder RD at ${esc(strategy.surplus_sweep_bank.bank_name)} (${Number(strategy.surplus_sweep_bank.rd_rate_pct).toFixed(2)}%).`
+            ? `100% of ${formatINR(s.year1_monthly_savings_inr)}/mo deployed: ${formatINR(s.total_monthly_goal_rd_inr)}/mo into Goal RDs + ${formatINR(s.year1_surplus_inr)}/mo into Surplus Wealth RD (5-Yr surplus wealth ~${formatINR(s.projected_5yr_surplus_corpus_inr)}).`
             : `Year-1 Shortfall of ${formatINR(s.year1_shortfall_inr)}/mo detected. ${(strategy.rescue_options || []).map(esc).join(" ")}`}
         </div>
         <h3>${esc(t("goal_alloc_h"))}</h3>
         <div class="split-cards">
-          ${strategy.goal_allocations
+          ${allBuckets
             .map(
               (g) => `<div class="split-card">
                 <div class="split-card-top">
@@ -376,7 +601,7 @@
                   </div>
                   <div class="split-card-metrics">
                     <strong>${formatINR(g.monthly_rd_required_inr)}/mo</strong><br/>
-                    <span class="muted">Target: ${formatINR(g.future_target_inr)} (Today: ${formatINR(g.today_target_inr)})</span>
+                    <span class="muted">${g.goal_name.includes("Surplus") ? "1Y Net Maturity: " + formatINR(g.projected_net_maturity_inr) : "Target: " + formatINR(g.future_target_inr) + " (Today: " + formatINR(g.today_target_inr) + ")"}</span>
                   </div>
                 </div>
                 ${g.execution_steps && g.execution_steps.length
@@ -474,11 +699,21 @@
     const alertStrip = document.getElementById("alert-banner-area");
 
     if (profBox && data.preferences) {
+      const userLine = data.current_user
+        ? `<div class="pill">Signed in: ${esc(data.current_user.display_name)} (${esc(data.current_user.role)})</div><br/>`
+        : `<div class="muted">Guest mode (<a href="/account">Sign in / Switch Role</a>)</div>`;
       profBox.innerHTML = `
+        ${userLine}
         <strong>Learned Preference Profile:</strong><br/>
         <span>${esc(data.preferences.notes_summary)}</span><br/>
         <span class="muted">Community feedback signals logged: ${data.global_feedback_stats.total_feedback}</span>
       `;
+      if (data.current_user && data.current_user.role === "SENIOR") {
+        const ls = document.getElementById("lump_senior");
+        const gs = document.getElementById("goals_senior");
+        if (ls) ls.checked = true;
+        if (gs) gs.checked = true;
+      }
     }
     if (histList) {
       if (!data.history || !data.history.length) {
@@ -506,10 +741,18 @@
         .join("");
     }
     const triggered = (data.alerts || []).filter((a) => a.status === "TRIGGERED");
+    const matAlerts = data.maturity_alerts || [];
     if (alertStrip) {
+      const lines = [];
       if (triggered.length) {
+        lines.push(`🔔 <strong>Rate Alert Triggered:</strong> ${triggered.map((t) => esc(t.triggered_message)).join(" | ")}`);
+      }
+      if (matAlerts.length) {
+        lines.push(`📅 <strong>Deposit Maturity Notice (${matAlerts.length}):</strong> ${matAlerts.slice(0, 2).map((m) => esc(m.message)).join(" | ")} <a href="/portfolio">Open Reinvestment Playbook →</a>`);
+      }
+      if (lines.length) {
         alertStrip.classList.remove("hidden");
-        alertStrip.innerHTML = `🔔 <strong>Rate Alert Triggered:</strong> ${triggered.map((t) => esc(t.triggered_message)).join(" | ")}`;
+        alertStrip.innerHTML = lines.join("<br/>");
       } else {
         alertStrip.classList.add("hidden");
       }

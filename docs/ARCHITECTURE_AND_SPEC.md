@@ -74,58 +74,65 @@ Given `monthly_savings`, `annual_step_up_pct`, and $G$ recurring goals $\{(name_
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                    Browser / Mobile PWA Frontend                        │
 │  • 1-Click Starter Cards + Progressive Disclosure (Mode A & Mode B)     │
-│  • Optional Bank Picker + Quick ₹ Chips + Expandable Booking Steps      │
+│  • Existing FD/RD Portfolio & Maturity Alerts (/portfolio)              │
+│  • Optional Account & Role Management (/account: USER / SENIOR / ADMIN) │
 │  • Multilingual i18n (English | हिन्दी | ಕನ್ನಡ) via static/i18n.js       │
-│  • Rate Matrix & Alert Simulator  • Session History & Feedback Loop     │
+│  • Rate Matrix & Alert Simulator (/rates) • Session History & Feedback  │
 │  • 20-Point Launch Readiness (404, Meta, OG, Robots, Sitemap, DPDP)     │
 └───────────────────────────────┬─────────────────────────────────────────┘
                                 │ HTTPS / Same-Origin Fetch + CSRF Token
 ┌───────────────────────────────▼─────────────────────────────────────────┐
-│             Python HTTP API Server (Security Middleware)                │
+│             Python HTTP API Server (Security & RBAC Middleware)         │
 │  • Signed HttpOnly Session Cookie (HMAC-SHA256) + CSRF Guard            │
+│  • PBKDF2 Auth + Role-Based Access Control (ADMIN rate publishing)      │
 │  • Sliding-Window Rate Limiter  • Strict Schema/Bounds Validator        │
 │  • Security Headers (CSP, X-Frame-Options: DENY, nosniff, Referrer)     │
 └──────┬──────────────────────┬───────────────────────┬───────────────────┘
        │                      │                       │
 ┌──────▼──────────┐  ┌────────▼───────────┐  ┌────────▼──────────────────┐
-│ Deterministic   │  │ NLP, Policy, i18n  │  │ SQLite Persistence Store  │
-│ Math & Strategy │  │ & Feedback Learner │  │ • sessions                │
-│ Solver          │  │ • Goal text parser │  │ • planner_requests        │
-│ • FD / RD math  │  │ • RBI/Tax advisor  │  │ • strategy_responses      │
-│ • Bank filter   │  │ • EN/HI/KN guides  │  │ • rate_snapshots & alerts │
-│ • TDS & DICGC   │  │ • Per-user pref    │  │ • user_feedback & events  │
-│ • Step-up goals │  │   adaptation       │  │                           │
+│ Deterministic   │  │ Portfolio, NLP &   │  │ SQLite Persistence Store  │
+│ Math & Strategy │  │ Feedback Learner   │  │ • users & sessions        │
+│ Solver          │  │ • 5D/1M maturity   │  │ • user_deposits           │
+│ • FD / RD math  │  │   & reinvestment   │  │ • planner_requests        │
+│ • Bank filter   │  │ • Goal text parser │  │ • strategy_responses      │
+│ • TDS & DICGC   │  │ • EN/HI/KN guides  │  │ • rate_snapshots & alerts │
+│ • Step-up goals │  │ • Per-user pref    │  │ • user_feedback & events  │
 └─────────────────┘  └────────────────────┘  └───────────────────────────┘
 ```
 
 ```mermaid
 flowchart LR
-    U["Indian Saver (EN / HI / KN)"] --> UI["Browser UI (Starter Cards / NL Prompt / Mode A & B)"]
-    UI -->|"X-CSRF-Token + Signed Session Cookie"| API["VaultStep Security Middleware"]
+    U["Indian Saver / Senior / Admin (EN / HI / KN)"] --> UI["Browser UI (/ , /portfolio , /rates , /account)"]
+    UI -->|"X-CSRF-Token + Signed Session Cookie"| API["VaultStep Security & RBAC Middleware"]
     API -->|"Validate bounds, tiers, selected_banks, lang"| SOLVER["Deterministic Math Engine (math_engine.py)"]
+    API -->|"Maturity countdowns (5D/1M) & rollover plan"| PORT["Portfolio & Reinvestment Engine (portfolio.py)"]
     API -->|"Parse NL intent & adapt preferences"| AI["NLP & Feedback Learner (ai_layer.py)"]
     SOLVER -->|"Query slabs & policy stance"| RATES["Indian Bank Rates & RBI Policy (rates_policy.py)"]
-    SOLVER -->|"Generate localized walkthrough & <details> steps"| I18N["Localized Action Guides (i18n.py)"]
+    PORT --> RATES
+    SOLVER -->|"Localized walkthrough & <details> steps"| I18N["Localized Action Guides (i18n.py)"]
     API <-->|"Parameterized SQLite WAL"| DB[("SQLite Store (db.py)")]
 ```
 
 ### Core SQLite Tables
-1. `sessions` — `session_id` (UUID), `created_at`, `last_seen_at`, `consent_analytics`
-2. `learned_preferences` — `session_id`, `preferred_bank_tiers` (JSON), `liquidity_weight`, `safety_first`, `split_rd_preference`, `updated_at`
-3. `planner_requests` — `id`, `session_id`, `mode` (`lump_sum` / `monthly_goals` / `natural_language`), `input_payload` (JSON), `created_at`
-4. `strategy_responses` — `id`, `request_id`, `session_id`, `strategy_payload` (JSON), `policy_stance`, `created_at`
-5. `user_feedback` — `id`, `session_id`, `strategy_id`, `widget_area`, `rating` (`helpful` / `adjust`), `reason_tag`, `comment`, `created_at`
-6. `rate_snapshots` — `bank_id`, `bank_name`, `tier`, `tenure_label`, `tenure_months`, `fd_rate`, `senior_fd_rate`, `rd_rate`, `senior_rd_rate`, `updated_at`
-7. `rate_alerts` — `id`, `session_id`, `bank_id`, `target_rate`, `direction`, `channel`, `status`, `triggered_message`, `created_at`
-8. `analytics_events` — `id`, `session_id`, `event_name`, `page_path`, `meta_json`, `created_at` (stored only when user accepts analytics in cookie banner)
+1. `users` — `id`, `username` (UNIQUE), `display_name`, `role` (`USER` / `SENIOR` / `ADMIN`), `password_hash` (PBKDF2-HMAC-SHA256), `created_at`
+2. `sessions` — `session_id` (UUID), `user_id` (optional FK), `created_at`, `last_seen_at`, `consent_analytics`
+3. `user_deposits` — `id`, `owner_key` (`user:<id>` or `sess:<sid>`), `holder_name`, `holder_is_senior`, `bank_id`, `bank_name`, `deposit_type` (`FD` / `RD`), `principal_or_monthly_inr`, `interest_rate_pct`, `start_date`, `maturity_date`, `auto_renew`, `notes`, `created_at`
+4. `learned_preferences` — `session_id`, `preferred_bank_tiers` (JSON), `liquidity_weight`, `safety_first`, `split_rd_preference`, `updated_at`
+5. `planner_requests` — `id`, `session_id`, `mode` (`lump_sum` / `monthly_goals` / `natural_language`), `input_payload` (JSON), `created_at`
+6. `strategy_responses` — `id`, `request_id`, `session_id`, `strategy_payload` (JSON), `policy_stance`, `created_at`
+7. `user_feedback` — `id`, `session_id`, `strategy_id`, `widget_area`, `rating` (`helpful` / `adjust`), `reason_tag`, `comment`, `created_at`
+8. `rate_snapshots` — `bank_id`, `bank_name`, `tier`, `tenure_label`, `tenure_months`, `fd_rate`, `senior_fd_rate`, `rd_rate`, `senior_rd_rate`, `updated_at`
+9. `rate_alerts` — `id`, `session_id`, `bank_id`, `target_rate`, `direction`, `channel`, `status`, `triggered_message`, `created_at`
+10. `analytics_events` — `id`, `session_id`, `event_name`, `page_path`, `meta_json`, `created_at` (stored only when user accepts analytics in cookie banner)
 
 ---
 
 ## 5. Security, Privacy (DPDP Act 2023) & Regulatory Compliance
 
 1. **Zero-Trust Input Validation:** Strict type, range, and enum checks on all numeric fields (`amount` bounded `₹1,000`–`₹10,00,00,000`, `tax_slab` in `{0, 5, 10, 15, 20, 30}`, `step_up` `0%`–`50%`), string length caps, and HTML escaping (`html.escape`) on any echoed text to eliminate XSS.
-2. **Session & CSRF Protection:**
+2. **Session, Auth & CSRF Protection:**
    - Cryptographically random `session_id` signed with server-side HMAC-SHA256 secret stored in `HttpOnly; SameSite=Lax; Path=/` cookie.
+   - Optional user accounts use `PBKDF2-HMAC-SHA256` (`200,000` iterations, random 16-byte salt) and enforce role-based access control (`ADMIN` required for `/api/admin/rates/update`) plus per-owner deposit isolation (`owner_key`).
    - `X-CSRF-Token` derived via HMAC binding to session, enforced on every `POST` route.
 3. **SQL Injection Prevention:** 100% parameterized `sqlite3` queries (`?` placeholders); WAL mode enabled for safe concurrency.
 4. **HTTP Security Headers:**

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import sqlite3
 import uuid
+from datetime import date, timedelta
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,15 +22,23 @@ from app.assets import (
 )
 from app.config import DB_PATH, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS, STATIC_DIR
 from app.db import (
+    add_user_deposit,
+    attach_user_to_session,
+    create_user,
+    delete_user_deposit,
+    detach_user_from_session,
     ensure_session,
     get_global_feedback_stats,
     get_preferences,
     get_rate_alerts,
     get_session_feedback,
     get_session_history,
+    get_user_by_username,
     init_db,
+    list_user_deposits,
     log_analytics_event,
     reset_session_data,
+    resolve_owner_key,
     save_feedback,
     save_plan_interaction,
     save_rate_alert,
@@ -37,23 +47,31 @@ from app.db import (
 from app.math_engine import plan_lump_sum_strategy, plan_monthly_goals_strategy
 from app.pages import (
     render_404_page,
+    render_account_page,
     render_home_page,
+    render_portfolio_page,
     render_privacy_page,
     render_rates_page,
     render_terms_page,
     render_thank_you_page,
 )
+from app.portfolio import enrich_portfolio, get_bank_name_map
 from app.rates_policy import get_all_rates, seed_rates_if_empty, simulate_rate_change
 from app.security import (
     SlidingWindowRateLimiter,
     ValidationError,
     generate_csrf_token,
+    hash_password,
     sanitize_text,
     security_headers,
     sign_session_id,
+    validate_deposit_payload,
+    validate_login_payload,
     validate_lump_sum_payload,
     validate_monthly_goals_payload,
+    validate_register_payload,
     verify_csrf_token,
+    verify_password,
     verify_session_token,
 )
 
@@ -196,7 +214,9 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 '<?xml version="1.0" encoding="UTF-8"?>\n'
                 '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
                 "  <url><loc>/</loc><priority>1.0</priority></url>\n"
+                "  <url><loc>/portfolio</loc><priority>0.9</priority></url>\n"
                 "  <url><loc>/rates</loc><priority>0.9</priority></url>\n"
+                "  <url><loc>/account</loc><priority>0.7</priority></url>\n"
                 "  <url><loc>/privacy</loc><priority>0.5</priority></url>\n"
                 "  <url><loc>/terms</loc><priority>0.5</priority></url>\n"
                 "</urlset>\n"
@@ -218,8 +238,14 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         if path == "/":
             self._send_html(200, render_home_page(csrf), sid, is_new)
             return
+        if path == "/portfolio":
+            self._send_html(200, render_portfolio_page(csrf), sid, is_new)
+            return
         if path == "/rates":
             self._send_html(200, render_rates_page(csrf), sid, is_new)
+            return
+        if path == "/account":
+            self._send_html(200, render_account_page(csrf), sid, is_new)
             return
         if path == "/privacy":
             self._send_html(200, render_privacy_page(csrf), sid, is_new)
@@ -239,20 +265,35 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/session":
             session_row = ensure_session(sid, self.db_path)
+            owner_key, current_user = resolve_owner_key(sid, self.db_path)
+            deposits = list_user_deposits(owner_key, self.db_path)
+            portfolio_info = enrich_portfolio(deposits, db_path=self.db_path)
             self._send_json(
                 200,
                 {
                     "csrf_token": csrf,
+                    "current_user": current_user,
                     "consent_analytics": bool(session_row["consent_analytics"]),
                     "preferences": get_preferences(sid, self.db_path),
                     "history": get_session_history(sid, limit=8, db_path=self.db_path),
                     "alerts": get_rate_alerts(sid, db_path=self.db_path),
+                    "maturity_alerts": portfolio_info["maturity_alerts"],
+                    "portfolio_summary": portfolio_info["summary"],
                     "feedback_history": get_session_feedback(sid, limit=8, db_path=self.db_path),
                     "global_feedback_stats": get_global_feedback_stats(self.db_path),
                 },
                 sid,
                 is_new,
             )
+            return
+        if path == "/api/portfolio":
+            qs = parse_qs(parsed.query)
+            policy = qs.get("policy", ["RATE_CUT_EXPECTED"])[0]
+            lang = qs.get("lang", ["en"])[0]
+            owner_key, _ = resolve_owner_key(sid, self.db_path)
+            deposits = list_user_deposits(owner_key, self.db_path)
+            enriched = enrich_portfolio(deposits, policy_stance=policy, lang=lang, db_path=self.db_path)
+            self._send_json(200, {"portfolio": enriched}, sid, is_new)
             return
         if path == "/api/rates":
             qs = parse_qs(parsed.query)
@@ -430,6 +471,146 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         if path == "/api/session/reset":
             reset_session_data(sid, db_path=self.db_path)
             self._send_json(200, {"reset": True}, sid, is_new)
+            return
+
+        if path == "/api/auth/register":
+            try:
+                clean = validate_register_payload(data)
+            except ValidationError as exc:
+                self._send_json(422, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
+                return
+            try:
+                user = create_user(
+                    clean["username"],
+                    clean["display_name"],
+                    clean["role"],
+                    hash_password(clean["password"]),
+                    db_path=self.db_path,
+                )
+            except sqlite3.IntegrityError:
+                self._send_json(409, {"error": "Username already exists. Please sign in or pick another."}, sid, is_new)
+                return
+            attach_user_to_session(sid, int(user["id"]), db_path=self.db_path)
+            self._send_json(201, {"user": user}, sid, is_new)
+            return
+
+        if path == "/api/auth/login":
+            try:
+                clean = validate_login_payload(data)
+            except ValidationError as exc:
+                self._send_json(422, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
+                return
+            user_row = get_user_by_username(clean["username"], db_path=self.db_path)
+            if not user_row or not verify_password(clean["password"], user_row["password_hash"]):
+                self._send_json(401, {"error": "Invalid username or password."}, sid, is_new)
+                return
+            attach_user_to_session(sid, int(user_row["id"]), db_path=self.db_path)
+            safe_user = {k: user_row[k] for k in ("id", "username", "display_name", "role", "created_at")}
+            self._send_json(200, {"user": safe_user}, sid, is_new)
+            return
+
+        if path == "/api/auth/logout":
+            detach_user_from_session(sid, db_path=self.db_path)
+            self._send_json(200, {"logged_out": True}, sid, is_new)
+            return
+
+        if path == "/api/portfolio":
+            try:
+                clean = validate_deposit_payload(data)
+            except ValidationError as exc:
+                self._send_json(422, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
+                return
+            owner_key, _ = resolve_owner_key(sid, self.db_path)
+            bank_map = get_bank_name_map(self.db_path)
+            dep_id = add_user_deposit(owner_key, bank_map[clean["bank_id"]], clean, db_path=self.db_path)
+            enriched = enrich_portfolio(list_user_deposits(owner_key, self.db_path), db_path=self.db_path)
+            self._send_json(201, {"deposit_id": dep_id, "portfolio": enriched}, sid, is_new)
+            return
+
+        if path == "/api/portfolio/sample":
+            owner_key, _ = resolve_owner_key(sid, self.db_path)
+            bank_map = get_bank_name_map(self.db_path)
+            today = date.today()
+            samples = [
+                {
+                    "holder_name": "Self",
+                    "holder_is_senior": False,
+                    "bank_id": "sbi",
+                    "deposit_type": "FD",
+                    "principal_or_monthly_inr": 300_000.0,
+                    "interest_rate_pct": 6.50,
+                    "start_date": (today - timedelta(days=361)).isoformat(),
+                    "maturity_date": (today + timedelta(days=4)).isoformat(),
+                    "auto_renew": True,
+                    "notes": "Sample 4-day urgent maturity FD",
+                },
+                {
+                    "holder_name": "Self",
+                    "holder_is_senior": False,
+                    "bank_id": "hdfc",
+                    "deposit_type": "RD",
+                    "principal_or_monthly_inr": 10_000.0,
+                    "interest_rate_pct": 6.75,
+                    "start_date": (today - timedelta(days=343)).isoformat(),
+                    "maturity_date": (today + timedelta(days=22)).isoformat(),
+                    "auto_renew": False,
+                    "notes": "Sample 1-month advance notice RD",
+                },
+                {
+                    "holder_name": "Parent",
+                    "holder_is_senior": True,
+                    "bank_id": "bob",
+                    "deposit_type": "FD",
+                    "principal_or_monthly_inr": 450_000.0,
+                    "interest_rate_pct": 7.65,
+                    "start_date": (today - timedelta(days=120)).isoformat(),
+                    "maturity_date": (today + timedelta(days=420)).isoformat(),
+                    "auto_renew": False,
+                    "notes": "Senior citizen DICGC-safe FD",
+                },
+            ]
+            for item in samples:
+                add_user_deposit(owner_key, bank_map[item["bank_id"]], item, db_path=self.db_path)
+            enriched = enrich_portfolio(list_user_deposits(owner_key, self.db_path), db_path=self.db_path)
+            self._send_json(201, {"portfolio": enriched}, sid, is_new)
+            return
+
+        if path == "/api/portfolio/delete":
+            try:
+                dep_id = int(data.get("deposit_id", 0))
+            except (TypeError, ValueError):
+                dep_id = 0
+            if dep_id <= 0:
+                self._send_json(422, {"error": "Valid deposit_id required."}, sid, is_new)
+                return
+            owner_key, _ = resolve_owner_key(sid, self.db_path)
+            deleted = delete_user_deposit(owner_key, dep_id, db_path=self.db_path)
+            if not deleted:
+                self._send_json(404, {"error": "Deposit not found."}, sid, is_new)
+                return
+            enriched = enrich_portfolio(list_user_deposits(owner_key, self.db_path), db_path=self.db_path)
+            self._send_json(200, {"portfolio": enriched}, sid, is_new)
+            return
+
+        if path == "/api/admin/rates/update":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user or current_user["role"] != "ADMIN":
+                self._send_json(403, {"error": "Admin role required to publish official rate updates."}, sid, is_new)
+                return
+            bank_id = sanitize_text(data.get("bank_id", ""), max_len=30).lower()
+            try:
+                delta_bps = int(data.get("delta_bps", 0))
+            except (TypeError, ValueError):
+                delta_bps = 0
+            if delta_bps < -200 or delta_bps > 200 or delta_bps == 0:
+                self._send_json(422, {"error": "delta_bps must be non-zero between -200 and +200."}, sid, is_new)
+                return
+            try:
+                result = simulate_rate_change(bank_id, delta_bps, db_path=self.db_path)
+            except ValueError as exc:
+                self._send_json(404, {"error": str(exc)}, sid, is_new)
+                return
+            self._send_json(200, {"published": result, "updated_by": current_user["username"]}, sid, is_new)
             return
 
         self._send_json(404, {"error": "API endpoint not found."}, sid, is_new)

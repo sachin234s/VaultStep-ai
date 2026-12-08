@@ -6,9 +6,11 @@ import hashlib
 import hmac
 import html
 import re
+import secrets
 import time
 import uuid
 from collections import defaultdict, deque
+from datetime import date
 from threading import Lock
 from typing import Any
 
@@ -25,6 +27,29 @@ VALID_BANK_TIERS = ("PSU", "PRIVATE", "SFB")
 VALID_BANK_IDS = ("sbi", "bob", "hdfc", "icici", "ujjivan", "equitas")
 VALID_POLICY_STANCES = ("RATE_CUT_EXPECTED", "HOLD_NEUTRAL", "RATE_HIKE_EXPECTED")
 VALID_LANGUAGES = ("en", "hi", "kn")
+VALID_ROLES = ("USER", "SENIOR", "ADMIN")
+VALID_DEPOSIT_TYPES = ("FD", "RD")
+
+
+def hash_password(password: str) -> str:
+    """Hash password with PBKDF2-HMAC-SHA256 and random 16-byte salt."""
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 200_000).hex()
+    return f"pbkdf2_sha256$200000${salt}${dk}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """Verify password against stored PBKDF2 hash in constant time."""
+    parts = stored_hash.split("$")
+    if len(parts) != 4 or parts[0] != "pbkdf2_sha256":
+        return False
+    try:
+        iters = int(parts[1])
+    except ValueError:
+        return False
+    salt, expected = parts[2], parts[3]
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iters).hex()
+    return hmac.compare_digest(dk, expected)
 
 
 class ValidationError(ValueError):
@@ -309,6 +334,90 @@ def validate_monthly_goals_payload(data: dict[str, Any]) -> dict[str, Any]:
         "policy_stance": policy_stance,
         "lang": lang,
         "goals": cleaned_goals,
+    }
+
+
+def validate_register_payload(data: dict[str, Any]) -> dict[str, Any]:
+    errors: dict[str, str] = {}
+    username = sanitize_text(data.get("username", ""), max_len=32).lower()
+    if not re.match(r"^[a-z0-9_.-]{3,32}$", username):
+        errors["username"] = "Username must be 3–32 characters (letters, numbers, ., _, -)."
+    display_name = sanitize_text(data.get("display_name", ""), max_len=60) or username
+    password = data.get("password", "")
+    if not isinstance(password, str) or len(password) < 6 or len(password) > 128:
+        errors["password"] = "Password must be 6–128 characters."
+    role = sanitize_text(data.get("role", "USER"), max_len=20).upper()
+    if role not in VALID_ROLES:
+        errors["role"] = f"Role must be one of {VALID_ROLES}."
+    if errors:
+        raise ValidationError(errors)
+    return {"username": username, "display_name": display_name, "password": password, "role": role}
+
+
+def validate_login_payload(data: dict[str, Any]) -> dict[str, str]:
+    errors: dict[str, str] = {}
+    username = sanitize_text(data.get("username", ""), max_len=32).lower()
+    password = data.get("password", "")
+    if not username:
+        errors["username"] = "Enter your username."
+    if not isinstance(password, str) or not password:
+        errors["password"] = "Enter your password."
+    if errors:
+        raise ValidationError(errors)
+    return {"username": username, "password": password}
+
+
+def validate_deposit_payload(data: dict[str, Any]) -> dict[str, Any]:
+    errors: dict[str, str] = {}
+    holder_name = sanitize_text(data.get("holder_name", "Self"), max_len=50) or "Self"
+    holder_is_senior = bool(data.get("holder_is_senior", False))
+    bank_id = sanitize_text(data.get("bank_id", ""), max_len=30).lower()
+    if bank_id not in VALID_BANK_IDS:
+        errors["bank_id"] = "Select a supported Indian bank."
+    deposit_type = sanitize_text(data.get("deposit_type", "FD"), max_len=10).upper()
+    if deposit_type not in VALID_DEPOSIT_TYPES:
+        errors["deposit_type"] = "Deposit type must be FD or RD."
+    amount = parse_number(
+        data.get("principal_or_monthly_inr"),
+        "principal_or_monthly_inr",
+        500.0,
+        100_000_000.0,
+        errors,
+    )
+    rate = parse_number(data.get("interest_rate_pct"), "interest_rate_pct", 2.0, 15.0, errors)
+
+    start_raw = sanitize_text(data.get("start_date", ""), max_len=20)
+    mat_raw = sanitize_text(data.get("maturity_date", ""), max_len=20)
+    try:
+        start_dt = date.fromisoformat(start_raw)
+    except ValueError:
+        errors["start_date"] = "Enter a valid start date (YYYY-MM-DD)."
+        start_dt = None
+    try:
+        mat_dt = date.fromisoformat(mat_raw)
+    except ValueError:
+        errors["maturity_date"] = "Enter a valid maturity date (YYYY-MM-DD)."
+        mat_dt = None
+    if start_dt and mat_dt and mat_dt < start_dt:
+        errors["maturity_date"] = "Maturity date cannot be earlier than start date."
+
+    auto_renew = bool(data.get("auto_renew", False))
+    notes = sanitize_text(data.get("notes", ""), max_len=160)
+
+    if errors or amount is None or rate is None or start_dt is None or mat_dt is None:
+        raise ValidationError(errors)
+
+    return {
+        "holder_name": holder_name,
+        "holder_is_senior": holder_is_senior,
+        "bank_id": bank_id,
+        "deposit_type": deposit_type,
+        "principal_or_monthly_inr": round(float(amount), 2),
+        "interest_rate_pct": round(float(rate), 2),
+        "start_date": start_dt.isoformat(),
+        "maturity_date": mat_dt.isoformat(),
+        "auto_renew": auto_renew,
+        "notes": notes,
     }
 
 

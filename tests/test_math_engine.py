@@ -121,6 +121,15 @@ class TestMathEngine(unittest.TestCase):
             db_path=self.db_path,
         )
         self.assertTrue(res["summary"]["feasible_year_1"])
+        self.assertEqual(
+            res["summary"]["total_allocated_monthly_inr"],
+            res["summary"]["year1_monthly_savings_inr"],
+        )
+        self.assertIsNotNone(res["surplus_allocation"])
+        self.assertEqual(
+            res["summary"]["total_monthly_goal_rd_inr"] + res["surplus_allocation"]["monthly_rd_required_inr"],
+            res["summary"]["year1_monthly_savings_inr"],
+        )
         self.assertEqual(len(res["yearly_projection"]), 5)
         # Jewellery RD is >= 10k/mo so split-RD liquidity should apply
         jewellery = res["goal_allocations"][1]

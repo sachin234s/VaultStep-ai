@@ -184,9 +184,26 @@ def build_action_guide(strategy: dict[str, Any], lang: str, fmt_fn) -> dict[str,
         for a in allocs
     )
 
+    surplus_alloc = strategy.get("surplus_allocation")
+    surplus_en = (
+        f"; plus {fmt_fn(surplus_alloc['monthly_rd_required_inr'])}/mo into {surplus_alloc['bank_name']} (1Y Wealth & Emergency Buffer RD @ {surplus_alloc['rd_rate_pct']:.2f}%) — 100% of {fmt_fn(s['year1_monthly_savings_inr'])}/mo deployed"
+        if surplus_alloc
+        else ""
+    )
+    surplus_hi = (
+        f"; साथ ही शेष {fmt_fn(surplus_alloc['monthly_rd_required_inr'])}/माह {surplus_alloc['bank_name']} में (1Y वेल्थ व आपातकालीन RD @ {surplus_alloc['rd_rate_pct']:.2f}%) — कुल {fmt_fn(s['year1_monthly_savings_inr'])}/माह 100% निवेशित"
+        if surplus_alloc
+        else ""
+    )
+    surplus_kn = (
+        f"; ಜೊತೆಗೆ ಉಳಿದ {fmt_fn(surplus_alloc['monthly_rd_required_inr'])}/ತಿಂಗಳು {surplus_alloc['bank_name']} ನಲ್ಲಿ (1Y ವೆಲ್ತ್ ಮತ್ತು ತುರ್ತು RD @ {surplus_alloc['rd_rate_pct']:.2f}%) — ಒಟ್ಟು {fmt_fn(s['year1_monthly_savings_inr'])}/ತಿಂಗಳು 100% ಹೂಡಿಕೆ"
+        if surplus_alloc
+        else ""
+    )
+
     if lang == "hi":
         steps = [
-            f"चरण 1 — अलग-अलग लक्ष्य RD शुरू करें: अपनी {fmt_fn(s['year1_monthly_savings_inr'])}/माह बचत में से {fmt_fn(s['total_monthly_goal_rd_inr'])}/माह इन लक्ष्यों में लगाएँ: {goal_phrases_hi}।",
+            f"चरण 1 — पूरी {fmt_fn(s['year1_monthly_savings_inr'])}/माह बचत को वेतन के दिन बाँटें: {fmt_fn(s['total_monthly_goal_rd_inr'])}/माह लक्ष्यों के लिए ({goal_phrases_hi}){surplus_hi}।",
             f"चरण 2 — कर और महंगाई का ध्यान: हर RD राशि पहले से ही आपकी {s['tax_slab_pct']}% टैक्स स्लैब और भविष्य की महंगाई जोड़कर निकाली गई है, ताकि लक्ष्य वर्ष में कम पैसे न पड़ें।",
             f"चरण 3 — वार्षिक वेतन वृद्धि (Step-Up {s['annual_step_up_pct']:.0f}%): हर साल आय बढ़ने पर लक्ष्य RD वहीं रहेगी और बचा हुआ अतिरिक्त पैसा ({fmt_fn(s['year1_surplus_inr'])}/माह से शुरू) वेल्थ FD/RD में जुड़कर 5 साल में ~{fmt_fn(s['projected_5yr_surplus_corpus_inr'])} बनाएगा।",
             "चरण 4 — हर लक्ष्य की परिपक्वता पर: पैसे से अपना लक्ष्य (यात्रा/आभूषण) पूरा करें और उसी मासिक किस्त से अगले चक्र की नई RD तुरंत शुरू कर दें।",
@@ -199,7 +216,7 @@ def build_action_guide(strategy: dict[str, Any], lang: str, fmt_fn) -> dict[str,
 
     if lang == "kn":
         steps = [
-            f"ಹಂತ 1 — ಗುರಿ ಆಧಾರಿತ RD ಪ್ರಾರಂಭಿಸಿ: ನಿಮ್ಮ ತಿಂಗಳ ಉಳಿತಾಯ {fmt_fn(s['year1_monthly_savings_inr'])} ನಲ್ಲಿ {fmt_fn(s['total_monthly_goal_rd_inr'])}/ತಿಂಗಳು ಹಂಚಿಕೆ ಮಾಡಿ: {goal_phrases_kn}.",
+            f"ಹಂತ 1 — ಸಂಪೂರ್ಣ {fmt_fn(s['year1_monthly_savings_inr'])}/ತಿಂಗಳು ಉಳಿತಾಯವನ್ನು ಸಂಬಳದ ದಿನ ಹಂಚಿ: ಗುರಿಗಳಿಗಾಗಿ {fmt_fn(s['total_monthly_goal_rd_inr'])}/ತಿಂಗಳು ({goal_phrases_kn}){surplus_kn}.",
             f"ಹಂತ 2 — ಹಣದುಬ್ಬರ ಮತ್ತು ತೆರಿಗೆ ಲೆಕ್ಕಾಚಾರ: ನಿಮ್ಮ {s['tax_slab_pct']}% ತೆರಿಗೆ ಮತ್ತು ಭವಿಷ್ಯದ ಬೆಲೆ ಏರಿಕೆ ಸೇರಿಸಿ ನಿಖರ ಮೊತ್ತ ಲೆಕ್ಕಹಾಕಲಾಗಿದೆ — ಗುರಿ ಸಮಯದಲ್ಲಿ ಹಣ ಕಡಿಮೆಯಾಗುವುದಿಲ್ಲ.",
             f"ಹಂತ 3 — ವಾರ್ಷಿಕ ವೇತನ ಹೆಚ್ಚಳ (Step-Up {s['annual_step_up_pct']:.0f}%): ಪ್ರತಿ ವರ್ಷ ಉಳಿತಾಯ ಹೆಚ್ಚಾದಂತೆ ಹೆಚ್ಚುವರಿ ಹಣ ({fmt_fn(s['year1_surplus_inr'])}/ತಿಂಗಳಿಂದ ಪ್ರಾರಂಭ) ವೆಲ್ತ್ RD/FD ಗೆ ಸೇರಿ 5 ವರ್ಷದಲ್ಲಿ ~{fmt_fn(s['projected_5yr_surplus_corpus_inr'])} ನಿರ್ಮಿಸುತ್ತದೆ.",
             "ಹಂತ 4 — ಗುರಿ ಮೆಚ್ಯೂರಿಟಿ ಆದಾಗ: ಆ ಮೊತ್ತದಿಂದ ನಿಮ್ಮ ಪ್ರವಾಸ/ಚಿನ್ನ ಖರೀದಿಸಿ, ಅದೇ ತಿಂಗಳ ಕಂತಿನೊಂದಿಗೆ ಮುಂದಿನ ಆವರ್ತನದ ಹೊಸ RD ಆರಂಭಿಸಿ.",
@@ -211,7 +228,7 @@ def build_action_guide(strategy: dict[str, Any], lang: str, fmt_fn) -> dict[str,
         }
 
     steps = [
-        f"Step 1 — Automate Separate Goal RDs on Salary Day: Out of your {fmt_fn(s['year1_monthly_savings_inr'])}/mo budget, allocate {fmt_fn(s['total_monthly_goal_rd_inr'])}/mo across dedicated buckets: {goal_phrases_en}.",
+        f"Step 1 — Allocate 100% of Your {fmt_fn(s['year1_monthly_savings_inr'])}/mo on Salary Day: Route {fmt_fn(s['total_monthly_goal_rd_inr'])}/mo across your dedicated goal RDs ({goal_phrases_en}){surplus_en}.",
         f"Step 2 — Inflation & Post-Tax Protected: Each monthly RD installment is already grossed up for your {s['tax_slab_pct']}% tax slab and goal inflation—so your net cash in hand matches the future purchase price.",
         f"Step 3 — Put Your {s['annual_step_up_pct']:.0f}% Annual Increment to Work: Keep goal RDs steady while routing your Year-1 surplus ({fmt_fn(s['year1_surplus_inr'])}/mo) plus every annual raise into a Wealth-Builder RD/FD (~{fmt_fn(s['projected_5yr_surplus_corpus_inr'])} net in 5 years).",
         "Step 4 — Roll Over After Every Milestone: When a 1Y Travel RD or 3Y Jewellery RD matures, spend it on your goal guilt-free and immediately restart the next cycle's RD.",

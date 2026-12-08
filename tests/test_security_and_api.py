@@ -105,7 +105,7 @@ class TestSecurityAndAPI(unittest.TestCase):
         return status, json.loads(body.decode("utf-8"))
 
     def test_20_point_launch_routes_and_security_headers(self) -> None:
-        pages = ["/", "/rates", "/privacy", "/terms", "/thank-you"]
+        pages = ["/", "/portfolio", "/rates", "/account", "/privacy", "/terms", "/thank-you"]
         titles = set()
         for p in pages:
             status, headers, body = self._get(p)
@@ -189,6 +189,15 @@ class TestSecurityAndAPI(unittest.TestCase):
         self._post_json("/api/session/reset", {}, csrf_token=csrf)
         _, _, sess_after = self._get("/api/session")
         self.assertEqual(len(json.loads(sess_after.decode("utf-8"))["history"]), 0)
+
+    def test_all_page_i18n_keys_exist_in_js_dictionary(self) -> None:
+        import re
+        pages_src = Path("app/pages.py").read_text(encoding="utf-8")
+        i18n_src = Path("static/i18n.js").read_text(encoding="utf-8")
+        keys = set(re.findall(r'data-i18n(?:-placeholder)?="([a-zA-Z0-9_]+)"', pages_src))
+        self.assertGreater(len(keys), 20)
+        for k in keys:
+            self.assertEqual(i18n_src.count(f"{k}:"), 3, f"Key '{k}' must exist in EN, HI, and KN")
 
 
 if __name__ == "__main__":

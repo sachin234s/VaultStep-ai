@@ -10,9 +10,17 @@ PAGE_META: dict[str, dict[str, str]] = {
         "title": f"{APP_NAME} — Indian Bank FD & RD AI Strategy Planner",
         "description": "Plan Indian Fixed Deposits & Recurring Deposits in real time. Optimize monthly income, multi-year jewellery & travel step-up goals, RBI policy timing, TDS, and DICGC safety.",
     },
+    "/portfolio": {
+        "title": f"My Existing FDs, RDs & Maturity Alerts | {APP_NAME}",
+        "description": "Track your existing Indian bank FDs and RDs, receive 5-day and 1-month maturity alerts, check per-holder ₹5L DICGC safety, and get AI reinvestment strategies.",
+    },
     "/rates": {
         "title": f"Indian Bank FD & RD Interest Rates & Alerts | {APP_NAME}",
         "description": "Compare PSU, Private, and Small Finance Bank FD/RD interest rates across India, simulate RBI rate shifts, and set instant rate-change alerts.",
+    },
+    "/account": {
+        "title": f"Account, Family Roles & Access Control | {APP_NAME}",
+        "description": "Sign in or register for VaultStep with Saver, Senior Citizen (60+), or Rate Admin roles to sync your existing FD/RD portfolio across sessions.",
     },
     "/privacy": {
         "title": f"Privacy Policy (DPDP Act 2023) | {APP_NAME}",
@@ -59,7 +67,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=4" />
+  <link rel="stylesheet" href="/static/styles.css?v=6" />
 </head>
 <body data-page="{escape_html(path)}">
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -74,7 +82,9 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
       </a>
       <nav class="main-nav" aria-label="Primary navigation">
         <a href="/" data-i18n="nav_planner" class="{'active' if path == '/' else ''}">Strategy Planner</a>
+        <a href="/portfolio" data-i18n="nav_portfolio" class="{'active' if path == '/portfolio' else ''}">My Deposits &amp; Alerts</a>
         <a href="/rates" data-i18n="nav_rates" class="{'active' if path == '/rates' else ''}">Bank Rates &amp; Alerts</a>
+        <a href="/account" data-i18n="nav_account" class="{'active' if path == '/account' else ''}">Account &amp; Roles</a>
         <a href="/privacy" data-i18n="nav_privacy" class="{'active' if path == '/privacy' else ''}">Privacy</a>
         <a href="/terms" data-i18n="nav_terms" class="{'active' if path == '/terms' else ''}">Terms</a>
       </nav>
@@ -106,7 +116,9 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
         <h3>Platform &amp; Compliance</h3>
         <ul class="footer-links">
           <li><a href="/">Dual-Mode Strategy Planner</a></li>
+          <li><a href="/portfolio">Existing FD/RD Tracker &amp; Maturity Alerts</a></li>
           <li><a href="/rates">Live Bank Rate Matrix &amp; Alerts</a></li>
+          <li><a href="/account">Account &amp; Role Management</a></li>
           <li><a href="/privacy">Privacy Policy (DPDP Act 2023)</a></li>
           <li><a href="/terms">Terms &amp; Educational Disclaimer</a></li>
         </ul>
@@ -142,8 +154,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
     </div>
   </div>
 
-  <script src="/static/i18n.js?v=4" defer></script>
-  <script src="/static/app.js?v=4" defer></script>
+  <script src="/static/i18n.js?v=6" defer></script>
+  <script src="/static/app.js?v=6" defer></script>
 </body>
 </html>"""
 
@@ -560,6 +572,9 @@ def render_rates_page(csrf_token: str) -> str:
           <button type="submit" class="btn btn-primary btn-sm">Apply Market Shift</button>
         </form>
       </div>
+      <div id="admin-rate-box" class="info-box hidden">
+        <strong>Admin Rate Publisher (RBAC Verified):</strong> You are signed in as <code>ADMIN</code> — rate updates published below update official tracked slabs across all users.
+      </div>
       <div id="sim-status" class="info-box hidden" aria-live="polite"></div>
       <div class="table-wrap">
         <table class="data-table" id="rates-table">
@@ -582,6 +597,166 @@ def render_rates_page(csrf_token: str) -> str:
     </section>
     """
     return _layout("/rates", csrf_token, body)
+
+
+def render_portfolio_page(csrf_token: str) -> str:
+    body = """
+    <section class="page-header">
+      <div class="label-with-hint">
+        <div>
+          <h1 data-i18n="port_title">My Existing FDs, RDs &amp; Maturity Alerts</h1>
+          <p class="muted" data-i18n="port_sub">Track deposits across family members, get alerted 1 month &amp; 5 days before maturity, and view personalized reinvestment strategies.</p>
+        </div>
+        <button id="btn-load-sample-portfolio" type="button" class="btn btn-secondary btn-sm" data-i18n="btn_sample_port">Load Sample Family Deposits (4-Day &amp; 22-Day Alerts)</button>
+      </div>
+    </section>
+
+    <section id="portfolio-alerts-banner" class="alert-strip hidden" aria-live="polite"></section>
+
+    <section class="planner-grid">
+      <div class="card">
+        <h2 data-i18n="port_add_h">Add Existing FD or RD</h2>
+        <form id="portfolio-form" class="mode-form" novalidate>
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="dep_holder_name" data-i18n="lbl_holder">Account Holder / Family Member</label>
+              <input id="dep_holder_name" name="holder_name" type="text" maxlength="50" value="Self" required />
+              <span class="field-error" data-err="holder_name"></span>
+            </div>
+            <div class="form-field">
+              <label for="dep_bank_id" data-i18n="lbl_bank">Bank</label>
+              <select id="dep_bank_id" name="bank_id">
+                <option value="sbi">State Bank of India (SBI)</option>
+                <option value="bob">Bank of Baroda</option>
+                <option value="hdfc">HDFC Bank</option>
+                <option value="icici">ICICI Bank</option>
+                <option value="ujjivan">Ujjivan Small Finance Bank</option>
+                <option value="equitas">Equitas Small Finance Bank</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="dep_type" data-i18n="lbl_dep_type">Deposit Type</label>
+              <select id="dep_type" name="deposit_type">
+                <option value="FD">Fixed Deposit (FD)</option>
+                <option value="RD">Recurring Deposit (RD)</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="dep_amount" data-i18n="lbl_dep_amt">Principal (FD) or Monthly Installment (RD) (₹)</label>
+              <input id="dep_amount" name="principal_or_monthly_inr" type="number" min="500" max="100000000" step="500" value="300000" required />
+              <span class="field-error" data-err="principal_or_monthly_inr"></span>
+            </div>
+            <div class="form-field">
+              <label for="dep_rate" data-i18n="lbl_dep_rate">Interest Rate (% p.a.)</label>
+              <input id="dep_rate" name="interest_rate_pct" type="number" min="2" max="15" step="0.05" value="6.75" required />
+              <span class="field-error" data-err="interest_rate_pct"></span>
+            </div>
+            <div class="form-field">
+              <label for="dep_start" data-i18n="lbl_start_dt">Start Date</label>
+              <input id="dep_start" name="start_date" type="date" required />
+              <span class="field-error" data-err="start_date"></span>
+            </div>
+            <div class="form-field">
+              <label for="dep_maturity" data-i18n="lbl_mat_dt">Maturity Date</label>
+              <input id="dep_maturity" name="maturity_date" type="date" required />
+              <span class="field-error" data-err="maturity_date"></span>
+            </div>
+            <div class="form-field checkboxes">
+              <label><input type="checkbox" id="dep_senior" /> <span data-i18n="lbl_holder_senior">Holder is Senior Citizen (60+)</span></label>
+              <label><input type="checkbox" id="dep_auto_renew" /> <span data-i18n="lbl_auto_renew">Bank Auto-Renew is currently ON</span></label>
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="dep_notes" data-i18n="lbl_notes">Goal / Note (Optional)</label>
+            <input id="dep_notes" name="notes" type="text" maxlength="160" placeholder="e.g. Emergency FD or Car down payment" />
+          </div>
+          <div id="portfolio-form-error" class="form-alert hidden" role="alert"></div>
+          <button id="btn-portfolio-submit" type="submit" class="btn btn-primary btn-block" data-i18n="btn_save_dep">Save Deposit &amp; Check Alerts</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 data-i18n="port_list_h">Tracked Deposits &amp; Reinvestment Playbook</h2>
+          <select id="port-policy-select" aria-label="Reinvestment policy outlook">
+            <option value="RATE_CUT_EXPECTED" selected>Rate-Cut Expected</option>
+            <option value="HOLD_NEUTRAL">Neutral / Hold</option>
+            <option value="RATE_HIKE_EXPECTED">Rate-Hike Expected</option>
+          </select>
+        </div>
+        <div id="portfolio-summary-kpis" class="kpi-grid"></div>
+        <div id="portfolio-dicgc-box"></div>
+        <div id="portfolio-list" class="split-cards">
+          <p class="muted">Loading your deposits...</p>
+        </div>
+      </div>
+    </section>
+    """
+    return _layout("/portfolio", csrf_token, body)
+
+
+def render_account_page(csrf_token: str) -> str:
+    body = """
+    <section class="page-header">
+      <h1>Account, Family Roles &amp; Access Control</h1>
+      <p class="muted">Guest planning works without signing in. Create an optional profile to sync deposits across sessions or enable Senior Citizen / Rate Admin capabilities.</p>
+    </section>
+
+    <section id="account-status-card" class="card info-box">
+      Loading current session identity...
+    </section>
+
+    <section class="lower-grid">
+      <div class="card">
+        <h2>Sign In</h2>
+        <form id="login-form" class="mode-form" novalidate>
+          <div class="form-field">
+            <label for="login_username">Username</label>
+            <input id="login_username" type="text" maxlength="32" required placeholder="e.g. sachin_saver" />
+            <span class="field-error" data-err="username"></span>
+          </div>
+          <div class="form-field">
+            <label for="login_password">Password</label>
+            <input id="login_password" type="password" maxlength="128" required />
+            <span class="field-error" data-err="password"></span>
+          </div>
+          <div id="login-form-error" class="form-alert hidden" role="alert"></div>
+          <button type="submit" class="btn btn-primary btn-block">Sign In</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>Create Account &amp; Choose Role</h2>
+        <form id="register-form" class="mode-form" novalidate>
+          <div class="form-field">
+            <label for="reg_username">Username</label>
+            <input id="reg_username" type="text" maxlength="32" required placeholder="3–32 chars (letters, numbers, ., _)" />
+            <span class="field-error" data-err="username"></span>
+          </div>
+          <div class="form-field">
+            <label for="reg_display">Display Name</label>
+            <input id="reg_display" type="text" maxlength="60" placeholder="e.g. Sachin Sharma" />
+          </div>
+          <div class="form-field">
+            <label for="reg_role">Role</label>
+            <select id="reg_role">
+              <option value="USER" selected>Individual / Family Saver (USER)</option>
+              <option value="SENIOR">Senior Citizen 60+ (SENIOR — +0.50% &amp; ₹1L TDS)</option>
+              <option value="ADMIN">Bank Rate Admin (ADMIN — Publish official rate changes)</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="reg_password">Password (min 6 chars)</label>
+            <input id="reg_password" type="password" minlength="6" maxlength="128" required />
+            <span class="field-error" data-err="password"></span>
+          </div>
+          <div id="register-form-error" class="form-alert hidden" role="alert"></div>
+          <button type="submit" class="btn btn-secondary btn-block">Create Account &amp; Sign In</button>
+        </form>
+      </div>
+    </section>
+    """
+    return _layout("/account", csrf_token, body)
 
 
 def render_privacy_page(csrf_token: str) -> str:

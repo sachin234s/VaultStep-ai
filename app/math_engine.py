@@ -549,6 +549,52 @@ def plan_monthly_goals_strategy(
             f"{longest['cadence_years'] + 1}Y lowers immediate monthly RD pressure."
         )
 
+    guardrail_instruments_surplus: dict[str, Any] | None = None
+    year1_surplus = round(max(0.0, monthly_savings - total_required_monthly), 2)
+    surplus_allocation: dict[str, Any] | None = None
+    if year1_surplus > 0:
+        s_gross = rd_maturity_quarterly(year1_surplus, surplus_bank["applied_rate"], 12)
+        s_principal = year1_surplus * 12
+        s_int = round(max(0.0, s_gross - s_principal), 2)
+        s_net = round(s_principal + s_int * tax_factor, 2)
+        surplus_allocation = {
+            "goal_name": "Surplus Wealth & Emergency Buffer RD",
+            "cadence_years": 1,
+            "cadence_months": 12,
+            "today_target_inr": s_net,
+            "future_target_inr": s_net,
+            "bank_id": surplus_bank["bank_id"],
+            "bank_name": surplus_bank["bank_name"],
+            "tier": surplus_bank["tier"],
+            "rd_rate_pct": surplus_bank["applied_rate"],
+            "monthly_rd_required_inr": year1_surplus,
+            "split_rd_amounts_inr": [year1_surplus],
+            "projected_gross_maturity_inr": s_gross,
+            "projected_net_maturity_inr": s_net,
+            "liquidity_tip": "1-year rolling wealth & emergency sweep using remaining monthly budget.",
+            "execution_steps": build_rd_execution_steps(
+                lang=lang,
+                goal_name="Surplus Wealth & Emergency Buffer",
+                bank_name=surplus_bank["bank_name"],
+                monthly_fmt=format_inr(year1_surplus),
+                split_fmt_list=[format_inr(year1_surplus)],
+                cadence_months=12,
+                rate_pct=surplus_bank["applied_rate"],
+                future_target_fmt=format_inr(s_net),
+                net_maturity_fmt=format_inr(s_net),
+            ),
+        }
+        guardrail_instruments.append(
+            {
+                "bank_id": surplus_bank["bank_id"],
+                "bank_name": surplus_bank["bank_name"],
+                "tier": surplus_bank["tier"],
+                "principal_or_annual_outlay_inr": s_principal,
+                "projected_maturity_inr": s_gross,
+                "annual_interest_inr": s_int,
+            }
+        )
+
     guardrails = evaluate_dicgc_and_tds(guardrail_instruments, senior)
 
     result = {
@@ -559,7 +605,8 @@ def plan_monthly_goals_strategy(
             "year1_monthly_savings_inr": monthly_savings,
             "annual_step_up_pct": step_up_pct,
             "total_monthly_goal_rd_inr": total_required_monthly,
-            "year1_surplus_inr": round(max(0.0, monthly_savings - total_required_monthly), 2),
+            "year1_surplus_inr": year1_surplus,
+            "total_allocated_monthly_inr": round(total_required_monthly + year1_surplus, 2),
             "year1_shortfall_inr": shortfall_year_1,
             "feasible_year_1": feasible_year_1,
             "projected_5yr_surplus_corpus_inr": cumulative_wealth_fd,
@@ -567,6 +614,7 @@ def plan_monthly_goals_strategy(
             "senior_citizen": senior,
         },
         "goal_allocations": allocations,
+        "surplus_allocation": surplus_allocation,
         "yearly_projection": yearly_projection,
         "rescue_options": rescue_options,
         "surplus_sweep_bank": {

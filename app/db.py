@@ -37,11 +37,22 @@ def init_db(db_path: Path = DB_PATH) -> None:
     with get_connection(db_path) as conn:
         conn.executescript(
             """
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT UNIQUE NOT NULL,
+                display_name TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'USER',
+                password_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS sessions (
                 session_id TEXT PRIMARY KEY,
+                user_id INTEGER,
                 created_at TEXT NOT NULL,
                 last_seen_at TEXT NOT NULL,
-                consent_analytics INTEGER NOT NULL DEFAULT 0
+                consent_analytics INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
             );
 
             CREATE TABLE IF NOT EXISTS learned_preferences (
@@ -126,8 +137,28 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 meta_json TEXT NOT NULL DEFAULT '{}',
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS user_deposits (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_key TEXT NOT NULL,
+                holder_name TEXT NOT NULL DEFAULT 'Self',
+                holder_is_senior INTEGER NOT NULL DEFAULT 0,
+                bank_id TEXT NOT NULL,
+                bank_name TEXT NOT NULL,
+                deposit_type TEXT NOT NULL,
+                principal_or_monthly_inr REAL NOT NULL,
+                interest_rate_pct REAL NOT NULL,
+                start_date TEXT NOT NULL,
+                maturity_date TEXT NOT NULL,
+                auto_renew INTEGER NOT NULL DEFAULT 0,
+                notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
             """
         )
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()]
+        if "user_id" not in cols:
+            conn.execute("ALTER TABLE sessions ADD COLUMN user_id INTEGER;")
 
 
 def ensure_session(session_id: str, db_path: Path = DB_PATH) -> dict[str, Any]:
@@ -382,5 +413,131 @@ def log_analytics_event(
 def reset_session_data(session_id: str, db_path: Path = DB_PATH) -> None:
     """DPDP Act 2023 user data erasure for current session."""
     with get_connection(db_path) as conn:
+        conn.execute("DELETE FROM user_deposits WHERE owner_key = ?", (f"sess:{session_id}",))
         conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
     ensure_session(session_id, db_path)
+
+
+def create_user(
+    username: str,
+    display_name: str,
+    role: str,
+    password_hash: str,
+    db_path: Path = DB_PATH,
+) -> dict[str, Any]:
+    now = utc_now_iso()
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO users (username, display_name, role, password_hash, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (username, display_name, role, password_hash, now),
+        )
+        row = conn.execute(
+            "SELECT id, username, display_name, role, created_at FROM users WHERE id = ?",
+            (int(cur.lastrowid),),
+        ).fetchone()
+        return dict(row)
+
+
+def get_user_by_username(username: str, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+        return dict(row) if row else None
+
+
+def get_user_by_id(user_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, username, display_name, role, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def attach_user_to_session(session_id: str, user_id: int, db_path: Path = DB_PATH) -> None:
+    with get_connection(db_path) as conn:
+        conn.execute(
+            "UPDATE sessions SET user_id = ? WHERE session_id = ?",
+            (user_id, session_id),
+        )
+        # Migrate any guest deposits created in this session into the user's account
+        conn.execute(
+            "UPDATE user_deposits SET owner_key = ? WHERE owner_key = ?",
+            (f"user:{user_id}", f"sess:{session_id}"),
+        )
+
+
+def detach_user_from_session(session_id: str, db_path: Path = DB_PATH) -> None:
+    with get_connection(db_path) as conn:
+        conn.execute("UPDATE sessions SET user_id = NULL WHERE session_id = ?", (session_id,))
+
+
+def resolve_owner_key(session_id: str, db_path: Path = DB_PATH) -> tuple[str, dict[str, Any] | None]:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT user_id FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+        user_id = row["user_id"] if row else None
+    if user_id:
+        user = get_user_by_id(int(user_id), db_path)
+        if user:
+            return f"user:{user['id']}", user
+    return f"sess:{session_id}", None
+
+
+def add_user_deposit(
+    owner_key: str,
+    bank_name: str,
+    deposit: dict[str, Any],
+    db_path: Path = DB_PATH,
+) -> int:
+    now = utc_now_iso()
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO user_deposits
+            (owner_key, holder_name, holder_is_senior, bank_id, bank_name, deposit_type,
+             principal_or_monthly_inr, interest_rate_pct, start_date, maturity_date, auto_renew, notes, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                owner_key,
+                deposit["holder_name"],
+                1 if deposit["holder_is_senior"] else 0,
+                deposit["bank_id"],
+                bank_name,
+                deposit["deposit_type"],
+                deposit["principal_or_monthly_inr"],
+                deposit["interest_rate_pct"],
+                deposit["start_date"],
+                deposit["maturity_date"],
+                1 if deposit["auto_renew"] else 0,
+                deposit.get("notes", ""),
+                now,
+            ),
+        )
+        return int(cur.lastrowid)
+
+
+def list_user_deposits(owner_key: str, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM user_deposits WHERE owner_key = ? ORDER BY maturity_date ASC, id DESC",
+            (owner_key,),
+        ).fetchall()
+        items = []
+        for r in rows:
+            d = dict(r)
+            d["holder_is_senior"] = bool(d["holder_is_senior"])
+            d["auto_renew"] = bool(d["auto_renew"])
+            items.append(d)
+        return items
+
+
+def delete_user_deposit(owner_key: str, deposit_id: int, db_path: Path = DB_PATH) -> bool:
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            "DELETE FROM user_deposits WHERE id = ? AND owner_key = ?",
+            (deposit_id, owner_key),
+        )
+        return cur.rowcount > 0
