@@ -15,6 +15,7 @@ from threading import Lock
 from typing import Any
 
 from app.config import (
+    ADMIN_INVITE_CODE,
     MAX_CORPUS_INR,
     MAX_MONTHLY_SAVINGS_INR,
     MIN_CORPUS_INR,
@@ -50,6 +51,9 @@ def verify_password(password: str, stored_hash: str) -> bool:
     salt, expected = parts[2], parts[3]
     dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iters).hex()
     return hmac.compare_digest(dk, expected)
+
+
+DUMMY_PBKDF2_HASH = hash_password("VaultStep-Timing-Guard-123")
 
 
 class ValidationError(ValueError):
@@ -344,11 +348,21 @@ def validate_register_payload(data: dict[str, Any]) -> dict[str, Any]:
         errors["username"] = "Username must be 3–32 characters (letters, numbers, ., _, -)."
     display_name = sanitize_text(data.get("display_name", ""), max_len=60) or username
     password = data.get("password", "")
-    if not isinstance(password, str) or len(password) < 6 or len(password) > 128:
-        errors["password"] = "Password must be 6–128 characters."
+    if (
+        not isinstance(password, str)
+        or len(password) < 8
+        or len(password) > 128
+        or not re.search(r"[A-Za-z]", password)
+        or not re.search(r"\d", password)
+    ):
+        errors["password"] = "Password must be 8–128 characters with at least 1 letter and 1 number."
     role = sanitize_text(data.get("role", "USER"), max_len=20).upper()
     if role not in VALID_ROLES:
         errors["role"] = f"Role must be one of {VALID_ROLES}."
+    if role == "ADMIN":
+        invite = sanitize_text(data.get("admin_invite_code", ""), max_len=100)
+        if not invite or not hmac.compare_digest(invite, ADMIN_INVITE_CODE):
+            errors["admin_invite_code"] = "Valid Admin Invite Code is required for ADMIN registration."
     if errors:
         raise ValidationError(errors)
     return {"username": username, "display_name": display_name, "password": password, "role": role}

@@ -348,7 +348,8 @@ body {
 }
 .nl-box label { display: block; font-weight: 600; font-size: 0.88rem; margin-bottom: 6px; }
 .nl-row { display: flex; gap: 8px; }
-.nl-row input { flex: 1; }
+.nl-row input { flex: 1; padding: 11px 12px; font-size: 0.96rem; border-color: #94a3b8; }
+input::placeholder, textarea::placeholder { color: #64748b; opacity: 1; }
 .preset-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
 .chip {
   background: #fff;

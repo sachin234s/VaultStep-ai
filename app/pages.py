@@ -67,7 +67,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=6" />
+  <link rel="stylesheet" href="/static/styles.css?v=7" />
 </head>
 <body data-page="{escape_html(path)}">
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -154,8 +154,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
     </div>
   </div>
 
-  <script src="/static/i18n.js?v=6" defer></script>
-  <script src="/static/app.js?v=6" defer></script>
+  <script src="/static/i18n.js?v=7" defer></script>
+  <script src="/static/app.js?v=7" defer></script>
 </body>
 </html>"""
 
@@ -246,7 +246,10 @@ def render_home_page(csrf_token: str) -> str:
               placeholder="e.g. I have 10 lakh and need constant monthly income" />
             <button id="btn-nl-submit" type="submit" class="btn btn-primary" data-i18n="btn_auto_plan">Build Plan Automatically</button>
           </div>
-          <div id="nl-error" class="field-error" role="alert"></div>
+          <div class="amt-row">
+            <span id="nl-error" class="field-error" role="alert"></span>
+            <small id="nl-char-count" class="muted">0 / 350 chars</small>
+          </div>
           <div class="preset-chips">
             <span class="muted" data-i18n="try_scenarios">Quick examples:</span>
             <button type="button" class="chip" data-preset="lump" data-i18n="preset_lump">₹10L Lump Sum + Monthly Income</button>
@@ -742,12 +745,17 @@ def render_account_page(csrf_token: str) -> str:
             <select id="reg_role">
               <option value="USER" selected>Individual / Family Saver (USER)</option>
               <option value="SENIOR">Senior Citizen 60+ (SENIOR — +0.50% &amp; ₹1L TDS)</option>
-              <option value="ADMIN">Bank Rate Admin (ADMIN — Publish official rate changes)</option>
+              <option value="ADMIN">Bank Rate Admin (ADMIN — Requires Invite Code)</option>
             </select>
           </div>
+          <div id="reg_admin_code_box" class="form-field hidden">
+            <label for="reg_admin_code">Admin Invite Code</label>
+            <input id="reg_admin_code" type="password" maxlength="100" placeholder="Enter admin invite code" />
+            <span class="field-error" data-err="admin_invite_code"></span>
+          </div>
           <div class="form-field">
-            <label for="reg_password">Password (min 6 chars)</label>
-            <input id="reg_password" type="password" minlength="6" maxlength="128" required />
+            <label for="reg_password">Password (min 8 chars, include letter &amp; number)</label>
+            <input id="reg_password" type="password" minlength="8" maxlength="128" required />
             <span class="field-error" data-err="password"></span>
           </div>
           <div id="register-form-error" class="form-alert hidden" role="alert"></div>

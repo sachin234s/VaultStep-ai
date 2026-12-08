@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -456,17 +457,28 @@ def get_user_by_id(user_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | No
         return dict(row) if row else None
 
 
-def attach_user_to_session(session_id: str, user_id: int, db_path: Path = DB_PATH) -> None:
+def attach_user_to_session(session_id: str, user_id: int, db_path: Path = DB_PATH) -> str:
+    """Rotate session ID upon authentication to prevent session fixation, migrating guest data."""
+    new_sid = str(uuid.uuid4())
+    now = utc_now_iso()
     with get_connection(db_path) as conn:
+        old_row = conn.execute(
+            "SELECT consent_analytics FROM sessions WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        consent = old_row["consent_analytics"] if old_row else 0
         conn.execute(
-            "UPDATE sessions SET user_id = ? WHERE session_id = ?",
-            (user_id, session_id),
+            "INSERT INTO sessions (session_id, user_id, created_at, last_seen_at, consent_analytics) VALUES (?, ?, ?, ?, ?)",
+            (new_sid, user_id, now, now, consent),
         )
-        # Migrate any guest deposits created in this session into the user's account
+        # Migrate session-scoped records to the rotated session
+        for tbl in ("learned_preferences", "planner_requests", "strategy_responses", "user_feedback", "rate_alerts"):
+            conn.execute(f"UPDATE {tbl} SET session_id = ? WHERE session_id = ?", (new_sid, session_id))
         conn.execute(
             "UPDATE user_deposits SET owner_key = ? WHERE owner_key = ?",
             (f"user:{user_id}", f"sess:{session_id}"),
         )
+        conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
+    return new_sid
 
 
 def detach_user_from_session(session_id: str, db_path: Path = DB_PATH) -> None:

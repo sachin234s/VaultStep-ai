@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+from app.config import ADMIN_INVITE_CODE
 from app.db import init_db
 from app.rates_policy import seed_rates_if_empty
 from app.security import SlidingWindowRateLimiter
@@ -50,7 +51,10 @@ class TestPortfolioAndRoles(unittest.TestCase):
             f"Content-Length: {len(b)}\r\nX-CSRF-Token: {csrf}\r\n{self._cookie_header()}\r\n"
         ).encode("utf-8") + b
         h = _InMemoryHandler(raw, self.server_obj)
-        status, _, _, body = _parse_raw_http_response(h.wfile.getvalue())
+        status, _, sc, body = _parse_raw_http_response(h.wfile.getvalue())
+        for c in sc:
+            k, v = c.split(";", 1)[0].split("=", 1)
+            self.cookies[k.strip()] = v.strip()
         return status, json.loads(body.decode("utf-8"))
 
     def test_portfolio_maturity_alerts_dicgc_and_reinvestment(self) -> None:
@@ -112,7 +116,7 @@ class TestPortfolioAndRoles(unittest.TestCase):
         st_sample, _ = self._post("/api/portfolio/sample", {}, csrf)
         self.assertEqual(st_sample, 201)
 
-        # Register as regular USER -> migrates guest deposits & denies admin endpoint
+        # Register as regular USER -> rotates session & migrates guest deposits
         st_reg, reg_body = self._post(
             "/api/auth/register",
             {"username": "rahul_k", "display_name": "Rahul K", "role": "USER", "password": "secret123"},
@@ -120,29 +124,78 @@ class TestPortfolioAndRoles(unittest.TestCase):
         )
         self.assertEqual(st_reg, 201)
         self.assertEqual(reg_body["user"]["role"], "USER")
+        rotated_csrf = reg_body["csrf_token"]
+        self.assertNotEqual(rotated_csrf, csrf)
 
         _, port_after_reg = self._get("/api/portfolio")
         self.assertEqual(port_after_reg["portfolio"]["summary"]["total_deposits"], 3)
 
         # Non-admin must be blocked with 403 on official admin rate publish
         st_forbidden, _ = self._post(
-            "/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, csrf
+            "/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, rotated_csrf
         )
         self.assertEqual(st_forbidden, 403)
 
-        # Logout, register ADMIN, and verify admin rate update succeeds
-        self._post("/api/auth/logout", {}, csrf)
-        st_admin, _ = self._post(
+        # Logout, verify ADMIN registration without invite code fails (422)
+        self._post("/api/auth/logout", {}, rotated_csrf)
+        st_no_code, _ = self._post(
             "/api/auth/register",
-            {"username": "rate_admin", "display_name": "Rate Admin", "role": "ADMIN", "password": "admin123"},
-            csrf,
+            {"username": "bad_admin", "display_name": "Bad Admin", "role": "ADMIN", "password": "admin123"},
+            rotated_csrf,
+        )
+        self.assertEqual(st_no_code, 422)
+
+        # Register ADMIN with valid invite code, and verify admin rate update succeeds
+        st_admin, admin_body = self._post(
+            "/api/auth/register",
+            {
+                "username": "rate_admin",
+                "display_name": "Rate Admin",
+                "role": "ADMIN",
+                "admin_invite_code": ADMIN_INVITE_CODE,
+                "password": "admin123",
+            },
+            rotated_csrf,
         )
         self.assertEqual(st_admin, 201)
+        admin_csrf = admin_body["csrf_token"]
         st_pub, pub_body = self._post(
-            "/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, csrf
+            "/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, admin_csrf
         )
         self.assertEqual(st_pub, 200)
         self.assertEqual(pub_body["updated_by"], "rate_admin")
+
+    def test_auth_bruteforce_rate_limit_and_sql_injection_safety(self) -> None:
+        _, sess = self._get("/api/session")
+        csrf = sess["csrf_token"]
+
+        # Weak password rejected
+        st_weak, _ = self._post(
+            "/api/auth/register",
+            {"username": "weak_user", "role": "USER", "password": "onlyletters"},
+            csrf,
+        )
+        self.assertEqual(st_weak, 422)
+
+        # SQL injection string in NL prompt & deposit holder name handled safely
+        st_sqli, _ = self._post(
+            "/api/plan/natural",
+            {"prompt": "I have 10 lakh'; DROP TABLE users; --"},
+            csrf,
+        )
+        self.assertEqual(st_sqli, 200)
+
+        # Brute-force login rate limit triggers HTTP 429 after 8 attempts
+        statuses = []
+        for _ in range(10):
+            st, _ = self._post(
+                "/api/auth/login",
+                {"username": "nobody_user", "password": "wrongpass1"},
+                csrf,
+            )
+            statuses.append(st)
+        self.assertIn(401, statuses)
+        self.assertIn(429, statuses)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,97 @@
+# VaultStep — Developer's Guide
+
+This guide covers architecture internals, database schema, API contracts, security invariants, and extension workflows for developers contributing to **VaultStep**.
+
+---
+
+## 1. Runtime & Local Setup
+
+VaultStep intentionally uses **Python 3.13 standard library + SQLite + vanilla HTML5/CSS3/ES6+** with zero external `pip` or `npm` dependencies.
+
+```bash
+# Run locally
+python3 main.py
+
+# Run full test suite (15+ unit, portfolio, RBAC, i18n parity & security tests)
+python3 -m unittest discover -s tests -v
+
+# Bytecode syntax check
+python3 -m compileall -q app main.py tests
+```
+
+### Environment Variables
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `VAULTSTEP_HOST` | `127.0.0.1` | Bind host for HTTP server |
+| `VAULTSTEP_PORT` | `8080` | Bind port for HTTP server |
+| `VAULTSTEP_DB_PATH` | `data/vaultstep.db` | SQLite database file path (WAL mode) |
+| `VAULTSTEP_SESSION_SECRET` | Auto-generated in `data/.session_secret` | 32-byte HMAC-SHA256 secret for signing session cookies & CSRF tokens |
+| `VAULTSTEP_ADMIN_CODE` | `VAULTSTEP-ADMIN-POC` | Invite/bootstrap secret required when registering an `ADMIN` user |
+
+---
+
+## 2. Module Responsibilities
+
+| Module | Responsibility | Key Invariant |
+| :--- | :--- | :--- |
+| [main.py](../main.py) | CLI entrypoint launching `ThreadingHTTPServer` | Loads config from env |
+| [app/config.py](../app/config.py) | Tax, TDS, DICGC (`₹5,00,000`), validation bounds, HMAC secret loader | Never commit `data/.session_secret` |
+| [app/db.py](../app/db.py) | SQLite WAL schema, auto-migrations, parameterized queries, session rotation | 100% `?`-parameterized SQL |
+| [app/security.py](../app/security.py) | PBKDF2 hashing, HMAC session/CSRF tokens, sliding-window rate limiters, validators | Constant-time `hmac.compare_digest` |
+| [app/rates_policy.py](../app/rates_policy.py) | Seeded PSU/Private/SFB slabs, RBI policy profiles, rate-change simulator | Evaluates active `rate_alerts` on shifts |
+| [app/math_engine.py](../app/math_engine.py) | Deterministic FD/RD compounding, reverse RD solver, TDS/DICGC checks, Mode A/B solvers | Zero LLM math; deterministic `₹` outputs |
+| [app/portfolio.py](../app/portfolio.py) | Existing deposit maturity countdown (`5D`/`1M`), per-holder DICGC check, reinvestment planner | Scoped to `owner_key` |
+| [app/ai_layer.py](../app/ai_layer.py) | NL prompt intent parser, rationale generator, per-session feedback preference learner | Never bypasses `security.py` validation |
+| [app/i18n.py](../app/i18n.py) | Server-side EN/HI/KN walkthrough & expandable deposit execution steps | Mirrors `lang` param (`en`/`hi`/`kn`) |
+| [app/pages.py](../app/pages.py) | HTML5 shells, unique meta/OG tags, progressive-disclosure forms, custom 404 | Strict CSP (zero inline JS/CSS) |
+| [app/server.py](../app/server.py) | Routing, auth/RBAC middleware, CSRF & Content-Type enforcement, SEO & static assets | Rotates `session_id` on login/register |
+| [static/i18n.js](../static/i18n.js) | Client-side EN/HI/KN translation dictionary & `.lang-btn` handler | Parity tested against `app/pages.py` |
+| [static/app.js](../static/app.js) | DOM rendering, Indian `en-IN` formatting, CSRF refresh, portfolio/account controllers | Escapes all dynamic text via `esc()` |
+
+---
+
+## 3. HTTP API Reference
+
+All `POST` requests require:
+1. Valid signed `vaultstep_sid` cookie (`HttpOnly; SameSite=Lax`)
+2. Matching `X-CSRF-Token` header
+3. `Content-Type: application/json` (payload ≤ `64 KB`)
+
+### Auth & Session
+- `GET /api/session` — Returns `csrf_token`, `current_user`, `preferences`, `history`, `alerts`, `maturity_alerts`, `portfolio_summary`, `feedback_history`.
+- `POST /api/auth/register` — Registers `USER`, `SENIOR`, or `ADMIN` (requires `admin_invite_code` for `ADMIN`). Rotates `session_id` and returns updated `csrf_token`. Rate-limited (`8 req/min`).
+- `POST /api/auth/login` — Verifies PBKDF2 password (timing-safe dummy hash on unknown user), rotates `session_id`, migrates guest deposits, returns updated `csrf_token`. Rate-limited (`8 req/min` per IP & per username).
+- `POST /api/auth/logout` — Detaches `user_id` from session.
+- `POST /api/session/reset` — DPDP Act 2023 erasure for current session & guest deposits.
+
+### Planning & Feedback
+- `POST /api/plan/lump-sum` — Mode A deterministic solver (`corpus_inr`, `expected_monthly_income_inr`, `horizon_months`, `tax_slab_pct`, `policy_stance`, `allowed_bank_tiers`, optional `selected_banks`, `lang`).
+- `POST /api/plan/monthly-goals` — Mode B multi-goal step-up solver (allocates 100% of `monthly_savings_inr` across goal RDs + `surplus_allocation`).
+- `POST /api/plan/natural` — Parses plain-English `prompt` into Mode A or Mode B, runs solver, persists history.
+- `POST /api/feedback` — Stores rating/tag/comment and updates `learned_preferences` (`preferred_bank_tiers`, `liquidity_weight`).
+
+### Portfolio, Rates & Alerts
+- `GET /api/portfolio?policy=...&lang=...` — Returns enriched deposits, `URGENT_5_DAY`/`NOTICE_1_MONTH` alerts, DICGC warnings, and reinvestment playbooks.
+- `POST /api/portfolio` / `POST /api/portfolio/sample` / `POST /api/portfolio/delete` — CRUD scoped strictly to `owner_key` (`user:<id>` or `sess:<sid>`).
+- `GET /api/rates?tier=...` — Lists tracked FD/RD slabs.
+- `POST /api/rates/simulate` — Simulates `delta_bps` (`-200..+200`) and evaluates `ACTIVE` rate alerts.
+- `POST /api/admin/rates/update` — **RBAC Protected (`ADMIN` only, `403` otherwise)** official rate publisher.
+- `POST /api/alerts` — Creates `ABOVE_OR_EQUAL` / `BELOW_OR_EQUAL` rate alert.
+
+---
+
+## 4. Security Checklist for Contributors
+
+1. **Never bypass `security.py`:** Every new endpoint must validate types, numeric bounds, enums, and string lengths via dedicated `validate_*` helpers.
+2. **Preserve Session Rotation:** Any privilege escalation (login, register, password reset) must call `attach_user_to_session` (which rotates `session_id` and returns a new `csrf_token`).
+3. **Never interpolate SQL:** Always use `sqlite3` `?` placeholders in `app/db.py`.
+4. **Preserve Strict CSP:** Never add inline `<script>`, `onclick="..."`, or `style="..."` attributes in `app/pages.py` or `static/app.js`; use CSS classes and native HTML elements (`<progress>`, `<details>`).
+5. **Preserve i18n Parity:** Every new `data-i18n` key added in `app/pages.py` must be added to `en`, `hi`, and `kn` in `static/i18n.js` (`test_all_page_i18n_keys_exist_in_js_dictionary` enforces this automatically).
+
+---
+
+## 5. Common Extension Tasks
+
+- **Add a New Bank / Slab:** Append slabs in `SEED_RATES` in [app/rates_policy.py](../app/rates_policy.py), add the `bank_id` to `VALID_BANK_IDS` in [app/security.py](../app/security.py), and add the checkbox/option in [app/pages.py](../app/pages.py).
+- **Add a New Language:** Add a translation block in `DIC` in [static/i18n.js](../static/i18n.js), update `VALID_LANGUAGES` in [app/security.py](../app/security.py), and add localized branches in [app/i18n.py](../app/i18n.py) and [app/portfolio.py](../app/portfolio.py).
+- **Testing HTTP Routes Without Sockets:** Use `_InMemoryHandler` in [tests/test_security_and_api.py](../tests/test_security_and_api.py) so integration tests run fast inside restricted sandboxes without binding TCP ports.

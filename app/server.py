@@ -58,6 +58,7 @@ from app.pages import (
 from app.portfolio import enrich_portfolio, get_bank_name_map
 from app.rates_policy import get_all_rates, seed_rates_if_empty, simulate_rate_change
 from app.security import (
+    DUMMY_PBKDF2_HASH,
     SlidingWindowRateLimiter,
     ValidationError,
     generate_csrf_token,
@@ -88,6 +89,12 @@ class VaultStepHandler(BaseHTTPRequestHandler):
     @property
     def rate_limiter(self) -> SlidingWindowRateLimiter:
         return getattr(self.server, "rate_limiter")
+
+    @property
+    def auth_rate_limiter(self) -> SlidingWindowRateLimiter:
+        if not hasattr(self.server, "auth_rate_limiter"):
+            self.server.auth_rate_limiter = SlidingWindowRateLimiter(max_requests=8, window_seconds=60)  # type: ignore[attr-defined]
+        return getattr(self.server, "auth_rate_limiter")
 
     def log_message(self, format: str, *args: Any) -> None:
         # Suppress noisy stdout access logs during tests unless needed
@@ -149,6 +156,9 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         self.wfile.write(encoded)
 
     def _read_json_body(self) -> dict[str, Any]:
+        ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if ctype and ctype != "application/json":
+            raise ValidationError({"body": "Content-Type must be application/json."})
         length_str = self.headers.get("Content-Length", "0")
         try:
             length = int(length_str)
@@ -474,6 +484,11 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/auth/register":
+            client_ip = self.client_address[0] if self.client_address else "local"
+            ok_auth, retry_after = self.auth_rate_limiter.allow(f"auth-reg:{client_ip}")
+            if not ok_auth:
+                self._send_json(429, {"error": f"Too many auth attempts. Retry in {retry_after}s."}, sid, is_new)
+                return
             try:
                 clean = validate_register_payload(data)
             except ValidationError as exc:
@@ -490,23 +505,30 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             except sqlite3.IntegrityError:
                 self._send_json(409, {"error": "Username already exists. Please sign in or pick another."}, sid, is_new)
                 return
-            attach_user_to_session(sid, int(user["id"]), db_path=self.db_path)
-            self._send_json(201, {"user": user}, sid, is_new)
+            new_sid = attach_user_to_session(sid, int(user["id"]), db_path=self.db_path)
+            self._send_json(201, {"user": user, "csrf_token": generate_csrf_token(new_sid)}, new_sid, True)
             return
 
         if path == "/api/auth/login":
+            client_ip = self.client_address[0] if self.client_address else "local"
             try:
                 clean = validate_login_payload(data)
             except ValidationError as exc:
                 self._send_json(422, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
                 return
+            ok_ip, retry_ip = self.auth_rate_limiter.allow(f"auth-ip:{client_ip}")
+            ok_user, retry_usr = self.auth_rate_limiter.allow(f"auth-usr:{clean['username']}")
+            if not ok_ip or not ok_user:
+                self._send_json(429, {"error": f"Too many login attempts. Retry in {max(retry_ip, retry_usr)}s."}, sid, is_new)
+                return
             user_row = get_user_by_username(clean["username"], db_path=self.db_path)
-            if not user_row or not verify_password(clean["password"], user_row["password_hash"]):
+            stored_hash = user_row["password_hash"] if user_row else DUMMY_PBKDF2_HASH
+            if not verify_password(clean["password"], stored_hash) or not user_row:
                 self._send_json(401, {"error": "Invalid username or password."}, sid, is_new)
                 return
-            attach_user_to_session(sid, int(user_row["id"]), db_path=self.db_path)
+            new_sid = attach_user_to_session(sid, int(user_row["id"]), db_path=self.db_path)
             safe_user = {k: user_row[k] for k in ("id", "username", "display_name", "role", "created_at")}
-            self._send_json(200, {"user": safe_user}, sid, is_new)
+            self._send_json(200, {"user": safe_user, "csrf_token": generate_csrf_token(new_sid)}, new_sid, True)
             return
 
         if path == "/api/auth/logout":
@@ -627,5 +649,6 @@ def create_server(
     server = ThreadingHTTPServer((host, port), VaultStepHandler)
     server.db_path = db_path  # type: ignore[attr-defined]
     server.rate_limiter = SlidingWindowRateLimiter(max_requests=120, window_seconds=60)  # type: ignore[attr-defined]
+    server.auth_rate_limiter = SlidingWindowRateLimiter(max_requests=8, window_seconds=60)  # type: ignore[attr-defined]
     server.quiet = quiet  # type: ignore[attr-defined]
     return server

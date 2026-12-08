@@ -34,6 +34,7 @@ def _load_or_create_secret() -> bytes:
 SESSION_SECRET: bytes = _load_or_create_secret()
 SESSION_COOKIE_NAME = "vaultstep_sid"
 SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30  # 30 days
+ADMIN_INVITE_CODE = os.environ.get("VAULTSTEP_ADMIN_CODE", "VAULTSTEP-ADMIN-POC")
 
 # Indian Banking & Tax Guardrails
 DICGC_INSURANCE_CAP_INR = 500_000.0  # ₹5,00,000 per bank (principal + interest)

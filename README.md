@@ -22,7 +22,8 @@ A zero-dependency, security-hardened Python 3.13 + SQLite + responsive HTML/CSS/
 
 ## Documentation
 - **[Complete User Guide (`docs/USER_GUIDE.md`)](docs/USER_GUIDE.md)** — Detailed walkthrough for new users, family portfolios, maturity alerts, roles, and Indian FD/RD rules.
-- **[Product, Security & Architecture Spec (`docs/ARCHITECTURE_AND_SPEC.md`)](docs/ARCHITECTURE_AND_SPEC.md)** — Deterministic formulas, system diagrams, SQLite schema, RBAC/security architecture, and Google Play Store MVP roadmap.
+- **[Developer's Guide (`docs/DEVELOPER_GUIDE.md`)](docs/DEVELOPER_GUIDE.md)** — Module breakdown, API contracts, environment config, contributor security checklist, and extension workflows.
+- **[Product, Security & Architecture Spec (`docs/ARCHITECTURE_AND_SPEC.md`)](docs/ARCHITECTURE_AND_SPEC.md)** — Deterministic formulas, system & DB ER diagrams, SQLite schema, RBAC/security architecture, and Google Play Store MVP roadmap.
 
 ---
 

@@ -3,8 +3,14 @@
   "use strict";
 
   const csrfMeta = document.querySelector('meta[name="csrf-token"]');
-  const csrfToken = csrfMeta ? csrfMeta.getAttribute("content") : "";
+  let csrfToken = csrfMeta ? csrfMeta.getAttribute("content") : "";
   const pagePath = document.body.getAttribute("data-page") || "/";
+
+  function updateCsrfToken(nextToken) {
+    if (!nextToken) return;
+    csrfToken = nextToken;
+    if (csrfMeta) csrfMeta.setAttribute("content", nextToken);
+  }
 
   function esc(val) {
     return String(val == null ? "" : val)
@@ -302,18 +308,27 @@
       }
     }
 
+    const regRoleSel = document.getElementById("reg_role");
+    const adminCodeBox = document.getElementById("reg_admin_code_box");
+    if (regRoleSel && adminCodeBox) {
+      regRoleSel.addEventListener("change", () => {
+        adminCodeBox.classList.toggle("hidden", regRoleSel.value !== "ADMIN");
+      });
+    }
+
     document.getElementById("login-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const errBox = document.getElementById("login-form-error");
       errBox.classList.add("hidden");
       try {
-        await apiFetch("/api/auth/login", {
+        const res = await apiFetch("/api/auth/login", {
           method: "POST",
           body: JSON.stringify({
             username: document.getElementById("login_username").value,
             password: document.getElementById("login_password").value,
           }),
         });
+        updateCsrfToken(res.csrf_token);
         await refreshAccountStatus();
       } catch (err) {
         errBox.textContent = err.message || "Sign in failed.";
@@ -326,15 +341,17 @@
       const errBox = document.getElementById("register-form-error");
       errBox.classList.add("hidden");
       try {
-        await apiFetch("/api/auth/register", {
+        const res = await apiFetch("/api/auth/register", {
           method: "POST",
           body: JSON.stringify({
             username: document.getElementById("reg_username").value,
             display_name: document.getElementById("reg_display").value,
             role: document.getElementById("reg_role").value,
+            admin_invite_code: (document.getElementById("reg_admin_code") || {}).value || "",
             password: document.getElementById("reg_password").value,
           }),
         });
+        updateCsrfToken(res.csrf_token);
         await refreshAccountStatus();
       } catch (err) {
         errBox.textContent = err.message || "Registration failed.";
@@ -833,6 +850,12 @@
   const nlForm = document.getElementById("nl-form");
   const nlPrompt = document.getElementById("nl-prompt");
   const nlError = document.getElementById("nl-error");
+  const nlCharCount = document.getElementById("nl-char-count");
+  if (nlPrompt && nlCharCount) {
+    nlPrompt.addEventListener("input", () => {
+      nlCharCount.textContent = `${nlPrompt.value.length} / 350 chars`;
+    });
+  }
 
   function syncFormFromParsed(mode, input) {
     if (!input) return;

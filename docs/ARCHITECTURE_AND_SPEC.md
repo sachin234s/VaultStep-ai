@@ -113,6 +113,68 @@ flowchart LR
     API <-->|"Parameterized SQLite WAL"| DB[("SQLite Store (db.py)")]
 ```
 
+### Database Entity-Relationship Architecture
+
+```mermaid
+erDiagram
+    USERS ||--o{ SESSIONS : "authenticates"
+    SESSIONS ||--|| LEARNED_PREFERENCES : "adapts"
+    SESSIONS ||--o{ PLANNER_REQUESTS : "submits"
+    PLANNER_REQUESTS ||--|| STRATEGY_RESPONSES : "produces"
+    SESSIONS ||--o{ STRATEGY_RESPONSES : "owns"
+    SESSIONS ||--o{ USER_FEEDBACK : "logs"
+    STRATEGY_RESPONSES ||--o{ USER_FEEDBACK : "receives"
+    SESSIONS ||--o{ RATE_ALERTS : "watches"
+    USERS ||--o{ USER_DEPOSITS : "owns (owner_key=user:id)"
+    SESSIONS ||--o{ USER_DEPOSITS : "owns guest (owner_key=sess:sid)"
+
+    USERS {
+        int id PK
+        string username UK
+        string display_name
+        string role "USER | SENIOR | ADMIN"
+        string password_hash "PBKDF2-HMAC-SHA256"
+        string created_at
+    }
+    SESSIONS {
+        string session_id PK
+        int user_id FK "nullable"
+        int consent_analytics
+        string created_at
+        string last_seen_at
+    }
+    USER_DEPOSITS {
+        int id PK
+        string owner_key "user:id | sess:sid"
+        string holder_name
+        int holder_is_senior
+        string bank_id
+        string deposit_type "FD | RD"
+        float principal_or_monthly_inr
+        float interest_rate_pct
+        string start_date
+        string maturity_date
+        int auto_renew
+    }
+    RATE_SNAPSHOTS {
+        int id PK
+        string bank_id
+        string tier "PSU | PRIVATE | SFB"
+        int tenure_months
+        float fd_rate
+        float senior_fd_rate
+        float rd_rate
+        float senior_rd_rate
+    }
+    ANALYTICS_EVENTS {
+        int id PK
+        string session_id
+        string event_name
+        string page_path
+        string meta_json
+    }
+```
+
 ### Core SQLite Tables
 1. `users` — `id`, `username` (UNIQUE), `display_name`, `role` (`USER` / `SENIOR` / `ADMIN`), `password_hash` (PBKDF2-HMAC-SHA256), `created_at`
 2. `sessions` — `session_id` (UUID), `user_id` (optional FK), `created_at`, `last_seen_at`, `consent_analytics`
@@ -132,13 +194,13 @@ flowchart LR
 1. **Zero-Trust Input Validation:** Strict type, range, and enum checks on all numeric fields (`amount` bounded `₹1,000`–`₹10,00,00,000`, `tax_slab` in `{0, 5, 10, 15, 20, 30}`, `step_up` `0%`–`50%`), string length caps, and HTML escaping (`html.escape`) on any echoed text to eliminate XSS.
 2. **Session, Auth & CSRF Protection:**
    - Cryptographically random `session_id` signed with server-side HMAC-SHA256 secret stored in `HttpOnly; SameSite=Lax; Path=/` cookie.
-   - Optional user accounts use `PBKDF2-HMAC-SHA256` (`200,000` iterations, random 16-byte salt) and enforce role-based access control (`ADMIN` required for `/api/admin/rates/update`) plus per-owner deposit isolation (`owner_key`).
-   - `X-CSRF-Token` derived via HMAC binding to session, enforced on every `POST` route.
+   - Optional user accounts use `PBKDF2-HMAC-SHA256` (`200,000` iterations, random 16-byte salt, timing-safe dummy check on unknown usernames), rotate `session_id` upon login/registration to prevent session fixation, require `VAULTSTEP_ADMIN_CODE` for `ADMIN` registration, and enforce RBAC (`ADMIN` required for `/api/admin/rates/update`) plus per-owner deposit isolation (`owner_key`).
+   - `X-CSRF-Token` derived via HMAC binding to session, enforced on every `POST` route alongside `Content-Type: application/json` validation.
 3. **SQL Injection Prevention:** 100% parameterized `sqlite3` queries (`?` placeholders); WAL mode enabled for safe concurrency.
 4. **HTTP Security Headers:**
    - `Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'`
    - `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: geolocation=(), camera=(), microphone=()`
-5. **Rate Limiting:** Per-session/IP sliding-window throttling (e.g., 60 API calls/min) returning HTTP `429 Too Many Requests`.
+5. **Rate Limiting:** Global sliding-window throttling (`120 req/min`) plus dedicated strict brute-force protection (`8 req/min` per IP & per username) on `/api/auth/login` and `/api/auth/register` returning HTTP `429 Too Many Requests`.
 6. **India DPDP Act 2023 Alignment:**
    - No Aadhaar, PAN, phone number, or bank account credentials collected in the POC.
    - Explicit cookie/analytics consent banner before recording `analytics_events`.
