@@ -73,7 +73,9 @@ Given `monthly_savings`, `annual_step_up_pct`, and $G$ recurring goals $\{(name_
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                    Browser / Mobile PWA Frontend                        │
-│  • Dual-Mode Planner (Lump-Sum + Monthly Step-Up Multi-Goal)            │
+│  • 1-Click Starter Cards + Progressive Disclosure (Mode A & Mode B)     │
+│  • Optional Bank Picker + Quick ₹ Chips + Expandable Booking Steps      │
+│  • Multilingual i18n (English | हिन्दी | ಕನ್ನಡ) via static/i18n.js       │
 │  • Rate Matrix & Alert Simulator  • Session History & Feedback Loop     │
 │  • 20-Point Launch Readiness (404, Meta, OG, Robots, Sitemap, DPDP)     │
 └───────────────────────────────┬─────────────────────────────────────────┘
@@ -86,13 +88,25 @@ Given `monthly_savings`, `annual_step_up_pct`, and $G$ recurring goals $\{(name_
 └──────┬──────────────────────┬───────────────────────┬───────────────────┘
        │                      │                       │
 ┌──────▼──────────┐  ┌────────▼───────────┐  ┌────────▼──────────────────┐
-│ Deterministic   │  │ NLP, Policy &      │  │ SQLite Persistence Store  │
-│ Math & Strategy │  │ Feedback Learner   │  │ • sessions                │
+│ Deterministic   │  │ NLP, Policy, i18n  │  │ SQLite Persistence Store  │
+│ Math & Strategy │  │ & Feedback Learner │  │ • sessions                │
 │ Solver          │  │ • Goal text parser │  │ • planner_requests        │
 │ • FD / RD math  │  │ • RBI/Tax advisor  │  │ • strategy_responses      │
-│ • TDS & DICGC   │  │ • Per-user pref    │  │ • rate_snapshots & alerts │
-│ • Step-up goals │  │   adaptation       │  │ • user_feedback & events  │
+│ • Bank filter   │  │ • EN/HI/KN guides  │  │ • rate_snapshots & alerts │
+│ • TDS & DICGC   │  │ • Per-user pref    │  │ • user_feedback & events  │
+│ • Step-up goals │  │   adaptation       │  │                           │
 └─────────────────┘  └────────────────────┘  └───────────────────────────┘
+```
+
+```mermaid
+flowchart LR
+    U["Indian Saver (EN / HI / KN)"] --> UI["Browser UI (Starter Cards / NL Prompt / Mode A & B)"]
+    UI -->|"X-CSRF-Token + Signed Session Cookie"| API["VaultStep Security Middleware"]
+    API -->|"Validate bounds, tiers, selected_banks, lang"| SOLVER["Deterministic Math Engine (math_engine.py)"]
+    API -->|"Parse NL intent & adapt preferences"| AI["NLP & Feedback Learner (ai_layer.py)"]
+    SOLVER -->|"Query slabs & policy stance"| RATES["Indian Bank Rates & RBI Policy (rates_policy.py)"]
+    SOLVER -->|"Generate localized walkthrough & <details> steps"| I18N["Localized Action Guides (i18n.py)"]
+    API <-->|"Parameterized SQLite WAL"| DB[("SQLite Store (db.py)")]
 ```
 
 ### Core SQLite Tables
@@ -132,7 +146,7 @@ Every item from the pre-launch web checklist is implemented as a real artifact/r
 1. **Custom 404 page** (`/any-missing-path` returns HTTP 404 with branded navigation)
 2. **Meta title per page** (unique `<title>` across `/`, `/rates`, `/privacy`, `/terms`, `/thank-you`, `/404`)
 3. **Meta description per page** (unique `<meta name="description">` per route)
-4. **CTA above the fold** (primary "Build My FD/RD Plan" & quick scenario chips visible immediately)
+4. **CTA above the fold** (primary "Create My Step-by-Step Plan" & 1-click starter goal cards visible immediately)
 5. **Favicon set** (`/favicon.svg`, `/favicon-32x32.png`, `/apple-touch-icon.png`)
 6. **Robots.txt file** (`/robots.txt`)
 7. **Sitemap.xml** (`/sitemap.xml`)
