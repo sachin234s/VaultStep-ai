@@ -114,7 +114,7 @@ VaultStep works seamlessly in **Guest Mode**, or you can create an optional acco
 | :--- | :--- | :--- |
 | **`USER`** | Individual & Family Savers | Syncs existing FDs/RDs across sessions; tracks multiple family holders (`Self`, `Spouse`) separately for DICGC ₹5L caps. |
 | **`SENIOR`** | Senior Citizens (60+ yrs) | Automatically enables Senior Citizen `+0.50%` rates and `₹1,00,000` Section 194A TDS thresholds in the planner. |
-| **`ADMIN`** | Bank Rate Managers | Unlocks **Official Rate Publishing** on `/rates` (protected by server-side RBAC; non-admin requests receive HTTP `403`). |
+| **`ADMIN`** | Bank Rate Managers | Unlocks **Official Rate Publishing** on `/rates` and the **Admin User & Role Management Console** on `/account` (change user roles, remove accounts, purge dormant guest sessions; protected by invite code & server-side RBAC). |
 
 > If you add deposits as a Guest and then register or sign in during the same session, your guest deposits automatically migrate into your account.
 

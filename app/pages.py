@@ -67,7 +67,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=7" />
+  <link rel="stylesheet" href="/static/styles.css?v=8" />
 </head>
 <body data-page="{escape_html(path)}">
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -81,10 +81,10 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
         </div>
       </a>
       <nav class="main-nav" aria-label="Primary navigation">
-        <a href="/" data-i18n="nav_planner" class="{'active' if path == '/' else ''}">Strategy Planner</a>
-        <a href="/portfolio" data-i18n="nav_portfolio" class="{'active' if path == '/portfolio' else ''}">My Deposits &amp; Alerts</a>
-        <a href="/rates" data-i18n="nav_rates" class="{'active' if path == '/rates' else ''}">Bank Rates &amp; Alerts</a>
-        <a href="/account" data-i18n="nav_account" class="{'active' if path == '/account' else ''}">Account &amp; Roles</a>
+        <a href="/" data-i18n="nav_planner" class="{'active' if path == '/' else ''}">Planner</a>
+        <a href="/portfolio" data-i18n="nav_portfolio" class="{'active' if path == '/portfolio' else ''}">My Deposits</a>
+        <a href="/rates" data-i18n="nav_rates" class="{'active' if path == '/rates' else ''}">Bank Rates</a>
+        <a href="/account" data-i18n="nav_account" class="{'active' if path == '/account' else ''}">Account</a>
         <a href="/privacy" data-i18n="nav_privacy" class="{'active' if path == '/privacy' else ''}">Privacy</a>
         <a href="/terms" data-i18n="nav_terms" class="{'active' if path == '/terms' else ''}">Terms</a>
       </nav>
@@ -154,8 +154,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
     </div>
   </div>
 
-  <script src="/static/i18n.js?v=7" defer></script>
-  <script src="/static/app.js?v=7" defer></script>
+  <script src="/static/i18n.js?v=8" defer></script>
+  <script src="/static/app.js?v=8" defer></script>
 </body>
 </html>"""
 
@@ -240,16 +240,14 @@ def render_home_page(csrf_token: str) -> str:
         <!-- Natural Language AI Prompt -->
         <form id="nl-form" class="nl-box" novalidate>
           <label for="nl-prompt" data-i18n="nl_label">Ask in plain language (we automatically extract amounts, goals &amp; timelines):</label>
-          <div class="nl-row">
-            <input id="nl-prompt" name="prompt" type="text" maxlength="350"
-              data-i18n-placeholder="nl_placeholder"
-              placeholder="e.g. I have 10 lakh and need constant monthly income" />
-            <button id="btn-nl-submit" type="submit" class="btn btn-primary" data-i18n="btn_auto_plan">Build Plan Automatically</button>
-          </div>
-          <div class="amt-row">
-            <span id="nl-error" class="field-error" role="alert"></span>
+          <textarea id="nl-prompt" name="prompt" rows="2" maxlength="350"
+            data-i18n-placeholder="nl_placeholder"
+            placeholder="e.g. I have 10 lakh and need constant monthly income"></textarea>
+          <div class="nl-actions-row">
             <small id="nl-char-count" class="muted">0 / 350 chars</small>
+            <button id="btn-nl-submit" type="submit" class="btn btn-primary btn-sm" data-i18n="btn_auto_plan">Build Plan Automatically</button>
           </div>
+          <span id="nl-error" class="field-error" role="alert"></span>
           <div class="preset-chips">
             <span class="muted" data-i18n="try_scenarios">Quick examples:</span>
             <button type="button" class="chip" data-preset="lump" data-i18n="preset_lump">₹10L Lump Sum + Monthly Income</button>
@@ -761,6 +759,32 @@ def render_account_page(csrf_token: str) -> str:
           <div id="register-form-error" class="form-alert hidden" role="alert"></div>
           <button type="submit" class="btn btn-secondary btn-block">Create Account &amp; Sign In</button>
         </form>
+      </div>
+    </section>
+
+    <section id="admin-users-panel" class="card hidden">
+      <div class="card-header">
+        <div>
+          <h2>Admin User &amp; Role Management</h2>
+          <p id="admin-guest-summary" class="muted">Loading user directory...</p>
+        </div>
+        <button id="btn-purge-dormant" type="button" class="btn btn-secondary btn-sm">Purge Dormant Guest Sessions</button>
+      </div>
+      <div id="admin-action-status" class="info-box hidden" aria-live="polite"></div>
+      <div class="table-wrap">
+        <table class="data-table" id="admin-users-table">
+          <thead>
+            <tr>
+              <th>Username</th>
+              <th>Display Name</th>
+              <th>Role</th>
+              <th>Deposits</th>
+              <th>Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
       </div>
     </section>
     """

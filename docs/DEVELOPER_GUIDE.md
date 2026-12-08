@@ -76,6 +76,8 @@ All `POST` requests require:
 - `GET /api/rates?tier=...` — Lists tracked FD/RD slabs.
 - `POST /api/rates/simulate` — Simulates `delta_bps` (`-200..+200`) and evaluates `ACTIVE` rate alerts.
 - `POST /api/admin/rates/update` — **RBAC Protected (`ADMIN` only, `403` otherwise)** official rate publisher.
+- `GET /api/admin/users` — **RBAC Protected (`ADMIN` only)** lists registered users, deposit counts, and dormant session counts.
+- `POST /api/admin/users/role` / `delete` / `purge-dormant` — **RBAC Protected (`ADMIN` only)** update user roles, remove dormant/unwanted accounts (with self-protection guards), and purge dormant guest sessions.
 - `POST /api/alerts` — Creates `ABOVE_OR_EQUAL` / `BELOW_OR_EQUAL` rate alert.
 
 ---

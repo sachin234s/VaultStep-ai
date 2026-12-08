@@ -6,7 +6,7 @@ import json
 import sqlite3
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -553,3 +553,77 @@ def delete_user_deposit(owner_key: str, deposit_id: int, db_path: Path = DB_PATH
             (deposit_id, owner_key),
         )
         return cur.rowcount > 0
+
+
+def admin_list_users(dormant_days: int = 30, db_path: Path = DB_PATH) -> dict[str, Any]:
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=dormant_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT u.id, u.username, u.display_name, u.role, u.created_at,
+                   MAX(s.last_seen_at) AS last_seen_at,
+                   (SELECT COUNT(*) FROM user_deposits d WHERE d.owner_key = 'user:' || u.id) AS deposit_count
+            FROM users u
+            LEFT JOIN sessions s ON s.user_id = u.id
+            GROUP BY u.id
+            ORDER BY u.id ASC
+            """
+        ).fetchall()
+        guest_total = conn.execute(
+            "SELECT COUNT(*) AS c FROM sessions WHERE user_id IS NULL"
+        ).fetchone()["c"]
+        dormant_guests = conn.execute(
+            """
+            SELECT COUNT(*) AS c FROM sessions s
+            WHERE s.user_id IS NULL
+              AND (s.last_seen_at < ? OR (
+                NOT EXISTS (SELECT 1 FROM planner_requests p WHERE p.session_id = s.session_id)
+                AND NOT EXISTS (SELECT 1 FROM user_deposits d WHERE d.owner_key = 'sess:' || s.session_id)
+              ))
+            """,
+            (cutoff,),
+        ).fetchone()["c"]
+
+        users = []
+        for r in rows:
+            u = dict(r)
+            last_seen = u["last_seen_at"]
+            u["is_dormant"] = (last_seen is None) or (last_seen < cutoff)
+            users.append(u)
+        return {
+            "users": users,
+            "guest_sessions_total": guest_total,
+            "dormant_guest_sessions": dormant_guests,
+        }
+
+
+def admin_update_user_role(user_id: int, new_role: str, db_path: Path = DB_PATH) -> bool:
+    with get_connection(db_path) as conn:
+        cur = conn.execute("UPDATE users SET role = ? WHERE id = ?", (new_role, user_id))
+        return cur.rowcount > 0
+
+
+def admin_delete_user(user_id: int, db_path: Path = DB_PATH) -> bool:
+    with get_connection(db_path) as conn:
+        conn.execute("DELETE FROM user_deposits WHERE owner_key = ?", (f"user:{user_id}",))
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        cur = conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        return cur.rowcount > 0
+
+
+def admin_purge_dormant(active_session_id: str, dormant_days: int = 30, db_path: Path = DB_PATH) -> dict[str, int]:
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=dormant_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with get_connection(db_path) as conn:
+        cur_guests = conn.execute(
+            """
+            DELETE FROM sessions
+            WHERE user_id IS NULL
+              AND session_id != ?
+              AND (last_seen_at < ? OR (
+                NOT EXISTS (SELECT 1 FROM planner_requests p WHERE p.session_id = sessions.session_id)
+                AND NOT EXISTS (SELECT 1 FROM user_deposits d WHERE d.owner_key = 'sess:' || sessions.session_id)
+              ))
+            """,
+            (active_session_id, cutoff),
+        )
+        return {"purged_guest_sessions": cur_guests.rowcount}

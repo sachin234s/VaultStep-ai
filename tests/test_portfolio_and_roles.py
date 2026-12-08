@@ -165,6 +165,28 @@ class TestPortfolioAndRoles(unittest.TestCase):
         self.assertEqual(st_pub, 200)
         self.assertEqual(pub_body["updated_by"], "rate_admin")
 
+        # Admin User & Role Management Console APIs
+        st_ulist, ulist = self._get("/api/admin/users")
+        self.assertEqual(st_ulist, 200)
+        self.assertEqual(len(ulist["users"]), 2)
+        rahul_row = next(u for u in ulist["users"] if u["username"] == "rahul_k")
+
+        # Upgrade rahul_k to SENIOR, then delete rahul_k
+        st_role, _ = self._post(
+            "/api/admin/users/role", {"user_id": rahul_row["id"], "role": "SENIOR"}, admin_csrf
+        )
+        self.assertEqual(st_role, 200)
+
+        st_del, del_body = self._post(
+            "/api/admin/users/delete", {"user_id": rahul_row["id"]}, admin_csrf
+        )
+        self.assertEqual(st_del, 200)
+        self.assertEqual(len(del_body["summary"]["users"]), 1)
+
+        # Purge dormant guest sessions
+        st_purge, _ = self._post("/api/admin/users/purge-dormant", {}, admin_csrf)
+        self.assertEqual(st_purge, 200)
+
     def test_auth_bruteforce_rate_limit_and_sql_injection_safety(self) -> None:
         _, sess = self._get("/api/session")
         csrf = sess["csrf_token"]

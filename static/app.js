@@ -285,6 +285,99 @@
   // ======================== ACCOUNT / ROLE PAGE LOGIC ========================
   const accountCard = document.getElementById("account-status-card");
   if (accountCard) {
+    const adminPanel = document.getElementById("admin-users-panel");
+    const adminTbody = document.querySelector("#admin-users-table tbody");
+    const adminSummary = document.getElementById("admin-guest-summary");
+    const adminStatus = document.getElementById("admin-action-status");
+
+    function renderAdminUsers(data, currentUserId) {
+      if (!adminPanel || !adminTbody) return;
+      if (adminSummary) {
+        adminSummary.textContent = `Registered users: ${data.users.length} • Guest sessions: ${data.guest_sessions_total} (${data.dormant_guest_sessions} dormant)`;
+      }
+      adminTbody.innerHTML = data.users
+        .map((u) => {
+          const isSelf = Number(u.id) === Number(currentUserId);
+          return `<tr>
+            <td><strong>@${esc(u.username)}</strong>${isSelf ? ' <span class="pill">You</span>' : ""}</td>
+            <td>${esc(u.display_name)}</td>
+            <td>
+              <select class="admin-role-select" data-uid="${u.id}" ${isSelf ? "disabled" : ""}>
+                <option value="USER" ${u.role === "USER" ? "selected" : ""}>USER</option>
+                <option value="SENIOR" ${u.role === "SENIOR" ? "selected" : ""}>SENIOR</option>
+                <option value="ADMIN" ${u.role === "ADMIN" ? "selected" : ""}>ADMIN</option>
+              </select>
+            </td>
+            <td>${u.deposit_count}</td>
+            <td><span class="${u.is_dormant ? "badge-notice" : "badge-active"}">${u.is_dormant ? "Dormant" : "Active"}</span></td>
+            <td>
+              <button type="button" class="btn btn-secondary btn-sm admin-del-btn" data-uid="${u.id}" ${isSelf ? "disabled" : ""}>Delete</button>
+            </td>
+          </tr>`;
+        })
+        .join("");
+
+      adminTbody.querySelectorAll(".admin-role-select").forEach((sel) => {
+        sel.addEventListener("change", async () => {
+          adminStatus.classList.add("hidden");
+          try {
+            const res = await apiFetch("/api/admin/users/role", {
+              method: "POST",
+              body: JSON.stringify({ user_id: Number(sel.dataset.uid), role: sel.value }),
+            });
+            adminStatus.textContent = "Updated user role.";
+            adminStatus.classList.remove("hidden");
+            renderAdminUsers(res.summary, currentUserId);
+          } catch (err) {
+            adminStatus.textContent = err.message;
+            adminStatus.classList.remove("hidden");
+          }
+        });
+      });
+
+      adminTbody.querySelectorAll(".admin-del-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          adminStatus.classList.add("hidden");
+          try {
+            const res = await apiFetch("/api/admin/users/delete", {
+              method: "POST",
+              body: JSON.stringify({ user_id: Number(btn.dataset.uid) }),
+            });
+            adminStatus.textContent = "Deleted user account and associated data.";
+            adminStatus.classList.remove("hidden");
+            renderAdminUsers(res.summary, currentUserId);
+          } catch (err) {
+            adminStatus.textContent = err.message;
+            adminStatus.classList.remove("hidden");
+          }
+        });
+      });
+    }
+
+    async function loadAdminUsers(currentUserId) {
+      if (!adminPanel) return;
+      try {
+        const data = await apiFetch("/api/admin/users", { method: "GET" });
+        adminPanel.classList.remove("hidden");
+        renderAdminUsers(data, currentUserId);
+      } catch (_) {
+        adminPanel.classList.add("hidden");
+      }
+    }
+
+    const btnPurge = document.getElementById("btn-purge-dormant");
+    if (btnPurge) {
+      btnPurge.addEventListener("click", async () => {
+        const res = await apiFetch("/api/admin/users/purge-dormant", { method: "POST", body: "{}" });
+        if (adminStatus) {
+          adminStatus.textContent = `Purged ${res.purged.purged_guest_sessions} dormant guest session(s).`;
+          adminStatus.classList.remove("hidden");
+        }
+        const sess = await apiFetch("/api/session", { method: "GET" });
+        if (sess.current_user) renderAdminUsers(res.summary, sess.current_user.id);
+      });
+    }
+
     async function refreshAccountStatus() {
       const sess = await apiFetch("/api/session", { method: "GET" });
       if (sess.current_user) {
@@ -303,8 +396,14 @@
           await apiFetch("/api/auth/logout", { method: "POST", body: "{}" });
           await refreshAccountStatus();
         });
+        if (u.role === "ADMIN") {
+          await loadAdminUsers(u.id);
+        } else if (adminPanel) {
+          adminPanel.classList.add("hidden");
+        }
       } else {
         accountCard.innerHTML = `<strong>Guest Session Active</strong><div class="muted">You can plan and track deposits anonymously, or sign in / create an account below to persist deposits across sessions or unlock Senior / Admin roles.</div>`;
+        if (adminPanel) adminPanel.classList.add("hidden");
       }
     }
 

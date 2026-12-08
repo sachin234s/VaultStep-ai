@@ -23,6 +23,10 @@ from app.assets import (
 from app.config import DB_PATH, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS, STATIC_DIR
 from app.db import (
     add_user_deposit,
+    admin_delete_user,
+    admin_list_users,
+    admin_purge_dormant,
+    admin_update_user_role,
     attach_user_to_session,
     create_user,
     delete_user_deposit,
@@ -60,6 +64,7 @@ from app.rates_policy import get_all_rates, seed_rates_if_empty, simulate_rate_c
 from app.security import (
     DUMMY_PBKDF2_HASH,
     SlidingWindowRateLimiter,
+    VALID_ROLES,
     ValidationError,
     generate_csrf_token,
     hash_password,
@@ -309,6 +314,13 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             qs = parse_qs(parsed.query)
             tier = qs.get("tier", [None])[0]
             self._send_json(200, {"rates": get_all_rates(tier=tier, db_path=self.db_path)}, sid, is_new)
+            return
+        if path == "/api/admin/users":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user or current_user["role"] != "ADMIN":
+                self._send_json(403, {"error": "Admin role required."}, sid, is_new)
+                return
+            self._send_json(200, admin_list_users(db_path=self.db_path), sid, is_new)
             return
 
         # Custom 404 for unknown routes
@@ -633,6 +645,58 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 self._send_json(404, {"error": str(exc)}, sid, is_new)
                 return
             self._send_json(200, {"published": result, "updated_by": current_user["username"]}, sid, is_new)
+            return
+
+        if path == "/api/admin/users/role":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user or current_user["role"] != "ADMIN":
+                self._send_json(403, {"error": "Admin role required."}, sid, is_new)
+                return
+            try:
+                target_uid = int(data.get("user_id", 0))
+            except (TypeError, ValueError):
+                target_uid = 0
+            new_role = sanitize_text(data.get("role", ""), max_len=20).upper()
+            if target_uid <= 0 or new_role not in VALID_ROLES:
+                self._send_json(422, {"error": "Provide a valid user_id and role."}, sid, is_new)
+                return
+            if target_uid == int(current_user["id"]) and new_role != "ADMIN":
+                self._send_json(422, {"error": "Cannot demote your own active ADMIN account."}, sid, is_new)
+                return
+            if not admin_update_user_role(target_uid, new_role, db_path=self.db_path):
+                self._send_json(404, {"error": "User not found."}, sid, is_new)
+                return
+            self._send_json(200, {"updated": True, "summary": admin_list_users(db_path=self.db_path)}, sid, is_new)
+            return
+
+        if path == "/api/admin/users/delete":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user or current_user["role"] != "ADMIN":
+                self._send_json(403, {"error": "Admin role required."}, sid, is_new)
+                return
+            try:
+                target_uid = int(data.get("user_id", 0))
+            except (TypeError, ValueError):
+                target_uid = 0
+            if target_uid <= 0:
+                self._send_json(422, {"error": "Provide a valid user_id."}, sid, is_new)
+                return
+            if target_uid == int(current_user["id"]):
+                self._send_json(422, {"error": "Cannot delete your own active ADMIN account."}, sid, is_new)
+                return
+            if not admin_delete_user(target_uid, db_path=self.db_path):
+                self._send_json(404, {"error": "User not found."}, sid, is_new)
+                return
+            self._send_json(200, {"deleted": True, "summary": admin_list_users(db_path=self.db_path)}, sid, is_new)
+            return
+
+        if path == "/api/admin/users/purge-dormant":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user or current_user["role"] != "ADMIN":
+                self._send_json(403, {"error": "Admin role required."}, sid, is_new)
+                return
+            purged = admin_purge_dormant(sid, db_path=self.db_path)
+            self._send_json(200, {"purged": purged, "summary": admin_list_users(db_path=self.db_path)}, sid, is_new)
             return
 
         self._send_json(404, {"error": "API endpoint not found."}, sid, is_new)
