@@ -130,6 +130,7 @@ erDiagram
     USERS ||--o{ USER_DEPOSITS : "owns (owner_key=user:id)"
     USERS ||--o{ PLANNER_REQUESTS : "owns (owner_key=user:id)"
     USERS ||--o{ RATE_ALERTS : "owns (owner_key=user:id)"
+    USERS ||--o{ NOTIFICATION_OUTBOX : "receives"
     SESSIONS ||--o{ USER_DEPOSITS : "owns guest (owner_key=sess:sid)"
 
     USERS {
@@ -137,6 +138,9 @@ erDiagram
         string username UK
         string display_name
         string role "USER | SENIOR | ADMIN | SUPERADMIN"
+        string email "optional"
+        string phone "optional +91"
+        string notify_channel "IN_APP | EMAIL | WHATSAPP | SMS | ALL"
         string password_hash "PBKDF2-HMAC-SHA256"
         string created_at
     }
@@ -177,6 +181,16 @@ erDiagram
         string page_path
         string meta_json
     }
+    NOTIFICATION_OUTBOX {
+        int id PK
+        string owner_key "user:id"
+        int user_id FK
+        string channel "EMAIL | WHATSAPP | SMS"
+        string recipient
+        string event_type "MATURITY_5_DAY | MATURITY_1_MONTH | RATE_ALERT | TEST"
+        string delivery_status "SENT_LIVE | LOGGED_POC | FAILED"
+        string dedupe_key
+    }
 ```
 
 ### Core SQLite Tables
@@ -191,6 +205,24 @@ erDiagram
 9. `rate_alerts` — `id`, `session_id`, `owner_key`, `bank_id`, `target_rate`, `direction`, `channel`, `status`, `triggered_message`, `created_at`
 10. `notification_outbox` — `id`, `owner_key`, `user_id`, `channel` (`EMAIL`/`WHATSAPP`/`SMS`), `recipient`, `event_type`, `subject`, `message_body`, `delivery_status`, `dedupe_key`, `created_at`
 11. `analytics_events` — `id`, `session_id`, `event_name`, `page_path`, `meta_json`, `created_at` (stored only when user accepts analytics in cookie banner)
+
+### User Management, RBAC & Session Lifecycle
+
+VaultStep supports zero-friction **Guest Mode** alongside persistent authenticated accounts (`USER`, `SENIOR`, `ADMIN`, `SUPERADMIN`) managed via `/account`:
+
+| Role | Bootstrap / Assignment | Permissions & Boundaries |
+| :--- | :--- | :--- |
+| **Guest (`sess:<sid>`)** | Automatic on first page load | Plans strategies, manages session portfolio/alerts; data migrates automatically if the user registers/logs in during that session. |
+| **`USER`** | Self-registration or Admin role update | Saves & restores deposits, planner history, learned preferences, rate alerts, and Email/WhatsApp/SMS notification settings across logins under `owner_key=user:<id>`. |
+| **`SENIOR`** | Self-registration or Admin role update | Same persistence as `USER`, plus automatic 60+ Senior Citizen rate tiers (`+0.50%`) and ₹1,00,000 Section 194A TDS awareness. |
+| **`ADMIN`** | Invite code (`VAULTSTEP_ADMIN_CODE`) or Admin Console promotion | Publishes official bank rate shifts (`POST /api/admin/rates/update`), lists non-sensitive user metrics (`GET /api/admin/users`), updates non-SuperAdmin roles, deletes non-SuperAdmin accounts, and purges dormant guest sessions. Blocked (`403`) from demoting/deleting any `SUPERADMIN` or accessing `/api/superadmin/dashboard`. |
+| **`SUPERADMIN`** | **First-user atomic bootstrap** (`count_admin_users() == 0`, no invite code needed inside SQLite `BEGIN IMMEDIATE`) or promoted by an existing `SUPERADMIN` | Full `ADMIN` capabilities + sole access to **SuperAdmin Platform & User Activity Dashboard** (`GET /api/superadmin/dashboard`) and `SUPERADMIN` role assignment; protected from demotion/deletion by secondary `ADMIN` users. |
+
+**Cross-Tab Identity & Session Continuity Flow:**
+1. **Top-Right Persistent Identity Bar:** Every HTML shell (`/`, `/portfolio`, `/rates`, `/account`, `/privacy`, `/terms`) renders `#global-user-bar` and `#global-logout-btn` at the top right, hydrated from `/api/session` and reactive to `English | हिन्दी | ಕನ್ನಡ` changes.
+2. **Login / Register (`attach_user_to_session`):** Rotates `session_id` (mitigating session fixation), re-points all `owner_key = user:<id>` records (`planner_requests`, `strategy_responses`, `learned_preferences`, `rate_alerts`, `user_feedback`) plus any current guest items onto the new `session_id`, and merges `user_deposits`.
+3. **Logout (`detach_user_from_session`):** Moves `owner_key = user:<id>` records onto an internal `owner-vault:<id>` anchor session (satisfying SQLite foreign keys while isolating private history from logged-out views) and issues a clean rotated guest `session_id` + `csrf_token`.
+4. **Multi-Channel Notifications (`app/notifications.py`):** Captures optional `email` and `phone` (`+91` E.164 normalized) at registration or in `/account`, dispatches idempotent **5-day / 1-month maturity** and **triggered rate alerts** via live SMTP/webhooks when configured or logs cleanly into `notification_outbox` with one-click WhatsApp Web / `mailto:` actions.
 
 ---
 

@@ -90,18 +90,27 @@
   const globalUserBar = document.getElementById("global-user-bar");
   const globalLogoutBtn = document.getElementById("global-logout-btn");
   let onAccountRefreshHook = null;
+  let lastSessionSnapshot = null;
 
   function applyGlobalUserBar(sess) {
+    lastSessionSnapshot = sess;
     if (!globalUserBar) return;
     const u = sess && sess.current_user;
     if (u) {
       globalUserBar.innerHTML = `<span class="user-dot auth" aria-hidden="true"></span><strong>${esc(u.display_name)}</strong> <span class="top-handle">@${esc(u.username)}</span> <span class="top-role-badge">${esc(u.role)}</span>`;
-      if (globalLogoutBtn) globalLogoutBtn.classList.remove("hidden");
+      if (globalLogoutBtn) {
+        globalLogoutBtn.textContent = t("btn_sign_out");
+        globalLogoutBtn.classList.remove("hidden");
+      }
     } else {
-      globalUserBar.innerHTML = `<span class="user-dot guest" aria-hidden="true"></span><span>Guest Mode · <a href="/account">Sign In / Register</a></span>`;
+      globalUserBar.innerHTML = `<span class="user-dot guest" aria-hidden="true"></span><span>${esc(t("guest_mode"))} · <a href="/account">${esc(t("signin_register"))}</a></span>`;
       if (globalLogoutBtn) globalLogoutBtn.classList.add("hidden");
     }
   }
+
+  window.addEventListener("vs:lang-changed", () => {
+    if (lastSessionSnapshot) applyGlobalUserBar(lastSessionSnapshot);
+  });
 
   if (globalLogoutBtn) {
     globalLogoutBtn.addEventListener("click", async () => {

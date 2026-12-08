@@ -89,6 +89,28 @@ All `POST` requests require:
 
 ---
 
+## 3A. User Management, RBAC & Multi-Channel Alerts (Developer Details)
+
+### Role Hierarchy & Guards
+- `VALID_ROLES = ("USER", "SENIOR", "ADMIN", "SUPERADMIN")` and `is_admin_role(role)` live in [app/security.py](../app/security.py).
+- **Atomic First-User Bootstrap:** When `count_admin_users()` in [app/db.py](../app/db.py) is `0`, `validate_register_payload(..., allow_admin_bootstrap=True)` and `create_user_with_bootstrap()` (`BEGIN IMMEDIATE`) allow creating the initial `SUPERADMIN` or `ADMIN` without `VAULTSTEP_ADMIN_CODE`. Subsequent public `SUPERADMIN` registrations fail with `422`, and subsequent `ADMIN` signups require `VAULTSTEP_ADMIN_CODE` (also shown to logged-in admins in `GET /api/admin/users`) or promotion via `/api/admin/users/role`.
+- **Privilege Boundaries in [app/server.py](../app/server.py):**
+  - `ADMIN` and `SUPERADMIN` share `/api/admin/rates/update` and `/api/admin/users*` endpoints.
+  - Only `SUPERADMIN` may access `GET /api/superadmin/dashboard`, assign the `SUPERADMIN` role, or demote/delete another `SUPERADMIN` (`403` otherwise).
+  - Self-demotion and self-deletion are blocked with `422`.
+
+### Owner-Scoped Persistence (`owner_key`) Across Login & Logout
+- All user-owned tables (`user_deposits`, `planner_requests`, `strategy_responses`, `learned_preferences`, `rate_alerts`, `user_feedback`, `notification_outbox`) carry `owner_key` (`user:<id>` for authenticated accounts, `sess:<sid>` for guests).
+- On login/registration, `attach_user_to_session()` rotates `session_id`, restores existing `user:<id>` rows onto the new session, preserves custom learned preferences, and promotes current guest records.
+- On logout, `detach_user_from_session()` moves `user:<id>` rows onto an internal `owner-vault:<id>` anchor row in `sessions` (preventing foreign-key `ON DELETE CASCADE` loss) and issues a fresh empty guest `session_id` + `csrf_token`.
+- On account deletion (`admin_delete_user()`), all `user:<id>` rows across every table (including `notification_outbox`) are erased atomically.
+
+### Notification Channels & Deduplication
+- `_validate_contact_fields()` in [app/security.py](../app/security.py) validates optional `email` and normalizes 10-digit Indian mobiles (`[6-9]\d{9}`) to `+91...` E.164. Leaving `notify_channel` empty defaults to `ALL` if a contact is supplied or `IN_APP` otherwise.
+- `sync_maturity_notifications_for_owner()` and `dispatch_triggered_rate_alerts()` in [app/notifications.py](../app/notifications.py) enforce `idx_notify_dedupe` (`UNIQUE(owner_key, dedupe_key)`) so 5-day (`URGENT_5_DAY`), 1-month (`NOTICE_1_MONTH`), and `RATE_ALERT` events notify once per channel without spamming on refresh.
+
+---
+
 ## 4. Security Checklist for Contributors
 
 1. **Never bypass `security.py`:** Every new endpoint must validate types, numeric bounds, enums, and string lengths via dedicated `validate_*` helpers.

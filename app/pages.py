@@ -92,9 +92,9 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
       <div class="container top-identity-inner">
         <div id="global-user-bar" class="global-user-bar">
           <span class="user-dot guest" aria-hidden="true"></span>
-          <span>Guest Session · <a href="/account">Sign In / Register</a></span>
+          <span><span data-i18n="guest_mode">Guest Mode</span> · <a href="/account" data-i18n="signin_register">Sign In / Register</a></span>
         </div>
-        <button id="global-logout-btn" type="button" class="btn-topbar hidden">Sign Out</button>
+        <button id="global-logout-btn" type="button" class="btn-topbar hidden" data-i18n="btn_sign_out">Sign Out</button>
       </div>
     </div>
     <div class="container header-inner">
@@ -132,31 +132,31 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
           <img src="/favicon-32x32.png" alt="VaultStep brand icon" width="24" height="24" />
           <strong>{APP_NAME}</strong>
         </div>
-        <p class="muted">
+        <p class="muted" data-i18n="footer_desc">
           Deterministic Indian bank FD/RD math paired with RBI policy timing, Section 194A TDS awareness,
           and ₹5,00,000 DICGC per-bank safety checks.
         </p>
       </div>
       <div>
-        <h3>Platform &amp; Compliance</h3>
+        <h3 data-i18n="footer_h1">Platform &amp; Compliance</h3>
         <ul class="footer-links">
-          <li><a href="/">Dual-Mode Strategy Planner</a></li>
-          <li><a href="/portfolio">Existing FD/RD Tracker &amp; Maturity Alerts</a></li>
-          <li><a href="/rates">Live Bank Rate Matrix &amp; Alerts</a></li>
-          <li><a href="/account">Account &amp; Role Management</a></li>
-          <li><a href="/privacy">Privacy Policy (DPDP Act 2023)</a></li>
-          <li><a href="/terms">Terms &amp; Educational Disclaimer</a></li>
+          <li><a href="/" data-i18n="nav_planner">Dual-Mode Strategy Planner</a></li>
+          <li><a href="/portfolio" data-i18n="nav_portfolio">Existing FD/RD Tracker &amp; Maturity Alerts</a></li>
+          <li><a href="/rates" data-i18n="nav_rates">Live Bank Rate Matrix &amp; Alerts</a></li>
+          <li><a href="/account" data-i18n="nav_account">Account &amp; Role Management</a></li>
+          <li><a href="/privacy" data-i18n="nav_privacy">Privacy Policy (DPDP Act 2023)</a></li>
+          <li><a href="/terms" data-i18n="nav_terms">Terms &amp; Educational Disclaimer</a></li>
         </ul>
       </div>
       <div>
-        <h3>Contact &amp; Grievance</h3>
+        <h3 data-i18n="footer_h2">Contact &amp; Grievance</h3>
         <p class="muted">{escape_html(CONTACT_ADDRESS)}</p>
         <p class="muted">Email: <a href="mailto:{escape_html(CONTACT_EMAIL)}">{escape_html(CONTACT_EMAIL)}</a></p>
         <p class="muted">{escape_html(GRIEVANCE_OFFICER)}</p>
       </div>
     </div>
     <div class="container footer-bottom">
-      <span>Educational &amp; Simulation Tool Only — Not a SEBI-registered Investment Adviser or Deposit-Taking Bank.</span>
+      <span data-i18n="footer_disclaimer">Educational &amp; Simulation Tool Only — Not a SEBI-registered Investment Adviser or Deposit-Taking Bank.</span>
     </div>
   </footer>
 
@@ -179,8 +179,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
     </div>
   </div>
 
-  <script src="/static/i18n.js?v=8" defer></script>
-  <script src="/static/app.js?v=10" defer></script>
+  <script src="/static/i18n.js?v=9" defer></script>
+  <script src="/static/app.js?v=11" defer></script>
 </body>
 </html>"""
 
@@ -521,21 +521,21 @@ def render_home_page(csrf_token: str) -> str:
         <p class="muted" data-i18n="sec4_desc">Set a target interest rate. We alert you here whenever your selected bank moves above or below it.</p>
         <form id="quick-alert-form" class="alert-form" novalidate>
           <div class="form-field">
-            <label for="alert_bank_id">Bank</label>
+            <label for="alert_bank_id" data-i18n="lbl_bank">Bank</label>
             <select id="alert_bank_id" name="bank_id">
 {alert_bank_options}
             </select>
           </div>
           <div class="form-grid-2">
             <div class="form-field">
-              <label for="alert_direction">Trigger Condition</label>
+              <label for="alert_direction" data-i18n="lbl_trigger_cond">Trigger Condition</label>
               <select id="alert_direction" name="direction">
                 <option value="ABOVE_OR_EQUAL">Rate rises ≥ target</option>
                 <option value="BELOW_OR_EQUAL">Rate drops ≤ target</option>
               </select>
             </div>
             <div class="form-field">
-              <label for="alert_target_rate">Target FD Rate (% p.a.)</label>
+              <label for="alert_target_rate" data-i18n="lbl_target_fd_rate">Target FD Rate (% p.a.)</label>
               <input id="alert_target_rate" name="target_rate" type="number" step="0.05" min="3" max="12" value="7.50" required />
             </div>
           </div>
@@ -553,23 +553,23 @@ def render_rates_page(csrf_token: str) -> str:
     sim_bank_options = _bank_options_html(use_short=True)
     body = f"""
     <section class="page-header">
-      <h1>Indian Bank FD &amp; RD Rate Matrix &amp; Alert Simulator</h1>
-      <p class="muted">Track PSU, Private, and Small Finance Bank slabs. Test RBI-driven rate changes below to watch your active alerts trigger immediately.</p>
+      <h1 data-i18n="rates_title">Indian Bank FD &amp; RD Rate Matrix &amp; Alert Simulator</h1>
+      <p class="muted" data-i18n="rates_sub">Track PSU, Private, and Small Finance Bank slabs. Test RBI-driven rate changes below to watch your active alerts trigger immediately.</p>
     </section>
 
     <section class="card">
       <div class="toolbar">
         <div class="filter-group">
-          <label for="tier-filter">Filter Bank Tier:</label>
+          <label for="tier-filter" data-i18n="rates_filter_lbl">Filter Bank Tier:</label>
           <select id="tier-filter">
-            <option value="">All Tiers</option>
+            <option value="" data-i18n="rates_tier_all">All Tiers</option>
             <option value="PSU">PSU Banks</option>
             <option value="PRIVATE">Private Banks</option>
             <option value="SFB">Small Finance Banks</option>
           </select>
         </div>
         <form id="simulate-rate-form" class="sim-form">
-          <label for="sim-bank">Simulate Rate Move:</label>
+          <label for="sim-bank" data-i18n="rates_sim_lbl">Simulate Rate Move:</label>
           <select id="sim-bank" name="bank_id">
 {sim_bank_options}
           </select>
@@ -579,7 +579,7 @@ def render_rates_page(csrf_token: str) -> str:
             <option value="-25">-25 bps (-0.25%)</option>
             <option value="-50">-50 bps (-0.50%)</option>
           </select>
-          <button type="submit" class="btn btn-primary btn-sm">Apply Market Shift</button>
+          <button type="submit" class="btn btn-primary btn-sm" data-i18n="rates_btn_shift">Apply Market Shift</button>
         </form>
       </div>
       <div id="admin-rate-box" class="info-box hidden">
@@ -590,13 +590,13 @@ def render_rates_page(csrf_token: str) -> str:
         <table class="data-table" id="rates-table">
           <thead>
             <tr>
-              <th>Bank</th>
-              <th>Tier</th>
-              <th>Tenure</th>
-              <th>Regular FD</th>
-              <th>Senior FD</th>
-              <th>Regular RD</th>
-              <th>Senior RD</th>
+              <th data-i18n="rates_th_bank">Bank</th>
+              <th data-i18n="rates_th_tier">Tier</th>
+              <th data-i18n="rates_th_tenure">Tenure</th>
+              <th data-i18n="rates_th_reg_fd">Regular FD</th>
+              <th data-i18n="rates_th_sen_fd">Senior FD</th>
+              <th data-i18n="rates_th_reg_rd">Regular RD</th>
+              <th data-i18n="rates_th_sen_rd">Senior RD</th>
             </tr>
           </thead>
           <tbody>
@@ -704,8 +704,8 @@ def render_portfolio_page(csrf_token: str) -> str:
 def render_account_page(csrf_token: str) -> str:
     body = """
     <section class="page-header">
-      <h1>Account, Family Roles &amp; Access Control</h1>
-      <p class="muted">Guest planning works without signing in. Create an optional profile to sync deposits across sessions or enable Senior Citizen / Rate Admin capabilities.</p>
+      <h1 data-i18n="acc_title">Account, Family Roles &amp; Access Control</h1>
+      <p class="muted" data-i18n="acc_sub">Guest planning works without signing in. Create an optional profile to sync deposits across sessions or enable Senior Citizen / Rate Admin capabilities.</p>
     </section>
 
     <section id="account-status-card" class="card info-box">
@@ -714,49 +714,49 @@ def render_account_page(csrf_token: str) -> str:
 
     <section class="lower-grid">
       <div class="card">
-        <h2>Sign In</h2>
+        <h2 data-i18n="acc_login_h">Sign In</h2>
         <form id="login-form" class="mode-form" novalidate>
           <div class="form-field">
-            <label for="login_username">Username</label>
+            <label for="login_username" data-i18n="acc_lbl_user">Username</label>
             <input id="login_username" type="text" maxlength="32" required placeholder="e.g. sachin_saver" />
             <span class="field-error" data-err="username"></span>
           </div>
           <div class="form-field">
-            <label for="login_password">Password</label>
+            <label for="login_password" data-i18n="acc_lbl_pass">Password</label>
             <input id="login_password" type="password" maxlength="128" required />
             <span class="field-error" data-err="password"></span>
           </div>
           <div id="login-form-error" class="form-alert hidden" role="alert"></div>
-          <button type="submit" class="btn btn-primary btn-block">Sign In</button>
+          <button type="submit" class="btn btn-primary btn-block" data-i18n="acc_btn_signin">Sign In</button>
         </form>
       </div>
 
       <div class="card">
-        <h2>Create Account &amp; Choose Role</h2>
+        <h2 data-i18n="acc_reg_h">Create Account &amp; Choose Role</h2>
         <form id="register-form" class="mode-form" novalidate>
           <div class="form-field">
-            <label for="reg_username">Username</label>
+            <label for="reg_username" data-i18n="acc_lbl_user">Username</label>
             <input id="reg_username" type="text" maxlength="32" required placeholder="3–32 chars (letters, numbers, ., _)" />
             <span class="field-error" data-err="username"></span>
           </div>
           <div class="form-field">
-            <label for="reg_display">Display Name</label>
+            <label for="reg_display" data-i18n="acc_lbl_display">Display Name</label>
             <input id="reg_display" type="text" maxlength="60" placeholder="e.g. Sachin Sharma" />
           </div>
           <div class="form-grid-2">
             <div class="form-field">
-              <label for="reg_email">Email (Optional — for Alerts)</label>
+              <label for="reg_email" data-i18n="acc_lbl_email_opt">Email (Optional — for Alerts)</label>
               <input id="reg_email" type="email" maxlength="120" placeholder="e.g. sachin@example.com" />
               <span class="field-error" data-err="email"></span>
             </div>
             <div class="form-field">
-              <label for="reg_phone">WhatsApp / SMS Number (Optional)</label>
+              <label for="reg_phone" data-i18n="acc_lbl_phone_opt">WhatsApp / SMS Number (Optional)</label>
               <input id="reg_phone" type="tel" maxlength="20" placeholder="e.g. 9876543210 or +919876543210" />
               <span class="field-error" data-err="phone"></span>
             </div>
           </div>
           <div class="form-field">
-            <label for="reg_notify_channel">Alert Delivery Channel (5D / 1M Maturity &amp; Rate Alerts)</label>
+            <label for="reg_notify_channel" data-i18n="acc_lbl_notify_chan">Alert Delivery Channel (5D / 1M Maturity &amp; Rate Alerts)</label>
             <select id="reg_notify_channel">
               <option value="" selected>Auto (Email / WhatsApp / SMS if entered, else In-App)</option>
               <option value="ALL">All Configured Channels (Email + WhatsApp + SMS)</option>
@@ -768,7 +768,7 @@ def render_account_page(csrf_token: str) -> str:
             <span class="field-error" data-err="notify_channel"></span>
           </div>
           <div class="form-field">
-            <label for="reg_role">Role</label>
+            <label for="reg_role" data-i18n="acc_lbl_role">Role</label>
             <select id="reg_role">
               <option value="USER" selected>Individual / Family Saver (USER)</option>
               <option value="SENIOR">Senior Citizen 60+ (SENIOR — +0.50% &amp; ₹1L TDS)</option>
@@ -778,17 +778,17 @@ def render_account_page(csrf_token: str) -> str:
           </div>
           <div id="reg_bootstrap_hint" class="info-box hidden"></div>
           <div id="reg_admin_code_box" class="form-field hidden">
-            <label for="reg_admin_code">Admin Invite Code</label>
+            <label for="reg_admin_code" data-i18n="acc_lbl_invite">Admin Invite Code</label>
             <input id="reg_admin_code" type="password" maxlength="100" placeholder="Enter admin invite code" />
             <span class="field-error" data-err="admin_invite_code"></span>
           </div>
           <div class="form-field">
-            <label for="reg_password">Password (min 8 chars, include letter &amp; number)</label>
+            <label for="reg_password" data-i18n="acc_lbl_reg_pass">Password (min 8 chars, include letter &amp; number)</label>
             <input id="reg_password" type="password" minlength="8" maxlength="128" required />
             <span class="field-error" data-err="password"></span>
           </div>
           <div id="register-form-error" class="form-alert hidden" role="alert"></div>
-          <button type="submit" class="btn btn-secondary btn-block">Create Account &amp; Sign In</button>
+          <button type="submit" class="btn btn-secondary btn-block" data-i18n="acc_btn_create">Create Account &amp; Sign In</button>
         </form>
       </div>
     </section>
@@ -796,23 +796,23 @@ def render_account_page(csrf_token: str) -> str:
     <section id="notify-settings-panel" class="card hidden">
       <div class="card-header">
         <div>
-          <h2>Maturity &amp; Rate Alert Channels (Email / WhatsApp / SMS)</h2>
-          <p class="muted">Configure where VaultStep dispatches 5-day urgent, 1-month maturity reminders, and triggered bank rate alerts.</p>
+          <h2 data-i18n="notify_panel_h">Maturity &amp; Rate Alert Channels (Email / WhatsApp / SMS)</h2>
+          <p class="muted" data-i18n="notify_panel_sub">Configure where VaultStep dispatches 5-day urgent, 1-month maturity reminders, and triggered bank rate alerts.</p>
         </div>
-        <button id="btn-send-test-notify" type="button" class="btn btn-primary btn-sm">Send Test Alert</button>
+        <button id="btn-send-test-notify" type="button" class="btn btn-primary btn-sm" data-i18n="btn_test_notify">Send Test Alert</button>
       </div>
       <form id="notify-settings-form" class="mode-form" novalidate>
         <div class="form-grid">
           <div class="form-field">
-            <label for="prof_email">Email Address</label>
+            <label for="prof_email" data-i18n="lbl_email_addr">Email Address</label>
             <input id="prof_email" type="email" maxlength="120" placeholder="you@example.com" />
           </div>
           <div class="form-field">
-            <label for="prof_phone">WhatsApp / SMS Mobile Number</label>
+            <label for="prof_phone" data-i18n="lbl_mobile_num">WhatsApp / SMS Mobile Number</label>
             <input id="prof_phone" type="tel" maxlength="20" placeholder="9876543210 or +919876543210" />
           </div>
           <div class="form-field">
-            <label for="prof_notify_channel">Preferred Delivery Channel</label>
+            <label for="prof_notify_channel" data-i18n="lbl_pref_chan">Preferred Delivery Channel</label>
             <select id="prof_notify_channel">
               <option value="IN_APP">In-App Alerts Only</option>
               <option value="EMAIL">Email Only</option>
@@ -823,9 +823,9 @@ def render_account_page(csrf_token: str) -> str:
           </div>
         </div>
         <div id="notify-save-status" class="info-box hidden" aria-live="polite"></div>
-        <button type="submit" class="btn btn-secondary btn-sm">Save Notification Settings</button>
+        <button type="submit" class="btn btn-secondary btn-sm" data-i18n="btn_save_notify">Save Notification Settings</button>
       </form>
-      <h3 class="superadmin-sub-heading">Dispatched Notification Outbox</h3>
+      <h3 class="superadmin-sub-heading" data-i18n="outbox_h">Dispatched Notification Outbox</h3>
       <div class="table-wrap">
         <table class="data-table" id="notify-outbox-table">
           <thead>
@@ -846,13 +846,13 @@ def render_account_page(csrf_token: str) -> str:
     <section id="superadmin-dashboard-panel" class="card hidden">
       <div class="card-header">
         <div>
-          <h2>SuperAdmin Platform &amp; User Activity Dashboard</h2>
+          <h2 data-i18n="super_dash_h">SuperAdmin Platform &amp; User Activity Dashboard</h2>
           <p id="superadmin-dash-sub" class="muted">Loading platform summary &amp; per-user activity...</p>
         </div>
-        <button id="btn-refresh-superadmin" type="button" class="btn btn-secondary btn-sm">Refresh Activity</button>
+        <button id="btn-refresh-superadmin" type="button" class="btn btn-secondary btn-sm" data-i18n="btn_refresh_act">Refresh Activity</button>
       </div>
       <div id="superadmin-kpi-grid" class="kpi-grid"></div>
-      <h3 class="superadmin-sub-heading">User-Specific Activity Summary</h3>
+      <h3 class="superadmin-sub-heading" data-i18n="super_user_h">User-Specific Activity Summary</h3>
       <div class="table-wrap">
         <table class="data-table" id="superadmin-activity-table">
           <thead>
@@ -870,7 +870,7 @@ def render_account_page(csrf_token: str) -> str:
           <tbody></tbody>
         </table>
       </div>
-      <h3 class="superadmin-sub-heading">Recent Platform Activity</h3>
+      <h3 class="superadmin-sub-heading" data-i18n="super_recent_h">Recent Platform Activity</h3>
       <div class="table-wrap">
         <table class="data-table" id="superadmin-recent-table">
           <thead>
@@ -889,11 +889,11 @@ def render_account_page(csrf_token: str) -> str:
     <section id="admin-users-panel" class="card hidden">
       <div class="card-header">
         <div>
-          <h2>Admin User &amp; Role Management</h2>
+          <h2 data-i18n="admin_users_h">Admin User &amp; Role Management</h2>
           <p id="admin-guest-summary" class="muted">Loading user directory...</p>
           <p id="admin-invite-hint" class="muted hidden"></p>
         </div>
-        <button id="btn-purge-dormant" type="button" class="btn btn-secondary btn-sm">Purge Dormant Guest Sessions</button>
+        <button id="btn-purge-dormant" type="button" class="btn btn-secondary btn-sm" data-i18n="btn_purge_dormant">Purge Dormant Guest Sessions</button>
       </div>
       <div id="admin-action-status" class="info-box hidden" aria-live="polite"></div>
       <div class="table-wrap">
@@ -919,26 +919,26 @@ def render_account_page(csrf_token: str) -> str:
 def render_privacy_page(csrf_token: str) -> str:
     body = f"""
     <article class="card prose">
-      <h1>Privacy Policy (Aligned with India DPDP Act, 2023)</h1>
+      <h1 data-i18n="priv_title">Privacy Policy (Aligned with India DPDP Act, 2023)</h1>
       <p class="muted">Effective Date: December 2026 • Data Fiduciary: {APP_NAME}</p>
-      <h2>1. Data Minimization &amp; Optional Alert Contacts</h2>
-      <p>
-        {APP_NAME} is designed as a privacy-first financial planning simulator. We do <strong>not</strong> collect
+      <h2 data-i18n="priv_h1">1. Data Minimization &amp; Optional Alert Contacts</h2>
+      <p data-i18n="priv_p1">
+        {APP_NAME} is designed as a privacy-first financial planning simulator. We do not collect
         Aadhaar numbers, PAN, or bank account credentials. During optional registration, you may optionally provide an
-        <strong>email address</strong> and/or <strong>mobile number (WhatsApp / SMS)</strong> strictly for receiving
+        email address and/or mobile number (WhatsApp / SMS) strictly for receiving
         FD/RD maturity reminders and triggered bank rate alerts.
       </p>
-      <h2>2. Cookies &amp; Session Storage</h2>
+      <h2 data-i18n="priv_h2">2. Cookies &amp; Session Storage</h2>
       <ul>
         <li><strong>Essential Session Cookie ({APP_NAME}):</strong> A single HMAC-signed, <code>HttpOnly</code>, <code>SameSite=Lax</code> cookie keeps your planning requests, rate alerts, and learned preferences isolated to your browser.</li>
         <li><strong>Optional Usage Analytics:</strong> Recorded only when you click <em>Allow Analytics</em> in the consent banner.</li>
       </ul>
-      <h2>3. Your Rights Under DPDP Act, 2023</h2>
-      <p>
+      <h2 data-i18n="priv_h3">3. Your Rights Under DPDP Act, 2023</h2>
+      <p data-i18n="priv_p3">
         You may erase all planning history, alerts, and feedback stored for your session at any time using the
-        <em>Reset Session Data</em> action on the planner or by contacting our Grievance Desk.
+        Reset Session Data action on the planner or by contacting our Grievance Desk.
       </p>
-      <h2>4. Grievance &amp; Contact</h2>
+      <h2 data-i18n="priv_h4">4. Grievance &amp; Contact</h2>
       <p>{escape_html(GRIEVANCE_OFFICER)}<br/>{escape_html(CONTACT_ADDRESS)}<br/>Email: <a href="mailto:{escape_html(CONTACT_EMAIL)}">{escape_html(CONTACT_EMAIL)}</a></p>
     </article>
     """
@@ -948,26 +948,26 @@ def render_privacy_page(csrf_token: str) -> str:
 def render_terms_page(csrf_token: str) -> str:
     body = f"""
     <article class="card prose">
-      <h1>Terms, Conditions &amp; Regulatory Disclosures</h1>
+      <h1 data-i18n="terms_title">Terms, Conditions &amp; Regulatory Disclosures</h1>
       <p class="muted">Last Updated: December 2026</p>
-      <h2>1. Educational &amp; Simulation Tool Only</h2>
-      <p>
+      <h2 data-i18n="terms_h1">1. Educational &amp; Simulation Tool Only</h2>
+      <p data-i18n="terms_p1">
         {APP_NAME} provides deterministic mathematical projections and macro-policy educational guidance. It is
-        <strong>not</strong> a SEBI-registered Investment Adviser, RBI-licensed bank, or deposit broker. Always verify
+        not a SEBI-registered Investment Adviser, RBI-licensed bank, or deposit broker. Always verify
         live slab rates, premature withdrawal penalties, and special tenure rules on official bank websites before booking.
       </p>
-      <h2>2. Deposit Insurance (DICGC) &amp; Bank Selection</h2>
-      <p>
+      <h2 data-i18n="terms_h2">2. Deposit Insurance (DICGC) &amp; Bank Selection</h2>
+      <p data-i18n="terms_p2">
         Scheduled commercial bank and Small Finance Bank deposits in India are insured by the Deposit Insurance and
-        Credit Guarantee Corporation (DICGC) up to <strong>₹5,00,000 per depositor per bank</strong> (principal + interest combined).
+        Credit Guarantee Corporation (DICGC) up to ₹5,00,000 per depositor per bank (principal + interest combined).
       </p>
-      <h2>3. Tax &amp; Section 194A TDS Assumptions</h2>
-      <p>
+      <h2 data-i18n="terms_h3">3. Tax &amp; Section 194A TDS Assumptions</h2>
+      <p data-i18n="terms_p3">
         Projections use user-selected income tax slabs and statutory Section 194A bank TDS thresholds
         (₹50,000/year for regular citizens; ₹1,00,000/year for senior citizens aged 60+). Consult a Chartered Accountant
         for personalized tax filing, Form 15G/15H eligibility, and cess/surcharge applicability.
       </p>
-      <h2>4. Contact Information</h2>
+      <h2 data-i18n="terms_h4">4. Contact Information</h2>
       <p>{escape_html(CONTACT_ADDRESS)} • <a href="mailto:{escape_html(CONTACT_EMAIL)}">{escape_html(CONTACT_EMAIL)}</a></p>
     </article>
     """
@@ -983,11 +983,11 @@ def render_thank_you_page(csrf_token: str, reason: str = "feedback") -> str:
     body = f"""
     <section class="card prose center-card">
       <span class="pill">Confirmation Recorded</span>
-      <h1>Thank You!</h1>
+      <h1 data-i18n="ty_title">Thank You!</h1>
       <p class="lead">{escape_html(msg)}</p>
       <div class="hero-cta-row center-row">
-        <a href="/" class="btn btn-primary">Return to Strategy Planner</a>
-        <a href="/rates" class="btn btn-secondary">Simulate Rate Shifts &amp; Alerts</a>
+        <a href="/" class="btn btn-primary" data-i18n="btn_return_planner">Return to Strategy Planner</a>
+        <a href="/rates" class="btn btn-secondary" data-i18n="btn_sim_rates">Simulate Rate Shifts &amp; Alerts</a>
       </div>
     </section>
     """
@@ -998,11 +998,11 @@ def render_404_page(csrf_token: str, missing_path: str) -> str:
     body = f"""
     <section class="card prose center-card">
       <span class="pill">HTTP 404</span>
-      <h1>Page Not Found</h1>
+      <h1 data-i18n="err_404_title">Page Not Found</h1>
       <p class="lead">We could not find <code>{escape_html(missing_path)}</code> on {APP_NAME}.</p>
       <div class="hero-cta-row center-row">
-        <a href="/" class="btn btn-primary">Go to FD/RD Planner</a>
-        <a href="/rates" class="btn btn-secondary">View Bank Rate Matrix</a>
+        <a href="/" class="btn btn-primary" data-i18n="btn_go_planner">Go to FD/RD Planner</a>
+        <a href="/rates" class="btn btn-secondary" data-i18n="btn_view_rates">View Bank Rate Matrix</a>
       </div>
     </section>
     """
