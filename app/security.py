@@ -29,8 +29,20 @@ VALID_BANK_TIERS = ("PSU", "PRIVATE", "SFB")
 VALID_BANK_IDS = tuple(b["bank_id"] for b in SUPPORTED_BANKS)
 VALID_POLICY_STANCES = ("RATE_CUT_EXPECTED", "HOLD_NEUTRAL", "RATE_HIKE_EXPECTED")
 VALID_LANGUAGES = ("en", "hi", "kn")
-VALID_ROLES = ("USER", "SENIOR", "ADMIN")
+VALID_ROLES = ("USER", "SENIOR", "ADMIN", "SUPERADMIN")
+ADMIN_ROLES = ("ADMIN", "SUPERADMIN")
 VALID_DEPOSIT_TYPES = ("FD", "RD")
+
+
+def is_admin_role(role: str | None) -> bool:
+    """Return True if the role carries administrative privileges."""
+    return str(role or "").upper() in ADMIN_ROLES
+
+
+def is_valid_admin_invite(code: Any) -> bool:
+    """Verify secondary admin invite code in constant time."""
+    invite = sanitize_text(code or "", max_len=100)
+    return bool(invite) and hmac.compare_digest(invite, ADMIN_INVITE_CODE)
 
 
 def hash_password(password: str) -> str:
@@ -342,7 +354,7 @@ def validate_monthly_goals_payload(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def validate_register_payload(data: dict[str, Any]) -> dict[str, Any]:
+def validate_register_payload(data: dict[str, Any], allow_admin_bootstrap: bool = False) -> dict[str, Any]:
     errors: dict[str, str] = {}
     username = sanitize_text(data.get("username", ""), max_len=32).lower()
     if not re.match(r"^[a-z0-9_.-]{3,32}$", username):
@@ -360,10 +372,14 @@ def validate_register_payload(data: dict[str, Any]) -> dict[str, Any]:
     role = sanitize_text(data.get("role", "USER"), max_len=20).upper()
     if role not in VALID_ROLES:
         errors["role"] = f"Role must be one of {VALID_ROLES}."
-    if role == "ADMIN":
-        invite = sanitize_text(data.get("admin_invite_code", ""), max_len=100)
-        if not invite or not hmac.compare_digest(invite, ADMIN_INVITE_CODE):
-            errors["admin_invite_code"] = "Valid Admin Invite Code is required for ADMIN registration."
+    invite_ok = is_valid_admin_invite(data.get("admin_invite_code", ""))
+    if role == "SUPERADMIN" and not allow_admin_bootstrap:
+        errors["role"] = "SuperAdmin can only be bootstrapped when no Admin exists yet, or promoted by a SuperAdmin."
+    elif role == "ADMIN" and not allow_admin_bootstrap and not invite_ok:
+        errors["admin_invite_code"] = (
+            "Valid Admin Invite Code is required once an Admin already exists. "
+            "Ask an existing Admin/SuperAdmin to promote your account or share the invite code."
+        )
     if errors:
         raise ValidationError(errors)
     return {"username": username, "display_name": display_name, "password": password, "role": role}

@@ -419,6 +419,51 @@ def reset_session_data(session_id: str, db_path: Path = DB_PATH) -> None:
     ensure_session(session_id, db_path)
 
 
+def count_admin_users(db_path: Path = DB_PATH) -> int:
+    """Return the total count of existing ADMIN and SUPERADMIN accounts."""
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) AS c FROM users WHERE role IN ('ADMIN', 'SUPERADMIN')"
+        ).fetchone()
+        return int(row["c"]) if row else 0
+
+
+def create_user_with_bootstrap(
+    username: str,
+    display_name: str,
+    role: str,
+    password_hash: str,
+    invite_ok: bool,
+    db_path: Path = DB_PATH,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Atomically register a user, allowing first ADMIN/SUPERADMIN creation without invite code."""
+    now = utc_now_iso()
+    with get_connection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        admin_count = int(
+            conn.execute(
+                "SELECT COUNT(*) AS c FROM users WHERE role IN ('ADMIN', 'SUPERADMIN')"
+            ).fetchone()["c"]
+        )
+        if admin_count > 0:
+            if role == "SUPERADMIN":
+                return None, "SuperAdmin bootstrap is already complete; ask a SuperAdmin to promote your account."
+            if role == "ADMIN" and not invite_ok:
+                return None, "An Admin already exists; a valid Admin Invite Code is required."
+        cur = conn.execute(
+            """
+            INSERT INTO users (username, display_name, role, password_hash, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (username, display_name, role, password_hash, now),
+        )
+        row = conn.execute(
+            "SELECT id, username, display_name, role, created_at FROM users WHERE id = ?",
+            (int(cur.lastrowid),),
+        ).fetchone()
+        return dict(row), None
+
+
 def create_user(
     username: str,
     display_name: str,

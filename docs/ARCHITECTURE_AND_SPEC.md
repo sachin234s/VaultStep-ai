@@ -75,7 +75,7 @@ Given `monthly_savings`, `annual_step_up_pct`, and $G$ recurring goals $\{(name_
 │                    Browser / Mobile PWA Frontend                        │
 │  • 1-Click Starter Cards + Progressive Disclosure (Mode A & Mode B)     │
 │  • Existing FD/RD Portfolio & Maturity Alerts (/portfolio)              │
-│  • Optional Account & Role Management (/account: USER / SENIOR / ADMIN) │
+│  • Optional Account & Role Management (/account: USER/SENIOR/ADMIN/SUPERADMIN)│
 │  • Multilingual i18n (English | हिन्दी | ಕನ್ನಡ) via static/i18n.js       │
 │  • Rate Matrix & Alert Simulator (/rates) • Session History & Feedback  │
 │  • 20-Point Launch Readiness (404, Meta, OG, Robots, Sitemap, DPDP)     │
@@ -132,7 +132,7 @@ erDiagram
         int id PK
         string username UK
         string display_name
-        string role "USER | SENIOR | ADMIN"
+        string role "USER | SENIOR | ADMIN | SUPERADMIN"
         string password_hash "PBKDF2-HMAC-SHA256"
         string created_at
     }
@@ -176,7 +176,7 @@ erDiagram
 ```
 
 ### Core SQLite Tables
-1. `users` — `id`, `username` (UNIQUE), `display_name`, `role` (`USER` / `SENIOR` / `ADMIN`), `password_hash` (PBKDF2-HMAC-SHA256), `created_at`
+1. `users` — `id`, `username` (UNIQUE), `display_name`, `role` (`USER` / `SENIOR` / `ADMIN` / `SUPERADMIN`), `password_hash` (PBKDF2-HMAC-SHA256), `created_at`
 2. `sessions` — `session_id` (UUID), `user_id` (optional FK), `created_at`, `last_seen_at`, `consent_analytics`
 3. `user_deposits` — `id`, `owner_key` (`user:<id>` or `sess:<sid>`), `holder_name`, `holder_is_senior`, `bank_id`, `bank_name`, `deposit_type` (`FD` / `RD`), `principal_or_monthly_inr`, `interest_rate_pct`, `start_date`, `maturity_date`, `auto_renew`, `notes`, `created_at`
 4. `learned_preferences` — `session_id`, `preferred_bank_tiers` (JSON), `liquidity_weight`, `safety_first`, `split_rd_preference`, `updated_at`
@@ -194,7 +194,7 @@ erDiagram
 1. **Zero-Trust Input Validation:** Strict type, range, and enum checks on all numeric fields (`amount` bounded `₹1,000`–`₹10,00,00,000`, `tax_slab` in `{0, 5, 10, 15, 20, 30}`, `step_up` `0%`–`50%`), string length caps, and HTML escaping (`html.escape`) on any echoed text to eliminate XSS.
 2. **Session, Auth & CSRF Protection:**
    - Cryptographically random `session_id` signed with server-side HMAC-SHA256 secret stored in `HttpOnly; SameSite=Lax; Path=/` cookie.
-   - Optional user accounts use `PBKDF2-HMAC-SHA256` (`200,000` iterations, random 16-byte salt, timing-safe dummy check on unknown usernames), rotate `session_id` upon login/registration to prevent session fixation, require `VAULTSTEP_ADMIN_CODE` for `ADMIN` registration, and enforce RBAC (`ADMIN` required for `/api/admin/rates/update`) plus per-owner deposit isolation (`owner_key`).
+   - Optional user accounts use `PBKDF2-HMAC-SHA256` (`200,000` iterations, random 16-byte salt, timing-safe dummy check on unknown usernames), rotate `session_id` upon login/registration to prevent session fixation, support atomic first-user `SUPERADMIN`/`ADMIN` bootstrap when zero admins exist (no invite code required; subsequent `ADMIN` signups require `VAULTSTEP_ADMIN_CODE` or Admin Console promotion), and enforce RBAC (`ADMIN`/`SUPERADMIN` for `/api/admin/*`) plus per-owner deposit isolation (`owner_key`).
    - `X-CSRF-Token` derived via HMAC binding to session, enforced on every `POST` route alongside `Content-Type: application/json` validation.
 3. **SQL Injection Prevention:** 100% parameterized `sqlite3` queries (`?` placeholders); WAL mode enabled for safe concurrency.
 4. **HTTP Security Headers:**

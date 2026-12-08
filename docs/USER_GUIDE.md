@@ -114,7 +114,10 @@ VaultStep works seamlessly in **Guest Mode**, or you can create an optional acco
 | :--- | :--- | :--- |
 | **`USER`** | Individual & Family Savers | Syncs existing FDs/RDs across sessions; tracks multiple family holders (`Self`, `Spouse`) separately for DICGC ₹5L caps. |
 | **`SENIOR`** | Senior Citizens (60+ yrs) | Automatically enables Senior Citizen `+0.50%` rates and `₹1,00,000` Section 194A TDS thresholds in the planner. |
-| **`ADMIN`** | Bank Rate Managers | Unlocks **Official Rate Publishing** on `/rates` and the **Admin User & Role Management Console** on `/account` (change user roles, remove accounts, purge dormant guest sessions; protected by invite code & server-side RBAC). |
+| **`ADMIN`** | Bank Rate Managers | Unlocks **Official Rate Publishing** on `/rates` and the **Admin User & Role Management Console** on `/account` (change user roles, remove accounts, view the secondary-admin invite code, purge dormant guest sessions). Requires an invite code once an Admin exists. |
+| **`SUPERADMIN`** | First-User Owner / Lead Admin | Created by the **very first administrator** with **no invite code required** (bootstrap mode), or promoted by an existing `SUPERADMIN`. Holds all `ADMIN` powers and cannot be demoted or deleted by secondary `ADMIN` users. |
+
+> **First-Time Setup Tip:** If no administrator exists yet, open `/account` and click **Setup First SuperAdmin** (or select `SUPERADMIN` / `ADMIN` in the Role dropdown). No invite code is needed for the first administrator; afterward, you can promote users or copy the secondary-admin invite code directly from the Admin Console.
 
 > If you add deposits as a Guest and then register or sign in during the same session, your guest deposits automatically migrate into your account.
 

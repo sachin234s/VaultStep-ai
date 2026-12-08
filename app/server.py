@@ -20,7 +20,7 @@ from app.assets import (
     get_favicon_32_png,
     get_og_image_png,
 )
-from app.config import DB_PATH, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS, STATIC_DIR
+from app.config import ADMIN_INVITE_CODE, DB_PATH, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS, STATIC_DIR
 from app.db import (
     add_user_deposit,
     admin_delete_user,
@@ -28,7 +28,8 @@ from app.db import (
     admin_purge_dormant,
     admin_update_user_role,
     attach_user_to_session,
-    create_user,
+    count_admin_users,
+    create_user_with_bootstrap,
     delete_user_deposit,
     detach_user_from_session,
     ensure_session,
@@ -37,6 +38,7 @@ from app.db import (
     get_rate_alerts,
     get_session_feedback,
     get_session_history,
+    get_user_by_id,
     get_user_by_username,
     init_db,
     list_user_deposits,
@@ -68,6 +70,8 @@ from app.security import (
     ValidationError,
     generate_csrf_token,
     hash_password,
+    is_admin_role,
+    is_valid_admin_invite,
     sanitize_text,
     security_headers,
     sign_session_id,
@@ -288,6 +292,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 {
                     "csrf_token": csrf,
                     "current_user": current_user,
+                    "has_admin": count_admin_users(self.db_path) > 0,
                     "consent_analytics": bool(session_row["consent_analytics"]),
                     "preferences": get_preferences(sid, self.db_path),
                     "history": get_session_history(sid, limit=8, db_path=self.db_path),
@@ -317,10 +322,12 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/admin/users":
             _, current_user = resolve_owner_key(sid, self.db_path)
-            if not current_user or current_user["role"] != "ADMIN":
+            if not current_user or not is_admin_role(current_user["role"]):
                 self._send_json(403, {"error": "Admin role required."}, sid, is_new)
                 return
-            self._send_json(200, admin_list_users(db_path=self.db_path), sid, is_new)
+            payload = admin_list_users(db_path=self.db_path)
+            payload["admin_invite_code"] = ADMIN_INVITE_CODE
+            self._send_json(200, payload, sid, is_new)
             return
 
         # Custom 404 for unknown routes
@@ -501,21 +508,27 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             if not ok_auth:
                 self._send_json(429, {"error": f"Too many auth attempts. Retry in {retry_after}s."}, sid, is_new)
                 return
+            bootstrap_open = count_admin_users(self.db_path) == 0
             try:
-                clean = validate_register_payload(data)
+                clean = validate_register_payload(data, allow_admin_bootstrap=bootstrap_open)
             except ValidationError as exc:
                 self._send_json(422, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
                 return
+            invite_ok = is_valid_admin_invite(data.get("admin_invite_code", ""))
             try:
-                user = create_user(
+                user, boot_err = create_user_with_bootstrap(
                     clean["username"],
                     clean["display_name"],
                     clean["role"],
                     hash_password(clean["password"]),
+                    invite_ok=invite_ok,
                     db_path=self.db_path,
                 )
             except sqlite3.IntegrityError:
                 self._send_json(409, {"error": "Username already exists. Please sign in or pick another."}, sid, is_new)
+                return
+            if boot_err or not user:
+                self._send_json(422, {"error": boot_err or "Registration blocked."}, sid, is_new)
                 return
             new_sid = attach_user_to_session(sid, int(user["id"]), db_path=self.db_path)
             self._send_json(201, {"user": user, "csrf_token": generate_csrf_token(new_sid)}, new_sid, True)
@@ -628,7 +641,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
 
         if path == "/api/admin/rates/update":
             _, current_user = resolve_owner_key(sid, self.db_path)
-            if not current_user or current_user["role"] != "ADMIN":
+            if not current_user or not is_admin_role(current_user["role"]):
                 self._send_json(403, {"error": "Admin role required to publish official rate updates."}, sid, is_new)
                 return
             bank_id = sanitize_text(data.get("bank_id", ""), max_len=30).lower()
@@ -649,7 +662,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
 
         if path == "/api/admin/users/role":
             _, current_user = resolve_owner_key(sid, self.db_path)
-            if not current_user or current_user["role"] != "ADMIN":
+            if not current_user or not is_admin_role(current_user["role"]):
                 self._send_json(403, {"error": "Admin role required."}, sid, is_new)
                 return
             try:
@@ -660,18 +673,25 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             if target_uid <= 0 or new_role not in VALID_ROLES:
                 self._send_json(422, {"error": "Provide a valid user_id and role."}, sid, is_new)
                 return
-            if target_uid == int(current_user["id"]) and new_role != "ADMIN":
-                self._send_json(422, {"error": "Cannot demote your own active ADMIN account."}, sid, is_new)
-                return
-            if not admin_update_user_role(target_uid, new_role, db_path=self.db_path):
+            target_user = get_user_by_id(target_uid, db_path=self.db_path)
+            if not target_user:
                 self._send_json(404, {"error": "User not found."}, sid, is_new)
                 return
-            self._send_json(200, {"updated": True, "summary": admin_list_users(db_path=self.db_path)}, sid, is_new)
+            if target_uid == int(current_user["id"]) and not is_admin_role(new_role):
+                self._send_json(422, {"error": "Cannot demote your own active Admin/SuperAdmin account."}, sid, is_new)
+                return
+            if (target_user["role"] == "SUPERADMIN" or new_role == "SUPERADMIN") and current_user["role"] != "SUPERADMIN":
+                self._send_json(403, {"error": "Only a SUPERADMIN can assign or modify a SUPERADMIN role."}, sid, is_new)
+                return
+            admin_update_user_role(target_uid, new_role, db_path=self.db_path)
+            summary = admin_list_users(db_path=self.db_path)
+            summary["admin_invite_code"] = ADMIN_INVITE_CODE
+            self._send_json(200, {"updated": True, "summary": summary}, sid, is_new)
             return
 
         if path == "/api/admin/users/delete":
             _, current_user = resolve_owner_key(sid, self.db_path)
-            if not current_user or current_user["role"] != "ADMIN":
+            if not current_user or not is_admin_role(current_user["role"]):
                 self._send_json(403, {"error": "Admin role required."}, sid, is_new)
                 return
             try:
@@ -682,21 +702,30 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 self._send_json(422, {"error": "Provide a valid user_id."}, sid, is_new)
                 return
             if target_uid == int(current_user["id"]):
-                self._send_json(422, {"error": "Cannot delete your own active ADMIN account."}, sid, is_new)
+                self._send_json(422, {"error": "Cannot delete your own active Admin/SuperAdmin account."}, sid, is_new)
                 return
-            if not admin_delete_user(target_uid, db_path=self.db_path):
+            target_user = get_user_by_id(target_uid, db_path=self.db_path)
+            if not target_user:
                 self._send_json(404, {"error": "User not found."}, sid, is_new)
                 return
-            self._send_json(200, {"deleted": True, "summary": admin_list_users(db_path=self.db_path)}, sid, is_new)
+            if target_user["role"] == "SUPERADMIN" and current_user["role"] != "SUPERADMIN":
+                self._send_json(403, {"error": "Only a SUPERADMIN can delete another SUPERADMIN account."}, sid, is_new)
+                return
+            admin_delete_user(target_uid, db_path=self.db_path)
+            summary = admin_list_users(db_path=self.db_path)
+            summary["admin_invite_code"] = ADMIN_INVITE_CODE
+            self._send_json(200, {"deleted": True, "summary": summary}, sid, is_new)
             return
 
         if path == "/api/admin/users/purge-dormant":
             _, current_user = resolve_owner_key(sid, self.db_path)
-            if not current_user or current_user["role"] != "ADMIN":
+            if not current_user or not is_admin_role(current_user["role"]):
                 self._send_json(403, {"error": "Admin role required."}, sid, is_new)
                 return
             purged = admin_purge_dormant(sid, db_path=self.db_path)
-            self._send_json(200, {"purged": purged, "summary": admin_list_users(db_path=self.db_path)}, sid, is_new)
+            summary = admin_list_users(db_path=self.db_path)
+            summary["admin_invite_code"] = ADMIN_INVITE_CODE
+            self._send_json(200, {"purged": purged, "summary": summary}, sid, is_new)
             return
 
         self._send_json(404, {"error": "API endpoint not found."}, sid, is_new)

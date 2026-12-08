@@ -110,6 +110,7 @@ class TestPortfolioAndRoles(unittest.TestCase):
 
     def test_user_registration_migration_and_admin_rbac(self) -> None:
         _, sess = self._get("/api/session")
+        self.assertFalse(sess["has_admin"])
         csrf = sess["csrf_token"]
 
         # Create sample deposit as guest first
@@ -130,22 +131,44 @@ class TestPortfolioAndRoles(unittest.TestCase):
         _, port_after_reg = self._get("/api/portfolio")
         self.assertEqual(port_after_reg["portfolio"]["summary"]["total_deposits"], 3)
 
-        # Non-admin must be blocked with 403 on official admin rate publish
+        # Non-admin must be blocked with 403 on official admin rate publish & admin users list
         st_forbidden, _ = self._post(
             "/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, rotated_csrf
         )
         self.assertEqual(st_forbidden, 403)
+        st_ulist_forbidden, _ = self._get("/api/admin/users")
+        self.assertEqual(st_ulist_forbidden, 403)
 
-        # Logout, verify ADMIN registration without invite code fails (422)
+        # Logout and verify FIRST-USER bootstrap creates SUPERADMIN without an invite code
         self._post("/api/auth/logout", {}, rotated_csrf)
+        st_super, super_body = self._post(
+            "/api/auth/register",
+            {"username": "super_owner", "display_name": "Super Owner", "role": "SUPERADMIN", "password": "super123"},
+            rotated_csrf,
+        )
+        self.assertEqual(st_super, 201)
+        self.assertEqual(super_body["user"]["role"], "SUPERADMIN")
+        super_csrf = super_body["csrf_token"]
+
+        _, sess_after_boot = self._get("/api/session")
+        self.assertTrue(sess_after_boot["has_admin"])
+
+        # After bootstrap, secondary ADMIN without invite code & public SUPERADMIN fail (422)
+        self._post("/api/auth/logout", {}, super_csrf)
         st_no_code, _ = self._post(
             "/api/auth/register",
             {"username": "bad_admin", "display_name": "Bad Admin", "role": "ADMIN", "password": "admin123"},
-            rotated_csrf,
+            super_csrf,
         )
         self.assertEqual(st_no_code, 422)
+        st_dup_super, _ = self._post(
+            "/api/auth/register",
+            {"username": "bad_super", "display_name": "Bad Super", "role": "SUPERADMIN", "password": "admin123"},
+            super_csrf,
+        )
+        self.assertEqual(st_dup_super, 422)
 
-        # Register ADMIN with valid invite code, and verify admin rate update succeeds
+        # Register secondary ADMIN with valid invite code
         st_admin, admin_body = self._post(
             "/api/auth/register",
             {
@@ -155,7 +178,7 @@ class TestPortfolioAndRoles(unittest.TestCase):
                 "admin_invite_code": ADMIN_INVITE_CODE,
                 "password": "admin123",
             },
-            rotated_csrf,
+            super_csrf,
         )
         self.assertEqual(st_admin, 201)
         admin_csrf = admin_body["csrf_token"]
@@ -165,11 +188,17 @@ class TestPortfolioAndRoles(unittest.TestCase):
         self.assertEqual(st_pub, 200)
         self.assertEqual(pub_body["updated_by"], "rate_admin")
 
-        # Admin User & Role Management Console APIs
+        # Secondary ADMIN cannot demote/delete SUPERADMIN (403)
         st_ulist, ulist = self._get("/api/admin/users")
         self.assertEqual(st_ulist, 200)
-        self.assertEqual(len(ulist["users"]), 2)
+        self.assertEqual(len(ulist["users"]), 3)
+        self.assertEqual(ulist["admin_invite_code"], ADMIN_INVITE_CODE)
+        super_row = next(u for u in ulist["users"] if u["username"] == "super_owner")
         rahul_row = next(u for u in ulist["users"] if u["username"] == "rahul_k")
+        st_lock, _ = self._post(
+            "/api/admin/users/role", {"user_id": super_row["id"], "role": "USER"}, admin_csrf
+        )
+        self.assertEqual(st_lock, 403)
 
         # Upgrade rahul_k to SENIOR, then delete rahul_k
         st_role, _ = self._post(
@@ -181,7 +210,7 @@ class TestPortfolioAndRoles(unittest.TestCase):
             "/api/admin/users/delete", {"user_id": rahul_row["id"]}, admin_csrf
         )
         self.assertEqual(st_del, 200)
-        self.assertEqual(len(del_body["summary"]["users"]), 1)
+        self.assertEqual(len(del_body["summary"]["users"]), 2)
 
         # Purge dormant guest sessions
         st_purge, _ = self._post("/api/admin/users/purge-dormant", {}, admin_csrf)

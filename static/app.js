@@ -12,6 +12,10 @@
     if (csrfMeta) csrfMeta.setAttribute("content", nextToken);
   }
 
+  function isAdminRole(role) {
+    return role === "ADMIN" || role === "SUPERADMIN";
+  }
+
   function esc(val) {
     return String(val == null ? "" : val)
       .replace(/&/g, "&amp;")
@@ -111,7 +115,7 @@
     loadRates();
     apiFetch("/api/session", { method: "GET" }).then((sess) => {
       const adminBox = document.getElementById("admin-rate-box");
-      if (adminBox && sess.current_user && sess.current_user.role === "ADMIN") {
+      if (adminBox && sess.current_user && isAdminRole(sess.current_user.role)) {
         adminBox.classList.remove("hidden");
       }
     }).catch(() => {});
@@ -125,7 +129,7 @@
         const bankId = document.getElementById("sim-bank").value;
         const deltaBps = Number(document.getElementById("sim-delta").value);
         const sess = await apiFetch("/api/session", { method: "GET" }).catch(() => ({}));
-        const isAdmin = sess.current_user && sess.current_user.role === "ADMIN";
+        const isAdmin = sess.current_user && isAdminRole(sess.current_user.role);
         const endpoint = isAdmin ? "/api/admin/rates/update" : "/api/rates/simulate";
         const res = await apiFetch(endpoint, {
           method: "POST",
@@ -288,30 +292,80 @@
     const adminPanel = document.getElementById("admin-users-panel");
     const adminTbody = document.querySelector("#admin-users-table tbody");
     const adminSummary = document.getElementById("admin-guest-summary");
+    const adminInviteHint = document.getElementById("admin-invite-hint");
     const adminStatus = document.getElementById("admin-action-status");
+    const regRoleSel = document.getElementById("reg_role");
+    const adminCodeBox = document.getElementById("reg_admin_code_box");
+    const bootstrapHint = document.getElementById("reg_bootstrap_hint");
+    let hasAdmin = false;
+    let activeActorRole = null;
+
+    function syncAdminRegistrationUI() {
+      if (!regRoleSel) return;
+      const superOpt = regRoleSel.querySelector('option[value="SUPERADMIN"]');
+      if (superOpt) {
+        superOpt.disabled = hasAdmin;
+        superOpt.textContent = hasAdmin
+          ? "Super Admin (SUPERADMIN — Already Bootstrapped)"
+          : "Super Admin (SUPERADMIN — First-User Owner Setup)";
+        if (hasAdmin && regRoleSel.value === "SUPERADMIN") {
+          regRoleSel.value = "USER";
+        }
+      }
+      const roleVal = regRoleSel.value;
+      const needInvite = roleVal === "ADMIN" && hasAdmin;
+      if (adminCodeBox) {
+        adminCodeBox.classList.toggle("hidden", !needInvite);
+      }
+      if (bootstrapHint) {
+        if (!hasAdmin && isAdminRole(roleVal)) {
+          bootstrapHint.textContent =
+            "First-User Bootstrap Active: No invite code required because no Admin/SuperAdmin exists yet.";
+          bootstrapHint.classList.remove("hidden");
+        } else if (needInvite) {
+          bootstrapHint.textContent =
+            "An Admin already exists. Enter the Admin Invite Code or ask an existing Admin/SuperAdmin to promote your account.";
+          bootstrapHint.classList.remove("hidden");
+        } else {
+          bootstrapHint.classList.add("hidden");
+        }
+      }
+    }
 
     function renderAdminUsers(data, currentUserId) {
       if (!adminPanel || !adminTbody) return;
       if (adminSummary) {
         adminSummary.textContent = `Registered users: ${data.users.length} • Guest sessions: ${data.guest_sessions_total} (${data.dormant_guest_sessions} dormant)`;
       }
+      if (adminInviteHint) {
+        if (data.admin_invite_code) {
+          adminInviteHint.innerHTML = `Secondary Admin Invite Code: <code>${esc(data.admin_invite_code)}</code> (share with co-admins or promote any user below).`;
+          adminInviteHint.classList.remove("hidden");
+        } else {
+          adminInviteHint.classList.add("hidden");
+        }
+      }
       adminTbody.innerHTML = data.users
         .map((u) => {
           const isSelf = Number(u.id) === Number(currentUserId);
+          const lockedSuper = u.role === "SUPERADMIN" && activeActorRole !== "SUPERADMIN";
+          const disableActions = isSelf || lockedSuper;
+          const canAssignSuper = activeActorRole === "SUPERADMIN" || u.role === "SUPERADMIN";
           return `<tr>
             <td><strong>@${esc(u.username)}</strong>${isSelf ? ' <span class="pill">You</span>' : ""}</td>
             <td>${esc(u.display_name)}</td>
             <td>
-              <select class="admin-role-select" data-uid="${u.id}" ${isSelf ? "disabled" : ""}>
+              <select class="admin-role-select" data-uid="${u.id}" ${disableActions ? "disabled" : ""}>
                 <option value="USER" ${u.role === "USER" ? "selected" : ""}>USER</option>
                 <option value="SENIOR" ${u.role === "SENIOR" ? "selected" : ""}>SENIOR</option>
                 <option value="ADMIN" ${u.role === "ADMIN" ? "selected" : ""}>ADMIN</option>
+                ${canAssignSuper ? `<option value="SUPERADMIN" ${u.role === "SUPERADMIN" ? "selected" : ""}>SUPERADMIN</option>` : ""}
               </select>
             </td>
             <td>${u.deposit_count}</td>
             <td><span class="${u.is_dormant ? "badge-notice" : "badge-active"}">${u.is_dormant ? "Dormant" : "Active"}</span></td>
             <td>
-              <button type="button" class="btn btn-secondary btn-sm admin-del-btn" data-uid="${u.id}" ${isSelf ? "disabled" : ""}>Delete</button>
+              <button type="button" class="btn btn-secondary btn-sm admin-del-btn" data-uid="${u.id}" ${disableActions ? "disabled" : ""}>Delete</button>
             </td>
           </tr>`;
         })
@@ -380,6 +434,9 @@
 
     async function refreshAccountStatus() {
       const sess = await apiFetch("/api/session", { method: "GET" });
+      hasAdmin = Boolean(sess.has_admin);
+      activeActorRole = sess.current_user ? sess.current_user.role : null;
+      syncAdminRegistrationUI();
       if (sess.current_user) {
         const u = sess.current_user;
         accountCard.innerHTML = `
@@ -396,23 +453,40 @@
           await apiFetch("/api/auth/logout", { method: "POST", body: "{}" });
           await refreshAccountStatus();
         });
-        if (u.role === "ADMIN") {
+        if (isAdminRole(u.role)) {
           await loadAdminUsers(u.id);
         } else if (adminPanel) {
           adminPanel.classList.add("hidden");
         }
       } else {
-        accountCard.innerHTML = `<strong>Guest Session Active</strong><div class="muted">You can plan and track deposits anonymously, or sign in / create an account below to persist deposits across sessions or unlock Senior / Admin roles.</div>`;
+        if (!hasAdmin) {
+          accountCard.innerHTML = `
+            <div class="label-with-hint">
+              <div>
+                <strong>First-Time Setup: No Admin / SuperAdmin Exists Yet</strong>
+                <div class="muted">You are the first administrator. Create your <code>SUPERADMIN</code> (or <code>ADMIN</code>) account on the right — no invite code needed!</div>
+              </div>
+              <button id="btn-bootstrap-superadmin" type="button" class="btn btn-primary btn-sm">Setup First SuperAdmin</button>
+            </div>
+          `;
+          const bootBtn = document.getElementById("btn-bootstrap-superadmin");
+          if (bootBtn && regRoleSel) {
+            bootBtn.addEventListener("click", () => {
+              regRoleSel.value = "SUPERADMIN";
+              syncAdminRegistrationUI();
+              const uname = document.getElementById("reg_username");
+              if (uname) uname.focus();
+            });
+          }
+        } else {
+          accountCard.innerHTML = `<strong>Guest Session Active</strong><div class="muted">You can plan and track deposits anonymously, or sign in / create an account below to persist deposits across sessions or unlock Senior / Admin roles.</div>`;
+        }
         if (adminPanel) adminPanel.classList.add("hidden");
       }
     }
 
-    const regRoleSel = document.getElementById("reg_role");
-    const adminCodeBox = document.getElementById("reg_admin_code_box");
-    if (regRoleSel && adminCodeBox) {
-      regRoleSel.addEventListener("change", () => {
-        adminCodeBox.classList.toggle("hidden", regRoleSel.value !== "ADMIN");
-      });
+    if (regRoleSel) {
+      regRoleSel.addEventListener("change", syncAdminRegistrationUI);
     }
 
     document.getElementById("login-form").addEventListener("submit", async (e) => {

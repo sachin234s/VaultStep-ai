@@ -574,7 +574,7 @@ def render_rates_page(csrf_token: str) -> str:
         </form>
       </div>
       <div id="admin-rate-box" class="info-box hidden">
-        <strong>Admin Rate Publisher (RBAC Verified):</strong> You are signed in as <code>ADMIN</code> — rate updates published below update official tracked slabs across all users.
+        <strong>Admin Rate Publisher (RBAC Verified):</strong> You are signed in with Admin privileges — rate updates published below update official tracked slabs across all users.
       </div>
       <div id="sim-status" class="info-box hidden" aria-live="polite"></div>
       <div class="table-wrap">
@@ -739,9 +739,11 @@ def render_account_page(csrf_token: str) -> str:
             <select id="reg_role">
               <option value="USER" selected>Individual / Family Saver (USER)</option>
               <option value="SENIOR">Senior Citizen 60+ (SENIOR — +0.50% &amp; ₹1L TDS)</option>
-              <option value="ADMIN">Bank Rate Admin (ADMIN — Requires Invite Code)</option>
+              <option value="ADMIN">Bank Rate Admin (ADMIN)</option>
+              <option value="SUPERADMIN">Super Admin (SUPERADMIN — First-User Owner Setup)</option>
             </select>
           </div>
+          <div id="reg_bootstrap_hint" class="info-box hidden"></div>
           <div id="reg_admin_code_box" class="form-field hidden">
             <label for="reg_admin_code">Admin Invite Code</label>
             <input id="reg_admin_code" type="password" maxlength="100" placeholder="Enter admin invite code" />
@@ -763,6 +765,7 @@ def render_account_page(csrf_token: str) -> str:
         <div>
           <h2>Admin User &amp; Role Management</h2>
           <p id="admin-guest-summary" class="muted">Loading user directory...</p>
+          <p id="admin-invite-hint" class="muted hidden"></p>
         </div>
         <button id="btn-purge-dormant" type="button" class="btn btn-secondary btn-sm">Purge Dormant Guest Sessions</button>
       </div>
