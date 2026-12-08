@@ -334,11 +334,40 @@
     const superKpiGrid = document.getElementById("superadmin-kpi-grid");
     const superActivityTbody = document.querySelector("#superadmin-activity-table tbody");
     const superRecentTbody = document.querySelector("#superadmin-recent-table tbody");
+    const notifyPanel = document.getElementById("notify-settings-panel");
+    const notifyForm = document.getElementById("notify-settings-form");
+    const notifyStatus = document.getElementById("notify-save-status");
+    const notifyOutboxTbody = document.querySelector("#notify-outbox-table tbody");
     const regRoleSel = document.getElementById("reg_role");
     const adminCodeBox = document.getElementById("reg_admin_code_box");
     const bootstrapHint = document.getElementById("reg_bootstrap_hint");
     let hasAdmin = false;
     let activeActorRole = null;
+
+    function renderNotificationOutbox(items) {
+      if (!notifyOutboxTbody) return;
+      notifyOutboxTbody.innerHTML = (items && items.length)
+        ? items
+            .map((n) => {
+              const waDigits = String(n.recipient || "").replace(/\D/g, "");
+              const quickLink =
+                n.channel === "WHATSAPP" && waDigits
+                  ? `<div><a href="https://wa.me/${esc(waDigits)}?text=${encodeURIComponent(n.message_body)}" target="_blank" rel="noopener noreferrer">Open WhatsApp</a></div>`
+                  : n.channel === "EMAIL" && n.recipient
+                  ? `<div><a href="mailto:${esc(n.recipient)}?subject=${encodeURIComponent(n.subject)}&body=${encodeURIComponent(n.message_body)}">Open Email</a></div>`
+                  : "";
+              return `<tr>
+                <td><span class="pill">${esc(n.channel)}</span></td>
+                <td>${esc(n.recipient)}</td>
+                <td>${esc(n.event_type)}</td>
+                <td><strong>${esc(n.subject)}</strong><div class="muted">${esc(n.message_body)}</div>${quickLink}</td>
+                <td><span class="${n.delivery_status === "FAILED" ? "badge-urgent" : "badge-active"}">${esc(n.delivery_status)}</span><div class="muted">${esc(n.provider_note)}</div></td>
+                <td>${esc(n.created_at)}</td>
+              </tr>`;
+            })
+            .join("")
+        : '<tr><td colspan="6" class="muted">No Email / WhatsApp / SMS alerts dispatched yet. Configure your contact above and click Send Test Alert or add an upcoming deposit.</td></tr>';
+    }
 
     async function loadSuperAdminDashboard() {
       if (!superPanel) return;
@@ -559,6 +588,16 @@
           updateCsrfToken(lo.csrf_token);
           await refreshAccountStatus();
         });
+        if (notifyPanel) {
+          notifyPanel.classList.remove("hidden");
+          const pEmail = document.getElementById("prof_email");
+          const pPhone = document.getElementById("prof_phone");
+          const pChan = document.getElementById("prof_notify_channel");
+          if (pEmail) pEmail.value = u.email || "";
+          if (pPhone) pPhone.value = u.phone || "";
+          if (pChan) pChan.value = u.notify_channel || "IN_APP";
+          renderNotificationOutbox(sess.notifications || []);
+        }
         if (u.role === "SUPERADMIN") {
           await loadSuperAdminDashboard();
         } else if (superPanel) {
@@ -570,6 +609,7 @@
           adminPanel.classList.add("hidden");
         }
       } else {
+        if (notifyPanel) notifyPanel.classList.add("hidden");
         if (superPanel) superPanel.classList.add("hidden");
         if (!hasAdmin) {
           accountCard.innerHTML = `
@@ -633,6 +673,9 @@
             display_name: document.getElementById("reg_display").value,
             role: document.getElementById("reg_role").value,
             admin_invite_code: (document.getElementById("reg_admin_code") || {}).value || "",
+            email: (document.getElementById("reg_email") || {}).value || "",
+            phone: (document.getElementById("reg_phone") || {}).value || "",
+            notify_channel: (document.getElementById("reg_notify_channel") || {}).value || "",
             password: document.getElementById("reg_password").value,
           }),
         });
@@ -643,6 +686,53 @@
         errBox.classList.remove("hidden");
       }
     });
+
+    if (notifyForm) {
+      notifyForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (notifyStatus) notifyStatus.classList.add("hidden");
+        try {
+          const res = await apiFetch("/api/account/notifications", {
+            method: "POST",
+            body: JSON.stringify({
+              email: document.getElementById("prof_email").value,
+              phone: document.getElementById("prof_phone").value,
+              notify_channel: document.getElementById("prof_notify_channel").value,
+            }),
+          });
+          if (notifyStatus) {
+            notifyStatus.textContent = `Notification settings saved (${res.user.notify_channel}).`;
+            notifyStatus.classList.remove("hidden");
+          }
+          renderNotificationOutbox(res.notifications || []);
+        } catch (err) {
+          if (notifyStatus) {
+            notifyStatus.textContent = err.message || "Could not save notification settings.";
+            notifyStatus.classList.remove("hidden");
+          }
+        }
+      });
+    }
+
+    const btnTestNotify = document.getElementById("btn-send-test-notify");
+    if (btnTestNotify) {
+      btnTestNotify.addEventListener("click", async () => {
+        if (notifyStatus) notifyStatus.classList.add("hidden");
+        try {
+          const res = await apiFetch("/api/notifications/test", { method: "POST", body: "{}" });
+          if (notifyStatus) {
+            notifyStatus.textContent = `Dispatched ${res.sent.length} notification(s) via configured channel(s).`;
+            notifyStatus.classList.remove("hidden");
+          }
+          renderNotificationOutbox(res.notifications || []);
+        } catch (err) {
+          if (notifyStatus) {
+            notifyStatus.textContent = err.message || "Test notification failed.";
+            notifyStatus.classList.remove("hidden");
+          }
+        }
+      });
+    }
 
     onAccountRefreshHook = refreshAccountStatus;
     refreshAccountStatus();

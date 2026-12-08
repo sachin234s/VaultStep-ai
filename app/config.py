@@ -56,3 +56,14 @@ APP_TAGLINE = "Real-Time Indian Bank FD & RD AI Investment Strategy Planner"
 CONTACT_EMAIL = "support@vaultstep.example.in"
 CONTACT_ADDRESS = "VaultStep FinTech Lab, 4th Floor, Indiranagar 100 Feet Rd, Bengaluru, Karnataka 560038, India"
 GRIEVANCE_OFFICER = "Grievance & Data Protection Desk (DPDP Act 2023)"
+
+# Optional Live Notification Gateways (falls back to POC Outbox when unset)
+SMTP_HOST = os.environ.get("VAULTSTEP_SMTP_HOST", "").strip()
+SMTP_PORT = int(os.environ.get("VAULTSTEP_SMTP_PORT", "587") or 587)
+SMTP_USER = os.environ.get("VAULTSTEP_SMTP_USER", "").strip()
+SMTP_PASS = os.environ.get("VAULTSTEP_SMTP_PASS", "").strip()
+SMTP_FROM = os.environ.get("VAULTSTEP_SMTP_FROM", CONTACT_EMAIL).strip()
+WHATSAPP_WEBHOOK_URL = os.environ.get("VAULTSTEP_WHATSAPP_WEBHOOK_URL", "").strip()
+WHATSAPP_TOKEN = os.environ.get("VAULTSTEP_WHATSAPP_TOKEN", "").strip()
+SMS_WEBHOOK_URL = os.environ.get("VAULTSTEP_SMS_WEBHOOK_URL", "").strip()
+SMS_TOKEN = os.environ.get("VAULTSTEP_SMS_TOKEN", "").strip()

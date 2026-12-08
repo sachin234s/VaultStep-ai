@@ -615,3 +615,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid #10b981; border-c
   color: var(--ink);
 }
 #superadmin-dashboard-panel .kpi-grid { margin-bottom: 14px; }
+#notify-outbox-table th,
+#notify-outbox-table td {
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}

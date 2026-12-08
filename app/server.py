@@ -42,6 +42,7 @@ from app.db import (
     get_user_by_username,
     init_db,
     list_user_deposits,
+    list_user_notifications,
     log_analytics_event,
     reset_session_data,
     resolve_owner_key,
@@ -50,8 +51,15 @@ from app.db import (
     save_rate_alert,
     set_analytics_consent,
     superadmin_activity_dashboard,
+    update_user_notification_settings,
 )
 from app.math_engine import plan_lump_sum_strategy, plan_monthly_goals_strategy
+from app.notifications import (
+    dispatch_triggered_rate_alerts,
+    expand_delivery_targets,
+    send_test_notification_for_user,
+    sync_maturity_notifications_for_owner,
+)
 from app.pages import (
     render_404_page,
     render_account_page,
@@ -80,6 +88,7 @@ from app.security import (
     validate_login_payload,
     validate_lump_sum_payload,
     validate_monthly_goals_payload,
+    validate_notification_settings_payload,
     validate_register_payload,
     verify_csrf_token,
     verify_password,
@@ -288,6 +297,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             owner_key, current_user = resolve_owner_key(sid, self.db_path)
             deposits = list_user_deposits(owner_key, self.db_path)
             portfolio_info = enrich_portfolio(deposits, db_path=self.db_path)
+            sync_maturity_notifications_for_owner(owner_key, portfolio_info["maturity_alerts"], db_path=self.db_path)
             self._send_json(
                 200,
                 {
@@ -300,6 +310,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                     "alerts": get_rate_alerts(sid, db_path=self.db_path),
                     "maturity_alerts": portfolio_info["maturity_alerts"],
                     "portfolio_summary": portfolio_info["summary"],
+                    "notifications": list_user_notifications(owner_key, limit=25, db_path=self.db_path),
                     "feedback_history": get_session_feedback(sid, limit=8, db_path=self.db_path),
                     "global_feedback_stats": get_global_feedback_stats(self.db_path),
                 },
@@ -314,7 +325,17 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             owner_key, _ = resolve_owner_key(sid, self.db_path)
             deposits = list_user_deposits(owner_key, self.db_path)
             enriched = enrich_portfolio(deposits, policy_stance=policy, lang=lang, db_path=self.db_path)
+            sync_maturity_notifications_for_owner(owner_key, enriched["maturity_alerts"], db_path=self.db_path)
             self._send_json(200, {"portfolio": enriched}, sid, is_new)
+            return
+        if path == "/api/notifications":
+            owner_key, _ = resolve_owner_key(sid, self.db_path)
+            self._send_json(
+                200,
+                {"notifications": list_user_notifications(owner_key, limit=25, db_path=self.db_path)},
+                sid,
+                is_new,
+            )
             return
         if path == "/api/rates":
             qs = parse_qs(parsed.query)
@@ -461,6 +482,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self._send_json(404, {"error": str(exc)}, sid, is_new)
                 return
+            triggered_items = result.pop("triggered_alerts", [])
+            dispatch_triggered_rate_alerts(triggered_items, db_path=self.db_path)
             self._send_json(200, {"simulation": result, "alerts": get_rate_alerts(sid, db_path=self.db_path)}, sid, is_new)
             return
 
@@ -530,6 +553,9 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                     clean["role"],
                     hash_password(clean["password"]),
                     invite_ok=invite_ok,
+                    email=clean["email"],
+                    phone=clean["phone"],
+                    notify_channel=clean["notify_channel"],
                     db_path=self.db_path,
                 )
             except sqlite3.IntegrityError:
@@ -539,6 +565,9 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 self._send_json(422, {"error": boot_err or "Registration blocked."}, sid, is_new)
                 return
             new_sid = attach_user_to_session(sid, int(user["id"]), db_path=self.db_path)
+            owner_key = f"user:{user['id']}"
+            portfolio_info = enrich_portfolio(list_user_deposits(owner_key, self.db_path), db_path=self.db_path)
+            sync_maturity_notifications_for_owner(owner_key, portfolio_info["maturity_alerts"], db_path=self.db_path)
             self._send_json(201, {"user": user, "csrf_token": generate_csrf_token(new_sid)}, new_sid, True)
             return
 
@@ -560,8 +589,65 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 self._send_json(401, {"error": "Invalid username or password."}, sid, is_new)
                 return
             new_sid = attach_user_to_session(sid, int(user_row["id"]), db_path=self.db_path)
-            safe_user = {k: user_row[k] for k in ("id", "username", "display_name", "role", "created_at")}
+            safe_user = {
+                k: user_row[k]
+                for k in ("id", "username", "display_name", "role", "email", "phone", "notify_channel", "created_at")
+            }
             self._send_json(200, {"user": safe_user, "csrf_token": generate_csrf_token(new_sid)}, new_sid, True)
+            return
+
+        if path == "/api/account/notifications":
+            owner_key, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user:
+                self._send_json(401, {"error": "Sign in to save notification contact preferences."}, sid, is_new)
+                return
+            try:
+                clean = validate_notification_settings_payload(data)
+            except ValidationError as exc:
+                self._send_json(422, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
+                return
+            updated_user = update_user_notification_settings(
+                int(current_user["id"]),
+                clean["email"],
+                clean["phone"],
+                clean["notify_channel"],
+                db_path=self.db_path,
+            )
+            portfolio_info = enrich_portfolio(list_user_deposits(owner_key, self.db_path), db_path=self.db_path)
+            sync_maturity_notifications_for_owner(owner_key, portfolio_info["maturity_alerts"], db_path=self.db_path)
+            self._send_json(
+                200,
+                {"user": updated_user, "notifications": list_user_notifications(owner_key, limit=25, db_path=self.db_path)},
+                sid,
+                is_new,
+            )
+            return
+
+        if path == "/api/notifications/test":
+            owner_key, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user:
+                self._send_json(401, {"error": "Sign in to send a test Email / WhatsApp / SMS alert."}, sid, is_new)
+                return
+            targets = expand_delivery_targets(
+                current_user.get("notify_channel", "IN_APP"),
+                current_user.get("email", ""),
+                current_user.get("phone", ""),
+            )
+            if not targets:
+                self._send_json(
+                    422,
+                    {"error": "Add an Email or WhatsApp/SMS number and choose an active channel first."},
+                    sid,
+                    is_new,
+                )
+                return
+            sent = send_test_notification_for_user(current_user, db_path=self.db_path)
+            self._send_json(
+                201,
+                {"sent": sent, "notifications": list_user_notifications(owner_key, limit=25, db_path=self.db_path)},
+                sid,
+                is_new,
+            )
             return
 
         if path == "/api/auth/logout":
@@ -584,7 +670,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             bank_map = get_bank_name_map(self.db_path)
             dep_id = add_user_deposit(owner_key, bank_map[clean["bank_id"]], clean, db_path=self.db_path)
             enriched = enrich_portfolio(list_user_deposits(owner_key, self.db_path), db_path=self.db_path)
-            self._send_json(201, {"deposit_id": dep_id, "portfolio": enriched}, sid, is_new)
+            dispatched = sync_maturity_notifications_for_owner(owner_key, enriched["maturity_alerts"], db_path=self.db_path)
+            self._send_json(201, {"deposit_id": dep_id, "portfolio": enriched, "dispatched_notifications": dispatched}, sid, is_new)
             return
 
         if path == "/api/portfolio/sample":
@@ -632,7 +719,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             for item in samples:
                 add_user_deposit(owner_key, bank_map[item["bank_id"]], item, db_path=self.db_path)
             enriched = enrich_portfolio(list_user_deposits(owner_key, self.db_path), db_path=self.db_path)
-            self._send_json(201, {"portfolio": enriched}, sid, is_new)
+            dispatched = sync_maturity_notifications_for_owner(owner_key, enriched["maturity_alerts"], db_path=self.db_path)
+            self._send_json(201, {"portfolio": enriched, "dispatched_notifications": dispatched}, sid, is_new)
             return
 
         if path == "/api/portfolio/delete":
@@ -670,6 +758,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 self._send_json(404, {"error": str(exc)}, sid, is_new)
                 return
+            triggered_items = result.pop("triggered_alerts", [])
+            dispatch_triggered_rate_alerts(triggered_items, db_path=self.db_path)
             self._send_json(200, {"published": result, "updated_by": current_user["username"]}, sid, is_new)
             return
 

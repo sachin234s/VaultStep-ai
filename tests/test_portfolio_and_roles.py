@@ -315,6 +315,98 @@ class TestPortfolioAndRoles(unittest.TestCase):
         st_adm_dash, _ = self._get("/api/superadmin/dashboard")
         self.assertEqual(st_adm_dash, 403)
 
+    def test_multichannel_notifications_email_whatsapp_sms_on_maturity_and_rate_alerts(self) -> None:
+        _, sess = self._get("/api/session")
+        csrf = sess["csrf_token"]
+
+        # Reject invalid phone format & missing contact when channel selected
+        st_bad_phone, _ = self._post(
+            "/api/auth/register",
+            {
+                "username": "bad_phone_usr",
+                "role": "USER",
+                "phone": "123",
+                "notify_channel": "WHATSAPP",
+                "password": "User1234",
+            },
+            csrf,
+        )
+        self.assertEqual(st_bad_phone, 422)
+
+        # Register user with email + 10-digit Indian mobile -> auto-normalizes phone to +91 & channel ALL
+        st_reg, reg_body = self._post(
+            "/api/auth/register",
+            {
+                "username": "notify_user",
+                "display_name": "Notify User",
+                "role": "USER",
+                "email": "Notify@Example.COM",
+                "phone": "9876543210",
+                "password": "User1234",
+            },
+            csrf,
+        )
+        self.assertEqual(st_reg, 201)
+        self.assertEqual(reg_body["user"]["email"], "notify@example.com")
+        self.assertEqual(reg_body["user"]["phone"], "+919876543210")
+        self.assertEqual(reg_body["user"]["notify_channel"], "ALL")
+        ucSRF = reg_body["csrf_token"]
+
+        # Add an FD maturing in 3 days (URGENT_5_DAY) -> triggers EMAIL, WHATSAPP, SMS notifications cleanly
+        today = date.today()
+        st_dep, dep_body = self._post(
+            "/api/portfolio",
+            {
+                "holder_name": "Self",
+                "holder_is_senior": False,
+                "bank_id": "sbi",
+                "deposit_type": "FD",
+                "principal_or_monthly_inr": 200_000,
+                "interest_rate_pct": 6.5,
+                "start_date": (today - timedelta(days=362)).isoformat(),
+                "maturity_date": (today + timedelta(days=3)).isoformat(),
+                "auto_renew": False,
+            },
+            ucSRF,
+        )
+        self.assertEqual(st_dep, 201)
+        self.assertEqual(len(dep_body["dispatched_notifications"]), 3)
+        channels = {n["channel"] for n in dep_body["dispatched_notifications"]}
+        self.assertEqual(channels, {"EMAIL", "WHATSAPP", "SMS"})
+
+        # Refreshing portfolio / session is idempotent (does not duplicate the 3 maturity alerts)
+        self._get("/api/portfolio")
+        st_notifs, notifs = self._get("/api/notifications")
+        self.assertEqual(st_notifs, 200)
+        self.assertEqual(len(notifs["notifications"]), 3)
+
+        # Create a rate alert & trigger rate shift -> dispatches RATE_ALERT across EMAIL/WHATSAPP/SMS
+        st_al, _ = self._post(
+            "/api/alerts",
+            {"bank_id": "sbi", "direction": "ABOVE_OR_EQUAL", "target_rate": 7.0},
+            ucSRF,
+        )
+        self.assertEqual(st_al, 201)
+        st_sim, _ = self._post("/api/rates/simulate", {"bank_id": "sbi", "delta_bps": 50}, ucSRF)
+        self.assertEqual(st_sim, 200)
+
+        _, notifs_after_rate = self._get("/api/notifications")
+        self.assertEqual(len(notifs_after_rate["notifications"]), 6)
+
+        # Switch preference to WHATSAPP only & send manual Test Alert -> adds 1 WHATSAPP notification
+        st_upd, upd_body = self._post(
+            "/api/account/notifications",
+            {"email": "notify@example.com", "phone": "9876543210", "notify_channel": "WHATSAPP"},
+            ucSRF,
+        )
+        self.assertEqual(st_upd, 200)
+        self.assertEqual(upd_body["user"]["notify_channel"], "WHATSAPP")
+
+        st_test, test_body = self._post("/api/notifications/test", {}, ucSRF)
+        self.assertEqual(st_test, 201)
+        self.assertEqual(len(test_body["sent"]), 1)
+        self.assertEqual(test_body["sent"][0]["channel"], "WHATSAPP")
+
     def test_auth_bruteforce_rate_limit_and_sql_injection_safety(self) -> None:
         _, sess = self._get("/api/session")
         csrf = sess["csrf_token"]

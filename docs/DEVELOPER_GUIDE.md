@@ -27,6 +27,9 @@ python3 -m compileall -q app main.py tests
 | `VAULTSTEP_DB_PATH` | `data/vaultstep.db` | SQLite database file path (WAL mode) |
 | `VAULTSTEP_SESSION_SECRET` | Auto-generated in `data/.session_secret` | 32-byte HMAC-SHA256 secret for signing session cookies & CSRF tokens |
 | `VAULTSTEP_ADMIN_CODE` | `VAULTSTEP-ADMIN-POC` | Invite secret required for subsequent `ADMIN` registrations after the first `SUPERADMIN`/`ADMIN` bootstrap |
+| `VAULTSTEP_SMTP_HOST` | *(unset -> POC outbox)* | Optional SMTP server host for live email notifications (`_PORT`, `_USER`, `_PASS`, `_FROM`) |
+| `VAULTSTEP_WHATSAPP_WEBHOOK_URL` | *(unset -> POC outbox)* | Optional WhatsApp webhook URL for live WhatsApp delivery (`VAULTSTEP_WHATSAPP_TOKEN` optional Bearer token) |
+| `VAULTSTEP_SMS_WEBHOOK_URL` | *(unset -> POC outbox)* | Optional SMS webhook URL for live SMS delivery (`VAULTSTEP_SMS_TOKEN` optional Bearer token) |
 
 ---
 
@@ -41,6 +44,7 @@ python3 -m compileall -q app main.py tests
 | [app/rates_policy.py](../app/rates_policy.py) | Seeded PSU/Private/SFB slabs, RBI policy profiles, rate-change simulator | Evaluates active `rate_alerts` on shifts |
 | [app/math_engine.py](../app/math_engine.py) | Deterministic FD/RD compounding, reverse RD solver, TDS/DICGC checks, Mode A/B solvers | Zero LLM math; deterministic `₹` outputs |
 | [app/portfolio.py](../app/portfolio.py) | Existing deposit maturity countdown (`5D`/`1M`), per-holder DICGC check, reinvestment planner | Scoped to `owner_key` |
+| [app/notifications.py](../app/notifications.py) | Email SMTP, WhatsApp webhook, SMS webhook, and deduplicated POC outbox dispatcher | Deduplicated per `owner_key` + `dedupe_key` |
 | [app/ai_layer.py](../app/ai_layer.py) | NL prompt intent parser, rationale generator, per-session feedback preference learner | Never bypasses `security.py` validation |
 | [app/i18n.py](../app/i18n.py) | Server-side EN/HI/KN walkthrough & expandable deposit execution steps | Mirrors `lang` param (`en`/`hi`/`kn`) |
 | [app/pages.py](../app/pages.py) | HTML5 shells, unique meta/OG tags, progressive-disclosure forms, custom 404 | Strict CSP (zero inline JS/CSS) |
@@ -71,7 +75,9 @@ All `POST` requests require:
 - `POST /api/feedback` — Stores rating/tag/comment and updates `learned_preferences` (`preferred_bank_tiers`, `liquidity_weight`).
 
 ### Portfolio, Rates & Alerts
-- `GET /api/portfolio?policy=...&lang=...` — Returns enriched deposits, `URGENT_5_DAY`/`NOTICE_1_MONTH` alerts, DICGC warnings, and reinvestment playbooks.
+- `POST /api/account/notifications` — Updates signed-in user's `email`, `phone` (`+91` normalized), and `notify_channel` (`IN_APP`/`EMAIL`/`WHATSAPP`/`SMS`/`ALL`).
+- `GET /api/notifications` / `POST /api/notifications/test` — Lists dispatched Email/WhatsApp/SMS `notification_outbox` log and sends a test alert on demand.
+- `GET /api/portfolio?policy=...&lang=...` — Returns enriched deposits, `URGENT_5_DAY`/`NOTICE_1_MONTH` alerts, DICGC warnings, reinvestment playbooks, and auto-syncs maturity notifications for signed-in users.
 - `POST /api/portfolio` / `POST /api/portfolio/sample` / `POST /api/portfolio/delete` — CRUD scoped strictly to `owner_key` (`user:<id>` or `sess:<sid>`).
 - `GET /api/rates?tier=...` — Lists tracked FD/RD slabs.
 - `POST /api/rates/simulate` — Simulates `delta_bps` (`-200..+200`) and evaluates `ACTIVE` rate alerts.

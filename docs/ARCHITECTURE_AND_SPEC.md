@@ -180,7 +180,7 @@ erDiagram
 ```
 
 ### Core SQLite Tables
-1. `users` — `id`, `username` (UNIQUE), `display_name`, `role` (`USER` / `SENIOR` / `ADMIN` / `SUPERADMIN`), `password_hash` (PBKDF2-HMAC-SHA256), `created_at`
+1. `users` — `id`, `username` (UNIQUE), `display_name`, `role` (`USER` / `SENIOR` / `ADMIN` / `SUPERADMIN`), optional `email`, `phone` (`+91`), `notify_channel`, `password_hash` (PBKDF2-HMAC-SHA256), `created_at`
 2. `sessions` — `session_id` (UUID), `user_id` (optional FK), `created_at`, `last_seen_at`, `consent_analytics`
 3. `user_deposits` — `id`, `owner_key` (`user:<id>` or `sess:<sid>`), `holder_name`, `holder_is_senior`, `bank_id`, `bank_name`, `deposit_type` (`FD` / `RD`), `principal_or_monthly_inr`, `interest_rate_pct`, `start_date`, `maturity_date`, `auto_renew`, `notes`, `created_at`
 4. `learned_preferences` — `session_id`, `owner_key`, `preferred_bank_tiers` (JSON), `liquidity_weight`, `safety_first`, `split_rd_preference`, `updated_at`
@@ -189,7 +189,8 @@ erDiagram
 7. `user_feedback` — `id`, `session_id`, `owner_key`, `strategy_id`, `widget_area`, `rating` (`helpful` / `adjust`), `reason_tag`, `comment`, `created_at`
 8. `rate_snapshots` — `bank_id`, `bank_name`, `tier`, `tenure_label`, `tenure_months`, `fd_rate`, `senior_fd_rate`, `rd_rate`, `senior_rd_rate`, `updated_at`
 9. `rate_alerts` — `id`, `session_id`, `owner_key`, `bank_id`, `target_rate`, `direction`, `channel`, `status`, `triggered_message`, `created_at`
-10. `analytics_events` — `id`, `session_id`, `event_name`, `page_path`, `meta_json`, `created_at` (stored only when user accepts analytics in cookie banner)
+10. `notification_outbox` — `id`, `owner_key`, `user_id`, `channel` (`EMAIL`/`WHATSAPP`/`SMS`), `recipient`, `event_type`, `subject`, `message_body`, `delivery_status`, `dedupe_key`, `created_at`
+11. `analytics_events` — `id`, `session_id`, `event_name`, `page_path`, `meta_json`, `created_at` (stored only when user accepts analytics in cookie banner)
 
 ---
 
@@ -206,7 +207,7 @@ erDiagram
    - `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: geolocation=(), camera=(), microphone=()`
 5. **Rate Limiting:** Global sliding-window throttling (`120 req/min`) plus dedicated strict brute-force protection (`8 req/min` per IP & per username) on `/api/auth/login` and `/api/auth/register` returning HTTP `429 Too Many Requests`.
 6. **India DPDP Act 2023 Alignment:**
-   - No Aadhaar, PAN, phone number, or bank account credentials collected in the POC.
+   - No Aadhaar, PAN, or bank account credentials collected in the POC; optional Email & WhatsApp/SMS mobile number captured at registration are purpose-limited exclusively to maturity & rate alerts and erased upon account deletion.
    - Explicit cookie/analytics consent banner before recording `analytics_events`.
    - User-accessible session clear / data reset endpoint (`POST /api/session/reset`).
 7. **Regulatory Boundary (RBI / SEBI):** Positioned clearly as an **educational calculation simulator & public rate tracker**, not a SEBI Registered Investment Adviser or deposit-taking intermediary.

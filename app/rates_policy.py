@@ -249,10 +249,11 @@ def simulate_rate_change(bank_id: str, delta_bps: int, db_path: Path = DB_PATH) 
 
         # Evaluate ACTIVE alerts
         alerts = conn.execute(
-            "SELECT id, direction, target_rate FROM rate_alerts WHERE bank_id = ? AND status = 'ACTIVE'",
+            "SELECT id, owner_key, direction, target_rate FROM rate_alerts WHERE bank_id = ? AND status = 'ACTIVE'",
             (bank_id,),
         ).fetchall()
         triggered_count = 0
+        triggered_alerts: list[dict[str, Any]] = []
         for alert in alerts:
             hit = (
                 (alert["direction"] == "ABOVE_OR_EQUAL" and max_new_fd >= alert["target_rate"])
@@ -273,6 +274,14 @@ def simulate_rate_change(bank_id: str, delta_bps: int, db_path: Path = DB_PATH) 
                     (msg, now, alert["id"]),
                 )
                 triggered_count += 1
+                triggered_alerts.append(
+                    {
+                        "alert_id": int(alert["id"]),
+                        "owner_key": alert["owner_key"],
+                        "bank_name": bank_name,
+                        "message": msg,
+                    }
+                )
 
     return {
         "bank_id": bank_id,
@@ -280,6 +289,7 @@ def simulate_rate_change(bank_id: str, delta_bps: int, db_path: Path = DB_PATH) 
         "delta_bps": delta_bps,
         "new_peak_fd_rate": max_new_fd,
         "alerts_triggered": triggered_count,
+        "triggered_alerts": triggered_alerts,
     }
 
 

@@ -32,6 +32,7 @@ VALID_LANGUAGES = ("en", "hi", "kn")
 VALID_ROLES = ("USER", "SENIOR", "ADMIN", "SUPERADMIN")
 ADMIN_ROLES = ("ADMIN", "SUPERADMIN")
 VALID_DEPOSIT_TYPES = ("FD", "RD")
+VALID_NOTIFY_CHANNELS = ("IN_APP", "EMAIL", "WHATSAPP", "SMS", "ALL")
 
 
 def is_admin_role(role: str | None) -> bool:
@@ -354,6 +355,47 @@ def validate_monthly_goals_payload(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _validate_contact_fields(data: dict[str, Any], errors: dict[str, str]) -> tuple[str, str, str]:
+    """Validate optional email, mobile number (WhatsApp/SMS), and notification channel."""
+    email = sanitize_text(data.get("email", ""), max_len=120).lower()
+    if email and not re.match(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$", email):
+        errors["email"] = "Enter a valid email address (e.g. name@example.com)."
+
+    raw_phone = sanitize_text(data.get("phone", ""), max_len=24)
+    phone = re.sub(r"[\s\-()]+", "", raw_phone)
+    if phone:
+        if re.match(r"^[6-9]\d{9}$", phone):
+            phone = f"+91{phone}"
+        elif not re.match(r"^\+[1-9]\d{8,14}$", phone):
+            errors["phone"] = "Enter a valid 10-digit Indian mobile (e.g. 9876543210) or E.164 number (+919876543210)."
+
+    raw_channel = sanitize_text(data.get("notify_channel", ""), max_len=20).upper()
+    if not raw_channel:
+        notify_channel = "ALL" if (email or phone) else "IN_APP"
+    elif raw_channel not in VALID_NOTIFY_CHANNELS:
+        errors["notify_channel"] = f"Channel must be one of {VALID_NOTIFY_CHANNELS}."
+        notify_channel = "IN_APP"
+    else:
+        notify_channel = raw_channel
+
+    if notify_channel == "EMAIL" and not email and "email" not in errors:
+        errors["email"] = "Provide an email address to receive Email notifications."
+    elif notify_channel in ("WHATSAPP", "SMS") and not phone and "phone" not in errors:
+        errors["phone"] = f"Provide a mobile number to receive {notify_channel} notifications."
+    elif notify_channel == "ALL" and not email and not phone:
+        errors["notify_channel"] = "Enter an email or mobile number for notifications, or choose In-App Only."
+
+    return email, phone, notify_channel
+
+
+def validate_notification_settings_payload(data: dict[str, Any]) -> dict[str, str]:
+    errors: dict[str, str] = {}
+    email, phone, notify_channel = _validate_contact_fields(data, errors)
+    if errors:
+        raise ValidationError(errors)
+    return {"email": email, "phone": phone, "notify_channel": notify_channel}
+
+
 def validate_register_payload(data: dict[str, Any], allow_admin_bootstrap: bool = False) -> dict[str, Any]:
     errors: dict[str, str] = {}
     username = sanitize_text(data.get("username", ""), max_len=32).lower()
@@ -380,9 +422,18 @@ def validate_register_payload(data: dict[str, Any], allow_admin_bootstrap: bool 
             "Valid Admin Invite Code is required once an Admin already exists. "
             "Ask an existing Admin/SuperAdmin to promote your account or share the invite code."
         )
+    email, phone, notify_channel = _validate_contact_fields(data, errors)
     if errors:
         raise ValidationError(errors)
-    return {"username": username, "display_name": display_name, "password": password, "role": role}
+    return {
+        "username": username,
+        "display_name": display_name,
+        "password": password,
+        "role": role,
+        "email": email,
+        "phone": phone,
+        "notify_channel": notify_channel,
+    }
 
 
 def validate_login_payload(data: dict[str, Any]) -> dict[str, str]:

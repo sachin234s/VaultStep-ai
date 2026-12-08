@@ -43,7 +43,25 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 username TEXT UNIQUE NOT NULL,
                 display_name TEXT NOT NULL,
                 role TEXT NOT NULL DEFAULT 'USER',
+                email TEXT NOT NULL DEFAULT '',
+                phone TEXT NOT NULL DEFAULT '',
+                notify_channel TEXT NOT NULL DEFAULT 'IN_APP',
                 password_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS notification_outbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_key TEXT NOT NULL,
+                user_id INTEGER,
+                channel TEXT NOT NULL,
+                recipient TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                message_body TEXT NOT NULL,
+                delivery_status TEXT NOT NULL,
+                provider_note TEXT NOT NULL DEFAULT '',
+                dedupe_key TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             );
 
@@ -162,6 +180,18 @@ def init_db(db_path: Path = DB_PATH) -> None:
             );
             """
         )
+        ucols = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+        if "email" not in ucols:
+            conn.execute("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT '';")
+        if "phone" not in ucols:
+            conn.execute("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT '';")
+        if "notify_channel" not in ucols:
+            conn.execute("ALTER TABLE users ADD COLUMN notify_channel TEXT NOT NULL DEFAULT 'IN_APP';")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_notify_dedupe ON notification_outbox(owner_key, dedupe_key) WHERE dedupe_key != '';"
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_notify_owner ON notification_outbox(owner_key);")
+
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()]
         if "user_id" not in cols:
             conn.execute("ALTER TABLE sessions ADD COLUMN user_id INTEGER;")
@@ -476,7 +506,7 @@ def reset_session_data(session_id: str, db_path: Path = DB_PATH) -> None:
     with get_connection(db_path) as conn:
         owner_key = _owner_key_in_conn(conn, session_id)
         if owner_key.startswith("user:"):
-            for tbl in ("rate_alerts", "user_feedback", "strategy_responses", "planner_requests", "user_deposits"):
+            for tbl in ("notification_outbox", "rate_alerts", "user_feedback", "strategy_responses", "planner_requests", "user_deposits"):
                 conn.execute(f"DELETE FROM {tbl} WHERE owner_key = ?", (owner_key,))
             conn.execute(
                 """
@@ -508,6 +538,9 @@ def create_user_with_bootstrap(
     role: str,
     password_hash: str,
     invite_ok: bool,
+    email: str = "",
+    phone: str = "",
+    notify_channel: str = "IN_APP",
     db_path: Path = DB_PATH,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Atomically register a user, allowing first ADMIN/SUPERADMIN creation without invite code."""
@@ -526,13 +559,13 @@ def create_user_with_bootstrap(
                 return None, "An Admin already exists; a valid Admin Invite Code is required."
         cur = conn.execute(
             """
-            INSERT INTO users (username, display_name, role, password_hash, created_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO users (username, display_name, role, email, phone, notify_channel, password_hash, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (username, display_name, role, password_hash, now),
+            (username, display_name, role, email, phone, notify_channel, password_hash, now),
         )
         row = conn.execute(
-            "SELECT id, username, display_name, role, created_at FROM users WHERE id = ?",
+            "SELECT id, username, display_name, role, email, phone, notify_channel, created_at FROM users WHERE id = ?",
             (int(cur.lastrowid),),
         ).fetchone()
         return dict(row), None
@@ -543,19 +576,22 @@ def create_user(
     display_name: str,
     role: str,
     password_hash: str,
+    email: str = "",
+    phone: str = "",
+    notify_channel: str = "IN_APP",
     db_path: Path = DB_PATH,
 ) -> dict[str, Any]:
     now = utc_now_iso()
     with get_connection(db_path) as conn:
         cur = conn.execute(
             """
-            INSERT INTO users (username, display_name, role, password_hash, created_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO users (username, display_name, role, email, phone, notify_channel, password_hash, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (username, display_name, role, password_hash, now),
+            (username, display_name, role, email, phone, notify_channel, password_hash, now),
         )
         row = conn.execute(
-            "SELECT id, username, display_name, role, created_at FROM users WHERE id = ?",
+            "SELECT id, username, display_name, role, email, phone, notify_channel, created_at FROM users WHERE id = ?",
             (int(cur.lastrowid),),
         ).fetchone()
         return dict(row)
@@ -570,10 +606,81 @@ def get_user_by_username(username: str, db_path: Path = DB_PATH) -> dict[str, An
 def get_user_by_id(user_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
     with get_connection(db_path) as conn:
         row = conn.execute(
-            "SELECT id, username, display_name, role, created_at FROM users WHERE id = ?",
+            "SELECT id, username, display_name, role, email, phone, notify_channel, created_at FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
         return dict(row) if row else None
+
+
+def update_user_notification_settings(
+    user_id: int,
+    email: str,
+    phone: str,
+    notify_channel: str,
+    db_path: Path = DB_PATH,
+) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        conn.execute(
+            "UPDATE users SET email = ?, phone = ?, notify_channel = ? WHERE id = ?",
+            (email, phone, notify_channel, user_id),
+        )
+        row = conn.execute(
+            "SELECT id, username, display_name, role, email, phone, notify_channel, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def has_notification_dedupe(owner_key: str, dedupe_key: str, db_path: Path = DB_PATH) -> bool:
+    if not dedupe_key:
+        return False
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT 1 FROM notification_outbox WHERE owner_key = ? AND dedupe_key = ? LIMIT 1",
+            (owner_key, dedupe_key),
+        ).fetchone()
+        return row is not None
+
+
+def log_notification_outbox(
+    owner_key: str,
+    user_id: int | None,
+    channel: str,
+    recipient: str,
+    event_type: str,
+    subject: str,
+    message_body: str,
+    delivery_status: str,
+    provider_note: str = "",
+    dedupe_key: str = "",
+    db_path: Path = DB_PATH,
+) -> int | None:
+    now = utc_now_iso()
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT OR IGNORE INTO notification_outbox
+            (owner_key, user_id, channel, recipient, event_type, subject, message_body, delivery_status, provider_note, dedupe_key, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (owner_key, user_id, channel, recipient, event_type, subject, message_body, delivery_status, provider_note, dedupe_key, now),
+        )
+        return int(cur.lastrowid) if cur.rowcount > 0 else None
+
+
+def list_user_notifications(owner_key: str, limit: int = 25, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, channel, recipient, event_type, subject, message_body, delivery_status, provider_note, created_at
+            FROM notification_outbox
+            WHERE owner_key = ?
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (owner_key, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
 
 
 def attach_user_to_session(session_id: str, user_id: int, db_path: Path = DB_PATH) -> str:
@@ -780,7 +887,7 @@ def admin_list_users(dormant_days: int = 30, db_path: Path = DB_PATH) -> dict[st
     with get_connection(db_path) as conn:
         rows = conn.execute(
             """
-            SELECT u.id, u.username, u.display_name, u.role, u.created_at,
+            SELECT u.id, u.username, u.display_name, u.role, u.email, u.phone, u.notify_channel, u.created_at,
                    MAX(s.last_seen_at) AS last_seen_at,
                    (SELECT COUNT(*) FROM user_deposits d WHERE d.owner_key = 'user:' || u.id) AS deposit_count
             FROM users u
@@ -826,7 +933,7 @@ def admin_update_user_role(user_id: int, new_role: str, db_path: Path = DB_PATH)
 def admin_delete_user(user_id: int, db_path: Path = DB_PATH) -> bool:
     user_owner = f"user:{user_id}"
     with get_connection(db_path) as conn:
-        for tbl in ("user_deposits", "rate_alerts", "user_feedback", "strategy_responses", "planner_requests", "learned_preferences"):
+        for tbl in ("notification_outbox", "user_deposits", "rate_alerts", "user_feedback", "strategy_responses", "planner_requests", "learned_preferences"):
             conn.execute(f"DELETE FROM {tbl} WHERE owner_key = ?", (user_owner,))
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
         cur = conn.execute("DELETE FROM users WHERE id = ?", (user_id,))

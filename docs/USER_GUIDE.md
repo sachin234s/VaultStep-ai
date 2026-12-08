@@ -117,8 +117,9 @@ VaultStep works seamlessly in **Guest Mode**, or you can create an optional acco
 | **`ADMIN`** | Bank Rate Managers | Unlocks **Official Rate Publishing** on `/rates` and the **Admin User & Role Management Console** on `/account` (change user roles, remove accounts, view the secondary-admin invite code, purge dormant guest sessions). Requires an invite code once an Admin exists. |
 | **`SUPERADMIN`** | First-User Owner / Lead Admin | Created by the **very first administrator** with **no invite code required** (bootstrap mode), or promoted by an existing `SUPERADMIN`. Unlocks the **SuperAdmin Platform & User Activity Dashboard** (per-user deposits, plans generated, alerts, feedback, and recent platform activity) in addition to all `ADMIN` powers. |
 
-> **First-Time Setup & Persistent Login:**
+> **First-Time Setup, Persistent Login & Multi-Channel Alerts:**
 > - **First Admin Setup:** If no administrator exists yet, open `/account` and click **Setup First SuperAdmin** (no invite code needed).
+> - **Email / WhatsApp / SMS Maturity & Rate Alerts:** During registration (or anytime in **Maturity & Rate Alert Channels** on `/account`), optionally enter your **Email** and/or **10-digit Mobile / WhatsApp Number** (`+91`). VaultStep automatically dispatches 5-day urgent / 1-month FD & RD maturity reminders and triggered bank rate alerts across your chosen channel (`EMAIL`, `WHATSAPP`, `SMS`, or `ALL`) and logs every delivery inside your **Notification Outbox** (with a **Send Test Alert** button).
 > - **Persistent Top-Left Bar & Saved State:** Once signed in, your name, `@username`, role badge, and a **Sign Out** button stay visible at the **top left of every tab**. All your generated plans, feedback preferences, rate alerts, and deposits automatically save under your user account (`user:<id>`) and restore whenever you sign back in.
 > - **Guest Migration:** Deposits, plans, and alerts created in Guest Mode during the same session automatically merge into your account when you register or sign in.
 

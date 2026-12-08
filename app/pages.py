@@ -180,7 +180,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </div>
 
   <script src="/static/i18n.js?v=8" defer></script>
-  <script src="/static/app.js?v=9" defer></script>
+  <script src="/static/app.js?v=10" defer></script>
 </body>
 </html>"""
 
@@ -743,6 +743,30 @@ def render_account_page(csrf_token: str) -> str:
             <label for="reg_display">Display Name</label>
             <input id="reg_display" type="text" maxlength="60" placeholder="e.g. Sachin Sharma" />
           </div>
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label for="reg_email">Email (Optional — for Alerts)</label>
+              <input id="reg_email" type="email" maxlength="120" placeholder="e.g. sachin@example.com" />
+              <span class="field-error" data-err="email"></span>
+            </div>
+            <div class="form-field">
+              <label for="reg_phone">WhatsApp / SMS Number (Optional)</label>
+              <input id="reg_phone" type="tel" maxlength="20" placeholder="e.g. 9876543210 or +919876543210" />
+              <span class="field-error" data-err="phone"></span>
+            </div>
+          </div>
+          <div class="form-field">
+            <label for="reg_notify_channel">Alert Delivery Channel (5D / 1M Maturity &amp; Rate Alerts)</label>
+            <select id="reg_notify_channel">
+              <option value="" selected>Auto (Email / WhatsApp / SMS if entered, else In-App)</option>
+              <option value="ALL">All Configured Channels (Email + WhatsApp + SMS)</option>
+              <option value="EMAIL">Email Only</option>
+              <option value="WHATSAPP">WhatsApp Only</option>
+              <option value="SMS">SMS Text Only</option>
+              <option value="IN_APP">In-App Alerts Only</option>
+            </select>
+            <span class="field-error" data-err="notify_channel"></span>
+          </div>
           <div class="form-field">
             <label for="reg_role">Role</label>
             <select id="reg_role">
@@ -766,6 +790,56 @@ def render_account_page(csrf_token: str) -> str:
           <div id="register-form-error" class="form-alert hidden" role="alert"></div>
           <button type="submit" class="btn btn-secondary btn-block">Create Account &amp; Sign In</button>
         </form>
+      </div>
+    </section>
+
+    <section id="notify-settings-panel" class="card hidden">
+      <div class="card-header">
+        <div>
+          <h2>Maturity &amp; Rate Alert Channels (Email / WhatsApp / SMS)</h2>
+          <p class="muted">Configure where VaultStep dispatches 5-day urgent, 1-month maturity reminders, and triggered bank rate alerts.</p>
+        </div>
+        <button id="btn-send-test-notify" type="button" class="btn btn-primary btn-sm">Send Test Alert</button>
+      </div>
+      <form id="notify-settings-form" class="mode-form" novalidate>
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="prof_email">Email Address</label>
+            <input id="prof_email" type="email" maxlength="120" placeholder="you@example.com" />
+          </div>
+          <div class="form-field">
+            <label for="prof_phone">WhatsApp / SMS Mobile Number</label>
+            <input id="prof_phone" type="tel" maxlength="20" placeholder="9876543210 or +919876543210" />
+          </div>
+          <div class="form-field">
+            <label for="prof_notify_channel">Preferred Delivery Channel</label>
+            <select id="prof_notify_channel">
+              <option value="IN_APP">In-App Alerts Only</option>
+              <option value="EMAIL">Email Only</option>
+              <option value="WHATSAPP">WhatsApp Only</option>
+              <option value="SMS">SMS Text Only</option>
+              <option value="ALL">All Configured Channels (Email + WhatsApp + SMS)</option>
+            </select>
+          </div>
+        </div>
+        <div id="notify-save-status" class="info-box hidden" aria-live="polite"></div>
+        <button type="submit" class="btn btn-secondary btn-sm">Save Notification Settings</button>
+      </form>
+      <h3 class="superadmin-sub-heading">Dispatched Notification Outbox</h3>
+      <div class="table-wrap">
+        <table class="data-table" id="notify-outbox-table">
+          <thead>
+            <tr>
+              <th>Channel</th>
+              <th>Recipient</th>
+              <th>Trigger</th>
+              <th>Message</th>
+              <th>Status</th>
+              <th>Sent At (UTC)</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
       </div>
     </section>
 
@@ -847,10 +921,12 @@ def render_privacy_page(csrf_token: str) -> str:
     <article class="card prose">
       <h1>Privacy Policy (Aligned with India DPDP Act, 2023)</h1>
       <p class="muted">Effective Date: December 2026 • Data Fiduciary: {APP_NAME}</p>
-      <h2>1. Data Minimization &amp; Zero-PII Principle</h2>
+      <h2>1. Data Minimization &amp; Optional Alert Contacts</h2>
       <p>
         {APP_NAME} is designed as a privacy-first financial planning simulator. We do <strong>not</strong> collect
-        Aadhaar numbers, PAN, bank account numbers, phone numbers, or passwords.
+        Aadhaar numbers, PAN, or bank account credentials. During optional registration, you may optionally provide an
+        <strong>email address</strong> and/or <strong>mobile number (WhatsApp / SMS)</strong> strictly for receiving
+        FD/RD maturity reminders and triggered bank rate alerts.
       </p>
       <h2>2. Cookies &amp; Session Storage</h2>
       <ul>
