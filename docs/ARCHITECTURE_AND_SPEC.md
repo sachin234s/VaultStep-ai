@@ -75,7 +75,7 @@ Given `monthly_savings`, `annual_step_up_pct`, and $G$ recurring goals $\{(name_
 │                    Browser / Mobile PWA Frontend                        │
 │  • 1-Click Starter Cards + Progressive Disclosure (Mode A & Mode B)     │
 │  • Existing FD/RD Portfolio & Maturity Alerts (/portfolio)              │
-│  • Persistent Top-Left Logged-In Identity & Sign-Out Bar (all tabs)      │
+│  • Persistent Top-Right Logged-In Identity & Sign-Out Bar (all tabs)     │
 │  • Optional Account & Role Management (/account: USER/SENIOR/ADMIN/SUPERADMIN)│
 │  • SuperAdmin User Activity & Platform Summary Dashboard (/account)      │
 │  • Multilingual i18n (English | हिन्दी | ಕನ್ನಡ) via static/i18n.js       │

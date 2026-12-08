@@ -120,7 +120,7 @@ VaultStep works seamlessly in **Guest Mode**, or you can create an optional acco
 > **First-Time Setup, Persistent Login & Multi-Channel Alerts:**
 > - **First Admin Setup:** If no administrator exists yet, open `/account` and click **Setup First SuperAdmin** (no invite code needed).
 > - **Email / WhatsApp / SMS Maturity & Rate Alerts:** During registration (or anytime in **Maturity & Rate Alert Channels** on `/account`), optionally enter your **Email** and/or **10-digit Mobile / WhatsApp Number** (`+91`). VaultStep automatically dispatches 5-day urgent / 1-month FD & RD maturity reminders and triggered bank rate alerts across your chosen channel (`EMAIL`, `WHATSAPP`, `SMS`, or `ALL`) and logs every delivery inside your **Notification Outbox** (with a **Send Test Alert** button).
-> - **Persistent Top-Left Bar & Saved State:** Once signed in, your name, `@username`, role badge, and a **Sign Out** button stay visible at the **top left of every tab**. All your generated plans, feedback preferences, rate alerts, and deposits automatically save under your user account (`user:<id>`) and restore whenever you sign back in.
+> - **Persistent Top-Right Bar & Saved State:** Once signed in, your name, `@username`, role badge, and a **Sign Out** button stay visible at the **top right of every tab**. All your generated plans, feedback preferences, rate alerts, and deposits automatically save under your user account (`user:<id>`) and restore whenever you sign back in.
 > - **Guest Migration:** Deposits, plans, and alerts created in Guest Mode during the same session automatically merge into your account when you register or sign in.
 
 ---

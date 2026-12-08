@@ -86,7 +86,7 @@
     });
   }
 
-  // Persistent Top-Left User Identity Bar & Global Sign-Out
+  // Persistent Top-Right User Identity Bar & Global Sign-Out
   const globalUserBar = document.getElementById("global-user-bar");
   const globalLogoutBtn = document.getElementById("global-logout-btn");
   let onAccountRefreshHook = null;
