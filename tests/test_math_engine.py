@@ -206,6 +206,30 @@ class TestMathEngine(unittest.TestCase):
         self.assertGreaterEqual(len(res_kn["goal_allocations"][0]["execution_steps"]), 4)
         self.assertIn("ಹಂತ 1", res_kn["action_guide"]["steps"][0])
 
+        # Verify newly added banks (PNB, Canara, Axis, Kotak, Jana SFB, Suryoday SFB)
+        from app.rates_policy import SUPPORTED_BANKS, get_all_rates
+        self.assertEqual(len(SUPPORTED_BANKS), 12)
+        self.assertEqual(len(get_all_rates(db_path=self.db_path)), 72)
+
+        res_new_banks = plan_lump_sum_strategy(
+            {
+                "corpus_inr": 600_000,
+                "expected_monthly_income_inr": 0,
+                "horizon_months": 24,
+                "tax_slab_pct": 10,
+                "senior_citizen": False,
+                "reinvest_interest": True,
+                "allowed_bank_tiers": ["PSU", "PRIVATE", "SFB"],
+                "selected_banks": ["pnb", "kotak", "suryoday"],
+                "policy_stance": "HOLD_NEUTRAL",
+                "lang": "en",
+            },
+            prefs,
+            db_path=self.db_path,
+        )
+        for inst in res_new_banks["instruments"]:
+            self.assertIn(inst["bank_id"], ("pnb", "kotak", "suryoday"))
+
 
 if __name__ == "__main__":
     unittest.main()

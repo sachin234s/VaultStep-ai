@@ -23,9 +23,10 @@ from app.config import (
     SESSION_SECRET,
     VALID_TAX_SLABS,
 )
+from app.rates_policy import SUPPORTED_BANKS
 
 VALID_BANK_TIERS = ("PSU", "PRIVATE", "SFB")
-VALID_BANK_IDS = ("sbi", "bob", "hdfc", "icici", "ujjivan", "equitas")
+VALID_BANK_IDS = tuple(b["bank_id"] for b in SUPPORTED_BANKS)
 VALID_POLICY_STANCES = ("RATE_CUT_EXPECTED", "HOLD_NEUTRAL", "RATE_HIKE_EXPECTED")
 VALID_LANGUAGES = ("en", "hi", "kn")
 VALID_ROLES = ("USER", "SENIOR", "ADMIN")

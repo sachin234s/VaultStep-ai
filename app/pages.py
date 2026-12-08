@@ -3,7 +3,23 @@
 from __future__ import annotations
 
 from app.config import APP_NAME, CONTACT_ADDRESS, CONTACT_EMAIL, GRIEVANCE_OFFICER
+from app.rates_policy import SUPPORTED_BANKS
 from app.security import escape_html
+
+
+def _bank_checkboxes_html(input_name: str) -> str:
+    return "\n".join(
+        f'                  <label class="bank-chip"><input type="checkbox" name="{input_name}" value="{escape_html(b["bank_id"])}" /> {escape_html(b["short_name"])}</label>'
+        for b in SUPPORTED_BANKS
+    )
+
+
+def _bank_options_html(use_short: bool = False) -> str:
+    key = "short_name" if use_short else "bank_name"
+    return "\n".join(
+        f'              <option value="{escape_html(b["bank_id"])}">{escape_html(b[key])}</option>'
+        for b in SUPPORTED_BANKS
+    )
 
 PAGE_META: dict[str, dict[str, str]] = {
     "/": {
@@ -161,7 +177,10 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
 
 
 def render_home_page(csrf_token: str) -> str:
-    body = """
+    lump_banks_html = _bank_checkboxes_html("lump_banks")
+    goals_banks_html = _bank_checkboxes_html("goals_banks")
+    alert_bank_options = _bank_options_html(use_short=False)
+    body = f"""
     <section class="hero">
       <div class="hero-copy">
         <span class="pill" data-i18n="hero_pill">India-First • ₹5L DICGC Insured Cap • Section 194A TDS Aware</span>
@@ -369,19 +388,14 @@ def render_home_page(csrf_token: str) -> str:
               </div>
               <div class="tier-group">
                 <span class="tier-label" data-i18n="lbl_tiers">Allowed Bank Types:</span>
-                <label><input type="checkbox" name="lump_tiers" value="PSU" checked /> PSU (SBI, BoB)</label>
-                <label><input type="checkbox" name="lump_tiers" value="PRIVATE" checked /> Private (HDFC, ICICI)</label>
+                <label><input type="checkbox" name="lump_tiers" value="PSU" checked /> PSU (SBI, BoB, PNB, Canara)</label>
+                <label><input type="checkbox" name="lump_tiers" value="PRIVATE" checked /> Private (HDFC, ICICI, Axis, Kotak)</label>
                 <label><input type="checkbox" name="lump_tiers" value="SFB" checked /> Small Finance Banks (≤₹5L DICGC)</label>
               </div>
               <div class="bank-picker">
                 <span class="tier-label" data-i18n="lbl_banks_opt">Optional: Prefer Specific Banks / Institutions (leave unchecked for best rates across allowed tiers):</span>
                 <div class="bank-chips">
-                  <label class="bank-chip"><input type="checkbox" name="lump_banks" value="sbi" /> SBI</label>
-                  <label class="bank-chip"><input type="checkbox" name="lump_banks" value="bob" /> Bank of Baroda</label>
-                  <label class="bank-chip"><input type="checkbox" name="lump_banks" value="hdfc" /> HDFC Bank</label>
-                  <label class="bank-chip"><input type="checkbox" name="lump_banks" value="icici" /> ICICI Bank</label>
-                  <label class="bank-chip"><input type="checkbox" name="lump_banks" value="ujjivan" /> Ujjivan SFB</label>
-                  <label class="bank-chip"><input type="checkbox" name="lump_banks" value="equitas" /> Equitas SFB</label>
+{lump_banks_html}
                 </div>
               </div>
             </div>
@@ -456,12 +470,7 @@ def render_home_page(csrf_token: str) -> str:
               <div class="bank-picker">
                 <span class="tier-label" data-i18n="lbl_banks_opt">Optional: Prefer Specific Banks / Institutions (leave unchecked for best rates across allowed tiers):</span>
                 <div class="bank-chips">
-                  <label class="bank-chip"><input type="checkbox" name="goals_banks" value="sbi" /> SBI</label>
-                  <label class="bank-chip"><input type="checkbox" name="goals_banks" value="bob" /> Bank of Baroda</label>
-                  <label class="bank-chip"><input type="checkbox" name="goals_banks" value="hdfc" /> HDFC Bank</label>
-                  <label class="bank-chip"><input type="checkbox" name="goals_banks" value="icici" /> ICICI Bank</label>
-                  <label class="bank-chip"><input type="checkbox" name="goals_banks" value="ujjivan" /> Ujjivan SFB</label>
-                  <label class="bank-chip"><input type="checkbox" name="goals_banks" value="equitas" /> Equitas SFB</label>
+{goals_banks_html}
                 </div>
               </div>
             </div>
@@ -505,12 +514,7 @@ def render_home_page(csrf_token: str) -> str:
           <div class="form-field">
             <label for="alert_bank_id">Bank</label>
             <select id="alert_bank_id" name="bank_id">
-              <option value="sbi">State Bank of India (SBI)</option>
-              <option value="bob">Bank of Baroda</option>
-              <option value="hdfc">HDFC Bank</option>
-              <option value="icici">ICICI Bank</option>
-              <option value="ujjivan">Ujjivan Small Finance Bank</option>
-              <option value="equitas">Equitas Small Finance Bank</option>
+{alert_bank_options}
             </select>
           </div>
           <div class="form-grid-2">
@@ -537,7 +541,8 @@ def render_home_page(csrf_token: str) -> str:
 
 
 def render_rates_page(csrf_token: str) -> str:
-    body = """
+    sim_bank_options = _bank_options_html(use_short=True)
+    body = f"""
     <section class="page-header">
       <h1>Indian Bank FD &amp; RD Rate Matrix &amp; Alert Simulator</h1>
       <p class="muted">Track PSU, Private, and Small Finance Bank slabs. Test RBI-driven rate changes below to watch your active alerts trigger immediately.</p>
@@ -557,12 +562,7 @@ def render_rates_page(csrf_token: str) -> str:
         <form id="simulate-rate-form" class="sim-form">
           <label for="sim-bank">Simulate Rate Move:</label>
           <select id="sim-bank" name="bank_id">
-            <option value="sbi">SBI</option>
-            <option value="bob">Bank of Baroda</option>
-            <option value="hdfc">HDFC Bank</option>
-            <option value="icici">ICICI Bank</option>
-            <option value="ujjivan">Ujjivan SFB</option>
-            <option value="equitas">Equitas SFB</option>
+{sim_bank_options}
           </select>
           <select id="sim-delta" name="delta_bps">
             <option value="25">+25 bps (+0.25%)</option>
@@ -601,7 +601,8 @@ def render_rates_page(csrf_token: str) -> str:
 
 
 def render_portfolio_page(csrf_token: str) -> str:
-    body = """
+    dep_bank_options = _bank_options_html(use_short=False)
+    body = f"""
     <section class="page-header">
       <div class="label-with-hint">
         <div>
@@ -627,12 +628,7 @@ def render_portfolio_page(csrf_token: str) -> str:
             <div class="form-field">
               <label for="dep_bank_id" data-i18n="lbl_bank">Bank</label>
               <select id="dep_bank_id" name="bank_id">
-                <option value="sbi">State Bank of India (SBI)</option>
-                <option value="bob">Bank of Baroda</option>
-                <option value="hdfc">HDFC Bank</option>
-                <option value="icici">ICICI Bank</option>
-                <option value="ujjivan">Ujjivan Small Finance Bank</option>
-                <option value="equitas">Equitas Small Finance Bank</option>
+{dep_bank_options}
               </select>
             </div>
             <div class="form-field">

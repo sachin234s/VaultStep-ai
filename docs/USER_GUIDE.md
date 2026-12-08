@@ -122,7 +122,7 @@ VaultStep works seamlessly in **Guest Mode**, or you can create an optional acco
 
 ## 8. Live Bank Rates & Rate-Change Alerts (`/rates`)
 
-- Filter FD and RD rates (Regular & Senior Citizen) across **PSU** (`SBI`, `Bank of Baroda`), **Private** (`HDFC Bank`, `ICICI Bank`), and **Small Finance Banks** (`Ujjivan SFB`, `Equitas SFB`), including special high-yield tenures (`400 Days`, `444 Days`, `15 Months`, `18 Months`).
+- Filter FD and RD rates (Regular & Senior Citizen) across **12 Indian banks**: **PSU** (`SBI`, `Bank of Baroda`, `PNB`, `Canara Bank`), **Private** (`HDFC Bank`, `ICICI Bank`, `Axis Bank`, `Kotak Mahindra Bank`), and **Small Finance Banks** (`Ujjivan SFB`, `Equitas SFB`, `Jana SFB`, `Suryoday SFB`), including special high-yield tenures (`390 Days`, `400 Days`, `444 Days`, `15 Months`, `18 Months`, `2 Years Special`).
 - Create **Rate-Change Alerts** on the bottom-right panel of `/` (e.g., *"Notify me if SBI FD rate rises ≥ 7.50%"*).
 - Use the **Simulate Rate Move (`+25 bps` / `-25 bps`)** tool on `/rates` to test how rate alerts trigger immediately across the app.
 

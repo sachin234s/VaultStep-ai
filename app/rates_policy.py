@@ -8,6 +8,21 @@ from typing import Any
 from app.config import DB_PATH, DICGC_INSURANCE_CAP_INR, TDS_THRESHOLD_REGULAR_INR, TDS_THRESHOLD_SENIOR_INR
 from app.db import get_connection, utc_now_iso
 
+SUPPORTED_BANKS: tuple[dict[str, str], ...] = (
+    {"bank_id": "sbi", "bank_name": "State Bank of India (SBI)", "short_name": "SBI", "tier": "PSU"},
+    {"bank_id": "bob", "bank_name": "Bank of Baroda", "short_name": "Bank of Baroda", "tier": "PSU"},
+    {"bank_id": "pnb", "bank_name": "Punjab National Bank (PNB)", "short_name": "PNB", "tier": "PSU"},
+    {"bank_id": "canara", "bank_name": "Canara Bank", "short_name": "Canara Bank", "tier": "PSU"},
+    {"bank_id": "hdfc", "bank_name": "HDFC Bank", "short_name": "HDFC Bank", "tier": "PRIVATE"},
+    {"bank_id": "icici", "bank_name": "ICICI Bank", "short_name": "ICICI Bank", "tier": "PRIVATE"},
+    {"bank_id": "axis", "bank_name": "Axis Bank", "short_name": "Axis Bank", "tier": "PRIVATE"},
+    {"bank_id": "kotak", "bank_name": "Kotak Mahindra Bank", "short_name": "Kotak Bank", "tier": "PRIVATE"},
+    {"bank_id": "ujjivan", "bank_name": "Ujjivan Small Finance Bank", "short_name": "Ujjivan SFB", "tier": "SFB"},
+    {"bank_id": "equitas", "bank_name": "Equitas Small Finance Bank", "short_name": "Equitas SFB", "tier": "SFB"},
+    {"bank_id": "jana", "bank_name": "Jana Small Finance Bank", "short_name": "Jana SFB", "tier": "SFB"},
+    {"bank_id": "suryoday", "bank_name": "Suryoday Small Finance Bank", "short_name": "Suryoday SFB", "tier": "SFB"},
+)
+
 SEED_RATES: list[dict[str, Any]] = [
     # PSU Banks
     {"bank_id": "sbi", "bank_name": "State Bank of India (SBI)", "tier": "PSU", "tenure_label": "6 Months", "tenure_months": 6, "fd_rate": 5.75, "senior_fd_rate": 6.25, "rd_rate": 5.75, "senior_rd_rate": 6.25, "is_special": 0},
@@ -24,6 +39,20 @@ SEED_RATES: list[dict[str, Any]] = [
     {"bank_id": "bob", "bank_name": "Bank of Baroda", "tier": "PSU", "tenure_label": "3 Years", "tenure_months": 36, "fd_rate": 7.15, "senior_fd_rate": 7.65, "rd_rate": 6.90, "senior_rd_rate": 7.40, "is_special": 0},
     {"bank_id": "bob", "bank_name": "Bank of Baroda", "tier": "PSU", "tenure_label": "5 Years", "tenure_months": 60, "fd_rate": 6.80, "senior_fd_rate": 7.40, "rd_rate": 6.65, "senior_rd_rate": 7.15, "is_special": 0},
 
+    {"bank_id": "pnb", "bank_name": "Punjab National Bank (PNB)", "tier": "PSU", "tenure_label": "6 Months", "tenure_months": 6, "fd_rate": 5.50, "senior_fd_rate": 6.00, "rd_rate": 5.50, "senior_rd_rate": 6.00, "is_special": 0},
+    {"bank_id": "pnb", "bank_name": "Punjab National Bank (PNB)", "tier": "PSU", "tenure_label": "1 Year", "tenure_months": 12, "fd_rate": 6.80, "senior_fd_rate": 7.30, "rd_rate": 6.60, "senior_rd_rate": 7.10, "is_special": 0},
+    {"bank_id": "pnb", "bank_name": "Punjab National Bank (PNB)", "tier": "PSU", "tenure_label": "400 Days Special", "tenure_months": 13, "fd_rate": 7.25, "senior_fd_rate": 7.75, "rd_rate": 6.80, "senior_rd_rate": 7.30, "is_special": 1},
+    {"bank_id": "pnb", "bank_name": "Punjab National Bank (PNB)", "tier": "PSU", "tenure_label": "2 Years", "tenure_months": 24, "fd_rate": 6.80, "senior_fd_rate": 7.30, "rd_rate": 6.70, "senior_rd_rate": 7.20, "is_special": 0},
+    {"bank_id": "pnb", "bank_name": "Punjab National Bank (PNB)", "tier": "PSU", "tenure_label": "3 Years", "tenure_months": 36, "fd_rate": 7.00, "senior_fd_rate": 7.50, "rd_rate": 6.85, "senior_rd_rate": 7.35, "is_special": 0},
+    {"bank_id": "pnb", "bank_name": "Punjab National Bank (PNB)", "tier": "PSU", "tenure_label": "5 Years", "tenure_months": 60, "fd_rate": 6.55, "senior_fd_rate": 7.05, "rd_rate": 6.55, "senior_rd_rate": 7.05, "is_special": 0},
+
+    {"bank_id": "canara", "bank_name": "Canara Bank", "tier": "PSU", "tenure_label": "6 Months", "tenure_months": 6, "fd_rate": 5.75, "senior_fd_rate": 6.25, "rd_rate": 5.75, "senior_rd_rate": 6.25, "is_special": 0},
+    {"bank_id": "canara", "bank_name": "Canara Bank", "tier": "PSU", "tenure_label": "1 Year", "tenure_months": 12, "fd_rate": 6.85, "senior_fd_rate": 7.35, "rd_rate": 6.65, "senior_rd_rate": 7.15, "is_special": 0},
+    {"bank_id": "canara", "bank_name": "Canara Bank", "tier": "PSU", "tenure_label": "444 Days Special", "tenure_months": 15, "fd_rate": 7.25, "senior_fd_rate": 7.75, "rd_rate": 6.90, "senior_rd_rate": 7.40, "is_special": 1},
+    {"bank_id": "canara", "bank_name": "Canara Bank", "tier": "PSU", "tenure_label": "2 Years", "tenure_months": 24, "fd_rate": 7.00, "senior_fd_rate": 7.50, "rd_rate": 6.85, "senior_rd_rate": 7.35, "is_special": 0},
+    {"bank_id": "canara", "bank_name": "Canara Bank", "tier": "PSU", "tenure_label": "3 Years", "tenure_months": 36, "fd_rate": 6.85, "senior_fd_rate": 7.35, "rd_rate": 6.80, "senior_rd_rate": 7.30, "is_special": 0},
+    {"bank_id": "canara", "bank_name": "Canara Bank", "tier": "PSU", "tenure_label": "5 Years", "tenure_months": 60, "fd_rate": 6.70, "senior_fd_rate": 7.20, "rd_rate": 6.65, "senior_rd_rate": 7.15, "is_special": 0},
+
     # Large Private Banks
     {"bank_id": "hdfc", "bank_name": "HDFC Bank", "tier": "PRIVATE", "tenure_label": "6 Months", "tenure_months": 6, "fd_rate": 5.75, "senior_fd_rate": 6.25, "rd_rate": 5.75, "senior_rd_rate": 6.25, "is_special": 0},
     {"bank_id": "hdfc", "bank_name": "HDFC Bank", "tier": "PRIVATE", "tenure_label": "1 Year", "tenure_months": 12, "fd_rate": 6.60, "senior_fd_rate": 7.10, "rd_rate": 6.60, "senior_rd_rate": 7.10, "is_special": 0},
@@ -39,6 +68,20 @@ SEED_RATES: list[dict[str, Any]] = [
     {"bank_id": "icici", "bank_name": "ICICI Bank", "tier": "PRIVATE", "tenure_label": "3 Years", "tenure_months": 36, "fd_rate": 7.00, "senior_fd_rate": 7.50, "rd_rate": 7.00, "senior_rd_rate": 7.50, "is_special": 0},
     {"bank_id": "icici", "bank_name": "ICICI Bank", "tier": "PRIVATE", "tenure_label": "5 Years", "tenure_months": 60, "fd_rate": 7.00, "senior_fd_rate": 7.50, "rd_rate": 6.90, "senior_rd_rate": 7.40, "is_special": 0},
 
+    {"bank_id": "axis", "bank_name": "Axis Bank", "tier": "PRIVATE", "tenure_label": "6 Months", "tenure_months": 6, "fd_rate": 5.75, "senior_fd_rate": 6.25, "rd_rate": 5.75, "senior_rd_rate": 6.25, "is_special": 0},
+    {"bank_id": "axis", "bank_name": "Axis Bank", "tier": "PRIVATE", "tenure_label": "1 Year", "tenure_months": 12, "fd_rate": 6.70, "senior_fd_rate": 7.20, "rd_rate": 6.70, "senior_rd_rate": 7.20, "is_special": 0},
+    {"bank_id": "axis", "bank_name": "Axis Bank", "tier": "PRIVATE", "tenure_label": "15 Months Special", "tenure_months": 15, "fd_rate": 7.25, "senior_fd_rate": 7.75, "rd_rate": 7.05, "senior_rd_rate": 7.55, "is_special": 1},
+    {"bank_id": "axis", "bank_name": "Axis Bank", "tier": "PRIVATE", "tenure_label": "2 Years", "tenure_months": 24, "fd_rate": 7.10, "senior_fd_rate": 7.60, "rd_rate": 7.00, "senior_rd_rate": 7.50, "is_special": 0},
+    {"bank_id": "axis", "bank_name": "Axis Bank", "tier": "PRIVATE", "tenure_label": "3 Years", "tenure_months": 36, "fd_rate": 7.10, "senior_fd_rate": 7.60, "rd_rate": 7.00, "senior_rd_rate": 7.50, "is_special": 0},
+    {"bank_id": "axis", "bank_name": "Axis Bank", "tier": "PRIVATE", "tenure_label": "5 Years", "tenure_months": 60, "fd_rate": 7.00, "senior_fd_rate": 7.50, "rd_rate": 6.95, "senior_rd_rate": 7.45, "is_special": 0},
+
+    {"bank_id": "kotak", "bank_name": "Kotak Mahindra Bank", "tier": "PRIVATE", "tenure_label": "6 Months", "tenure_months": 6, "fd_rate": 6.00, "senior_fd_rate": 6.50, "rd_rate": 6.00, "senior_rd_rate": 6.50, "is_special": 0},
+    {"bank_id": "kotak", "bank_name": "Kotak Mahindra Bank", "tier": "PRIVATE", "tenure_label": "1 Year", "tenure_months": 12, "fd_rate": 7.10, "senior_fd_rate": 7.60, "rd_rate": 6.90, "senior_rd_rate": 7.40, "is_special": 0},
+    {"bank_id": "kotak", "bank_name": "Kotak Mahindra Bank", "tier": "PRIVATE", "tenure_label": "390 Days Special", "tenure_months": 13, "fd_rate": 7.40, "senior_fd_rate": 7.90, "rd_rate": 7.05, "senior_rd_rate": 7.55, "is_special": 1},
+    {"bank_id": "kotak", "bank_name": "Kotak Mahindra Bank", "tier": "PRIVATE", "tenure_label": "2 Years", "tenure_months": 24, "fd_rate": 7.15, "senior_fd_rate": 7.65, "rd_rate": 7.00, "senior_rd_rate": 7.50, "is_special": 0},
+    {"bank_id": "kotak", "bank_name": "Kotak Mahindra Bank", "tier": "PRIVATE", "tenure_label": "3 Years", "tenure_months": 36, "fd_rate": 7.00, "senior_fd_rate": 7.50, "rd_rate": 6.95, "senior_rd_rate": 7.45, "is_special": 0},
+    {"bank_id": "kotak", "bank_name": "Kotak Mahindra Bank", "tier": "PRIVATE", "tenure_label": "5 Years", "tenure_months": 60, "fd_rate": 6.60, "senior_fd_rate": 7.10, "rd_rate": 6.60, "senior_rd_rate": 7.10, "is_special": 0},
+
     # Small Finance Banks (DICGC-insured up to ₹5L per bank)
     {"bank_id": "ujjivan", "bank_name": "Ujjivan Small Finance Bank", "tier": "SFB", "tenure_label": "6 Months", "tenure_months": 6, "fd_rate": 6.50, "senior_fd_rate": 7.00, "rd_rate": 6.50, "senior_rd_rate": 7.00, "is_special": 0},
     {"bank_id": "ujjivan", "bank_name": "Ujjivan Small Finance Bank", "tier": "SFB", "tenure_label": "1 Year", "tenure_months": 12, "fd_rate": 8.00, "senior_fd_rate": 8.50, "rd_rate": 7.75, "senior_rd_rate": 8.25, "is_special": 0},
@@ -53,6 +96,20 @@ SEED_RATES: list[dict[str, Any]] = [
     {"bank_id": "equitas", "bank_name": "Equitas Small Finance Bank", "tier": "SFB", "tenure_label": "2 Years", "tenure_months": 24, "fd_rate": 7.80, "senior_fd_rate": 8.30, "rd_rate": 7.55, "senior_rd_rate": 8.05, "is_special": 0},
     {"bank_id": "equitas", "bank_name": "Equitas Small Finance Bank", "tier": "SFB", "tenure_label": "3 Years", "tenure_months": 36, "fd_rate": 7.60, "senior_fd_rate": 8.10, "rd_rate": 7.40, "senior_rd_rate": 7.90, "is_special": 0},
     {"bank_id": "equitas", "bank_name": "Equitas Small Finance Bank", "tier": "SFB", "tenure_label": "5 Years", "tenure_months": 60, "fd_rate": 7.25, "senior_fd_rate": 7.75, "rd_rate": 7.10, "senior_rd_rate": 7.60, "is_special": 0},
+
+    {"bank_id": "jana", "bank_name": "Jana Small Finance Bank", "tier": "SFB", "tenure_label": "6 Months", "tenure_months": 6, "fd_rate": 6.50, "senior_fd_rate": 7.00, "rd_rate": 6.50, "senior_rd_rate": 7.00, "is_special": 0},
+    {"bank_id": "jana", "bank_name": "Jana Small Finance Bank", "tier": "SFB", "tenure_label": "1 Year", "tenure_months": 12, "fd_rate": 8.00, "senior_fd_rate": 8.50, "rd_rate": 7.75, "senior_rd_rate": 8.25, "is_special": 0},
+    {"bank_id": "jana", "bank_name": "Jana Small Finance Bank", "tier": "SFB", "tenure_label": "15 Months Special", "tenure_months": 15, "fd_rate": 8.25, "senior_fd_rate": 8.75, "rd_rate": 7.95, "senior_rd_rate": 8.45, "is_special": 1},
+    {"bank_id": "jana", "bank_name": "Jana Small Finance Bank", "tier": "SFB", "tenure_label": "2 Years", "tenure_months": 24, "fd_rate": 7.90, "senior_fd_rate": 8.40, "rd_rate": 7.70, "senior_rd_rate": 8.20, "is_special": 0},
+    {"bank_id": "jana", "bank_name": "Jana Small Finance Bank", "tier": "SFB", "tenure_label": "3 Years", "tenure_months": 36, "fd_rate": 7.65, "senior_fd_rate": 8.15, "rd_rate": 7.50, "senior_rd_rate": 8.00, "is_special": 0},
+    {"bank_id": "jana", "bank_name": "Jana Small Finance Bank", "tier": "SFB", "tenure_label": "5 Years", "tenure_months": 60, "fd_rate": 7.25, "senior_fd_rate": 7.75, "rd_rate": 7.15, "senior_rd_rate": 7.65, "is_special": 0},
+
+    {"bank_id": "suryoday", "bank_name": "Suryoday Small Finance Bank", "tier": "SFB", "tenure_label": "6 Months", "tenure_months": 6, "fd_rate": 6.50, "senior_fd_rate": 7.00, "rd_rate": 6.50, "senior_rd_rate": 7.00, "is_special": 0},
+    {"bank_id": "suryoday", "bank_name": "Suryoday Small Finance Bank", "tier": "SFB", "tenure_label": "1 Year", "tenure_months": 12, "fd_rate": 7.95, "senior_fd_rate": 8.45, "rd_rate": 7.75, "senior_rd_rate": 8.25, "is_special": 0},
+    {"bank_id": "suryoday", "bank_name": "Suryoday Small Finance Bank", "tier": "SFB", "tenure_label": "15 Months Special", "tenure_months": 15, "fd_rate": 8.15, "senior_fd_rate": 8.65, "rd_rate": 7.90, "senior_rd_rate": 8.40, "is_special": 1},
+    {"bank_id": "suryoday", "bank_name": "Suryoday Small Finance Bank", "tier": "SFB", "tenure_label": "2 Years Special", "tenure_months": 24, "fd_rate": 8.25, "senior_fd_rate": 8.75, "rd_rate": 8.00, "senior_rd_rate": 8.50, "is_special": 1},
+    {"bank_id": "suryoday", "bank_name": "Suryoday Small Finance Bank", "tier": "SFB", "tenure_label": "3 Years", "tenure_months": 36, "fd_rate": 7.80, "senior_fd_rate": 8.30, "rd_rate": 7.60, "senior_rd_rate": 8.10, "is_special": 0},
+    {"bank_id": "suryoday", "bank_name": "Suryoday Small Finance Bank", "tier": "SFB", "tenure_label": "5 Years", "tenure_months": 60, "fd_rate": 7.40, "senior_fd_rate": 7.90, "rd_rate": 7.25, "senior_rd_rate": 7.75, "is_special": 0},
 ]
 
 POLICY_PROFILES: dict[str, dict[str, str]] = {
@@ -78,12 +135,12 @@ def seed_rates_if_empty(db_path: Path = DB_PATH) -> None:
     now = utc_now_iso()
     with get_connection(db_path) as conn:
         count = conn.execute("SELECT COUNT(*) AS c FROM rate_snapshots").fetchone()["c"]
-        if count > 0:
+        if count >= len(SEED_RATES):
             return
         for row in SEED_RATES:
             conn.execute(
                 """
-                INSERT INTO rate_snapshots
+                INSERT OR IGNORE INTO rate_snapshots
                 (bank_id, bank_name, tier, tenure_label, tenure_months, fd_rate, senior_fd_rate,
                  rd_rate, senior_rd_rate, is_special_tenure, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

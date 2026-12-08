@@ -94,6 +94,6 @@ All `POST` requests require:
 
 ## 5. Common Extension Tasks
 
-- **Add a New Bank / Slab:** Append slabs in `SEED_RATES` in [app/rates_policy.py](../app/rates_policy.py), add the `bank_id` to `VALID_BANK_IDS` in [app/security.py](../app/security.py), and add the checkbox/option in [app/pages.py](../app/pages.py).
+- **Add a New Bank / Slab:** Append the bank metadata to `SUPPORTED_BANKS` and slabs to `SEED_RATES` in [app/rates_policy.py](../app/rates_policy.py); `VALID_BANK_IDS` in [app/security.py](../app/security.py) and bank checkboxes/dropdowns in [app/pages.py](../app/pages.py) derive automatically from `SUPPORTED_BANKS`.
 - **Add a New Language:** Add a translation block in `DIC` in [static/i18n.js](../static/i18n.js), update `VALID_LANGUAGES` in [app/security.py](../app/security.py), and add localized branches in [app/i18n.py](../app/i18n.py) and [app/portfolio.py](../app/portfolio.py).
 - **Testing HTTP Routes Without Sockets:** Use `_InMemoryHandler` in [tests/test_security_and_api.py](../tests/test_security_and_api.py) so integration tests run fast inside restricted sandboxes without binding TCP ports.
