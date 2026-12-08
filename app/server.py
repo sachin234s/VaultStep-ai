@@ -211,7 +211,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 self._send_html(404, render_404_page(csrf, path), sid, is_new)
                 return
             ctype, _ = mimetypes.guess_type(str(target))
-            self._send_bytes(200, ctype or "application/octet-stream", target.read_bytes(), cache="no-cache")
+            self._send_bytes(200, ctype or "application/octet-stream", target.read_bytes(), cache="no-store, no-cache, must-revalidate")
             return
 
         # HTML Pages
@@ -330,10 +330,13 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             if parsed_goal["mode"] == "monthly_goals":
                 clean = validate_monthly_goals_payload(parsed_goal["payload"])
                 strategy = plan_monthly_goals_strategy(clean, prefs, db_path=self.db_path)
+                strategy["narrative"] = generate_strategy_narrative(strategy, prefs)
             else:
                 clean = validate_lump_sum_payload(parsed_goal["payload"])
                 strategy = plan_lump_sum_strategy(clean, prefs, db_path=self.db_path)
-            strategy["narrative"] = generate_strategy_narrative(strategy, prefs)
+                strategy["narrative"] = generate_strategy_narrative(
+                    strategy, prefs, goal_context=parsed_goal["payload"].get("goal_context", "")
+                )
             _, strategy_id = save_plan_interaction(
                 sid, parsed_goal["mode"], prompt, clean, clean["policy_stance"], strategy, db_path=self.db_path
             )

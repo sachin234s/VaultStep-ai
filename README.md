@@ -3,7 +3,7 @@
 A zero-dependency, security-hardened Python 3.13 + SQLite + responsive HTML/CSS/JS Proof of Concept for Indian Fixed Deposit (FD) and Recurring Deposit (RD) planning, designed to be clear and effortless for everyday Indian savers.
 
 ## Key Capabilities
-- **1-Click Starter Scenarios & Natural Language Planning:** Start instantly with preset goal cards or type plain-English prompts (e.g. *"I can save 35000 per month with 10% increment to buy jewellery every 3 years worth 5 lakh and travel every 1 year budget 1.2 lakh"*).
+- **1-Click Starter Scenarios & Natural Language Planning:** Start instantly with preset goal cards or type plain-English prompts — either **lump-sum growth/income** (e.g. *"I have 10 lakh and need substantial gain in 3 years to buy jewellery and a car"*) or **monthly step-up goals** (e.g. *"I can save 35000 per month with 10% increment to buy jewellery every 3 years worth 5 lakh and travel every 1 year budget 1.2 lakh"*).
 - **Mode A (Lump-Sum Income & Liquidity Ladder):** Splits a corpus across non-cumulative monthly-payout FDs, staggered liquidity ladder FDs, and optional interest-to-RD sweeps while checking yield ceilings.
 - **Mode B (Monthly Increment & Multi-Goal Sinking Funds):** Allocates monthly savings + annual salary step-ups (`%`) across multi-cadence recurring goals (e.g., Travel every 1Y, Jewellery every 3Y) with goal inflation, post-tax gross-up, and Split-RD emergency liquidity.
 - **Optional Specific Bank Picker:** Choose specific trusted banks (`SBI`, `Bank of Baroda`, `HDFC Bank`, `ICICI Bank`, `Ujjivan SFB`, `Equitas SFB`) or leave unchecked to auto-select peak rates across allowed bank tiers (`PSU`, `PRIVATE`, `SFB`).

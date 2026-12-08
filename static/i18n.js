@@ -342,5 +342,23 @@
     window.dispatchEvent(new CustomEvent("vs:lang-changed", { detail: { lang } }));
   }
 
-  window.VS_I18N = { getLang, setLang, t, applyTranslations };
+  function bindLanguageButtons() {
+    applyTranslations();
+    document.querySelectorAll(".lang-btn").forEach((btn) => {
+      if (btn.dataset.langBound) return;
+      btn.dataset.langBound = "1";
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        setLang(btn.getAttribute("data-lang"));
+      });
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bindLanguageButtons);
+  } else {
+    bindLanguageButtons();
+  }
+
+  window.VS_I18N = { getLang, setLang, t, applyTranslations, bindLanguageButtons };
 })();

@@ -34,12 +34,16 @@ def parse_natural_language_goal(prompt: str) -> dict[str, Any]:
     tax_match = re.search(r"(\d{1,2})\s*%?\s*tax", lower)
     tax_slab = int(tax_match.group(1)) if tax_match and int(tax_match.group(1)) in (0, 5, 10, 15, 20, 30) else 20
 
-    # Detect monthly savings mode ("save 30000 per month", "save ₹35k/mo")
+    # Detect monthly savings mode ("save 30000 per month", "save ₹35k/mo", or explicit "every N years" cadence)
     monthly_match = re.search(
         r"(?:save|saving|invest)\s*(?:rs\.?|₹)?\s*([\d,.]+)\s*(k|thousand|l|lac|lakh|lakhs)?\s*(?:per\s*month|/month|/mo|monthly|pm)",
         lower,
     )
-    if monthly_match or "jewellery" in lower or "jewelry" in lower or "travel" in lower:
+    has_lump_cue = bool(re.search(r"\b(?:i have|lump\s*sum|corpus|got|park|fd)\b", lower))
+    is_recurring_cue = bool(monthly_match) or bool(
+        re.search(r"\b(?:every\s+\d*\s*year|per\s*month|/month|/mo|increment|step[\s-]*up)\b", lower)
+    )
+    if monthly_match or (is_recurring_cue and not (has_lump_cue and not monthly_match)):
         monthly_amt = (
             _parse_indian_amount(monthly_match.group(1), monthly_match.group(2))
             if monthly_match
@@ -113,19 +117,33 @@ def parse_natural_language_goal(prompt: str) -> dict[str, Any]:
         }
 
     # Otherwise Mode A (Lump Sum)
-    corpus_match = re.search(
-        r"(?:rs\.?|₹)?\s*([\d,.]+)\s*(l|lac|lacs|lakh|lakhs|cr|crore|crores|k|thousand)?",
-        lower,
-    )
     corpus = 1_000_000.0
-    if corpus_match:
-        parsed = _parse_indian_amount(corpus_match.group(1), corpus_match.group(2))
-        if parsed >= 5_000.0:
-            corpus = parsed
+    best_corpus = 0.0
+    for m in re.finditer(
+        r"(?:rs\.?|₹)?\s*([\d,.]+)\s*(l|lac|lacs|lakh|lakhs|cr|crore|crores|k|thousand)?\b",
+        lower,
+    ):
+        trailing = lower[m.end() : m.end() + 14]
+        if re.match(r"\s*(?:year|years|yr|yrs|month|months|mo|mos|%)", trailing):
+            continue
+        parsed = _parse_indian_amount(m.group(1), m.group(2))
+        if parsed >= 5_000.0 and parsed > best_corpus:
+            best_corpus = parsed
+    if best_corpus >= 5_000.0:
+        corpus = best_corpus
 
-    wants_income = any(k in lower for k in ("income", "monthly", "constant", "pension", "regular"))
+    # Horizon in years or months (e.g. "in 3 years", "for 5 yrs", "18 months")
+    horizon_months = 36
+    yr_m = re.search(r"\b(\d{1,2})\s*(?:year|years|yr|yrs)\b", lower)
+    mo_m = re.search(r"\b(\d{1,3})\s*(?:month|months|mo|mos)\b", lower)
+    if yr_m:
+        horizon_months = max(6, min(120, int(yr_m.group(1)) * 12))
+    elif mo_m:
+        horizon_months = max(6, min(120, int(mo_m.group(1))))
+
+    wants_income = any(k in lower for k in ("monthly income", "constant income", "constant monthly", "pension", "regular income"))
     income_match = re.search(
-        r"(?:income|earn|need)\s*(?:of)?\s*(?:rs\.?|₹)?\s*([\d,.]+)\s*(k|thousand|l|lakh)?\s*(?:/mo|per month|monthly)?",
+        r"(?:income|pension)\s*(?:of)?\s*(?:rs\.?|₹)?\s*([\d,.]+)\s*(k|thousand|l|lakh)?\s*(?:/mo|per month|monthly)?",
         lower,
     )
     expected_monthly = 0.0
@@ -136,22 +154,36 @@ def parse_natural_language_goal(prompt: str) -> dict[str, Any]:
     elif wants_income:
         expected_monthly = round(corpus * 0.0055, -2)  # realistic ~6.6% p.a. expectation cue
 
+    goal_keywords = [
+        label
+        for kw, label in (
+            ("jewellery|jewelry|gold", "Jewellery"),
+            ("car|vehicle|bike", "Car"),
+            ("house|home|flat|property", "Home"),
+            ("travel|vacation|trip", "Travel"),
+            ("wedding|marriage", "Wedding"),
+            ("education|college|study", "Education"),
+        )
+        if re.search(rf"\b(?:{kw})\b", lower)
+    ]
+
     return {
         "mode": "lump_sum",
         "payload": {
             "corpus_inr": corpus,
             "expected_monthly_income_inr": expected_monthly,
-            "horizon_months": 36,
+            "horizon_months": horizon_months,
             "tax_slab_pct": tax_slab,
             "senior_citizen": senior,
-            "reinvest_interest": "reinvest" in lower or "rd" in lower,
+            "reinvest_interest": (expected_monthly == 0.0) or ("reinvest" in lower) or ("rd" in lower),
             "allowed_bank_tiers": ["PSU", "PRIVATE", "SFB"],
             "policy_stance": "RATE_CUT_EXPECTED",
+            "goal_context": ", ".join(goal_keywords),
         },
     }
 
 
-def generate_strategy_narrative(strategy: dict[str, Any], prefs: dict[str, Any]) -> dict[str, Any]:
+def generate_strategy_narrative(strategy: dict[str, Any], prefs: dict[str, Any], goal_context: str = "") -> dict[str, Any]:
     """Create plain-English explanation + personalized reasoning based on learned preferences."""
     mode = strategy["mode"]
     policy = strategy["policy"]
@@ -161,9 +193,15 @@ def generate_strategy_narrative(strategy: dict[str, Any], prefs: dict[str, Any])
         s = strategy["summary"]
         bullets = [
             f"Allocated {format_inr(s['corpus_inr'])} at a weighted average yield of {s['weighted_avg_rate_pct']:.2f}% p.a. across {len(strategy['instruments'])} deposit buckets.",
-            f"Expected post-tax monthly payout: {format_inr(s['monthly_net_income_inr'])}/mo (after {s['tax_slab_pct']}% tax slab).",
+            (
+                f"Expected post-tax monthly payout: {format_inr(s['monthly_net_income_inr'])}/mo (after {s['tax_slab_pct']}% tax slab)."
+                if s["monthly_net_income_inr"] > 0
+                else f"Pure Growth / Compounding Mode: Zero monthly payout taken so all interest compounds to {format_inr(s['total_projected_maturity_inr'])}."
+            ),
             f"Macro Timing ({policy['label']}): {policy['strategy_bias']}",
         ]
+        if goal_context:
+            bullets.insert(0, f"Goal Target: Growing your corpus toward {goal_context}.")
         if strategy.get("rd_sweep"):
             rd = strategy["rd_sweep"]
             bullets.append(

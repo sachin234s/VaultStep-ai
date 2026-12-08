@@ -553,14 +553,17 @@
     if (mode === "lump_sum") {
       if (corpusInput) {
         corpusInput.value = input.corpus_inr;
-        if (corpusHint) corpusHint.textContent = formatINR(input.corpus_inr);
+        if (corpusHint) corpusHint.textContent = formatIndianWords(input.corpus_inr);
       }
       document.getElementById("expected_monthly_income_inr").value = input.expected_monthly_income_inr || 0;
+      document.getElementById("horizon_months").value = input.horizon_months || 36;
+      document.getElementById("lump_tax_slab").value = String(input.tax_slab_pct ?? 20);
       document.getElementById("lump_senior").checked = Boolean(input.senior_citizen);
       document.getElementById("lump_reinvest").checked = Boolean(input.reinvest_interest);
     } else if (mode === "monthly_goals") {
       document.getElementById("monthly_savings_inr").value = input.monthly_savings_inr;
       document.getElementById("annual_step_up_pct").value = input.annual_step_up_pct;
+      document.getElementById("goals_tax_slab").value = String(input.tax_slab_pct ?? 20);
       document.getElementById("goals_senior").checked = Boolean(input.senior_citizen);
       if (Array.isArray(input.goals) && input.goals.length) {
         goalsRowsEl.innerHTML = "";

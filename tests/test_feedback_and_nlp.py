@@ -41,6 +41,16 @@ class TestFeedbackAndNLP(unittest.TestCase):
         self.assertEqual(goals["payload"]["goals"][1]["cadence_years"], 1)
         self.assertEqual(goals["payload"]["goals"][1]["target_amount_inr"], 120_000.0)
 
+        lump_goal = parse_natural_language_goal(
+            "i have 10lakh and i need to make substantiave gain in 3 years to be able to buy jewellery and buy a car"
+        )
+        self.assertEqual(lump_goal["mode"], "lump_sum")
+        self.assertEqual(lump_goal["payload"]["corpus_inr"], 1_000_000.0)
+        self.assertEqual(lump_goal["payload"]["horizon_months"], 36)
+        self.assertEqual(lump_goal["payload"]["expected_monthly_income_inr"], 0.0)
+        self.assertIn("Jewellery", lump_goal["payload"]["goal_context"])
+        self.assertIn("Car", lump_goal["payload"]["goal_context"])
+
     def test_feedback_learning_updates_bank_tier_and_liquidity(self) -> None:
         res = apply_feedback_learning(
             self.sid,
