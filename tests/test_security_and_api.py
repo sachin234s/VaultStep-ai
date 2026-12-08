@@ -135,6 +135,7 @@ class TestSecurityAndAPI(unittest.TestCase):
             ("/apple-touch-icon.png", b"\x89PNG"),
             ("/og-image.png", b"\x89PNG"),
             ("/static/styles.css", b":root"),
+            ("/static/i18n.js", b"/* VaultStep Localization"),
             ("/static/app.js", b"/* VaultStep"),
         ]:
             st, _, data = self._get(asset)

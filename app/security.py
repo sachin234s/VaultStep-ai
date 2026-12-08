@@ -22,7 +22,9 @@ from app.config import (
 )
 
 VALID_BANK_TIERS = ("PSU", "PRIVATE", "SFB")
+VALID_BANK_IDS = ("sbi", "bob", "hdfc", "icici", "ujjivan", "equitas")
 VALID_POLICY_STANCES = ("RATE_CUT_EXPECTED", "HOLD_NEUTRAL", "RATE_HIKE_EXPECTED")
+VALID_LANGUAGES = ("en", "hi", "kn")
 
 
 class ValidationError(ValueError):
@@ -171,6 +173,17 @@ def validate_lump_sum_payload(data: dict[str, Any]) -> dict[str, Any]:
     if policy_stance not in VALID_POLICY_STANCES:
         errors["policy_stance"] = "Select a valid RBI monetary policy stance."
 
+    banks_raw = data.get("selected_banks") or []
+    selected_banks: list[str] = []
+    if isinstance(banks_raw, list):
+        selected_banks = [b for b in banks_raw if b in VALID_BANK_IDS]
+        if banks_raw and not selected_banks:
+            errors["selected_banks"] = "Select valid bank institutions."
+
+    lang = data.get("lang", "en")
+    if lang not in VALID_LANGUAGES:
+        lang = "en"
+
     if errors or corpus is None or expected_monthly_val is None:
         raise ValidationError(errors)
 
@@ -182,7 +195,9 @@ def validate_lump_sum_payload(data: dict[str, Any]) -> dict[str, Any]:
         "senior_citizen": senior_citizen,
         "reinvest_interest": reinvest_interest,
         "allowed_bank_tiers": tiers,
+        "selected_banks": selected_banks,
         "policy_stance": policy_stance,
+        "lang": lang,
     }
 
 
@@ -224,6 +239,17 @@ def validate_monthly_goals_payload(data: dict[str, Any]) -> dict[str, Any]:
     policy_stance = data.get("policy_stance", "RATE_CUT_EXPECTED")
     if policy_stance not in VALID_POLICY_STANCES:
         errors["policy_stance"] = "Select a valid RBI policy stance."
+
+    banks_raw = data.get("selected_banks") or []
+    selected_banks: list[str] = []
+    if isinstance(banks_raw, list):
+        selected_banks = [b for b in banks_raw if b in VALID_BANK_IDS]
+        if banks_raw and not selected_banks:
+            errors["selected_banks"] = "Select valid bank institutions."
+
+    lang = data.get("lang", "en")
+    if lang not in VALID_LANGUAGES:
+        lang = "en"
 
     goals_raw = data.get("goals")
     if not isinstance(goals_raw, list) or len(goals_raw) == 0:
@@ -279,7 +305,9 @@ def validate_monthly_goals_payload(data: dict[str, Any]) -> dict[str, Any]:
         "senior_citizen": senior_citizen,
         "adjust_inflation": adjust_inflation,
         "allowed_bank_tiers": tiers,
+        "selected_banks": selected_banks,
         "policy_stance": policy_stance,
+        "lang": lang,
         "goals": cleaned_goals,
     }
 

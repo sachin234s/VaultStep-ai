@@ -211,7 +211,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 self._send_html(404, render_404_page(csrf, path), sid, is_new)
                 return
             ctype, _ = mimetypes.guess_type(str(target))
-            self._send_bytes(200, ctype or "application/octet-stream", target.read_bytes(), cache="public, max-age=3600")
+            self._send_bytes(200, ctype or "application/octet-stream", target.read_bytes(), cache="no-cache")
             return
 
         # HTML Pages
@@ -322,6 +322,10 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 )
                 return
             parsed_goal = parse_natural_language_goal(prompt)
+            if isinstance(data.get("selected_banks"), list):
+                parsed_goal["payload"]["selected_banks"] = data["selected_banks"]
+            if data.get("lang") in ("en", "hi", "kn"):
+                parsed_goal["payload"]["lang"] = data["lang"]
             prefs = get_preferences(sid, self.db_path)
             if parsed_goal["mode"] == "monthly_goals":
                 clean = validate_monthly_goals_payload(parsed_goal["payload"])

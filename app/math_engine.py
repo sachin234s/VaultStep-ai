@@ -12,6 +12,7 @@ from app.config import (
     TDS_THRESHOLD_REGULAR_INR,
     TDS_THRESHOLD_SENIOR_INR,
 )
+from app.i18n import build_action_guide, build_fd_execution_steps, build_rd_execution_steps
 from app.rates_policy import get_best_rate_for_tenure, get_policy_summary
 
 
@@ -171,9 +172,12 @@ def plan_lump_sum_strategy(
     senior = bool(payload["senior_citizen"])
     reinvest = bool(payload["reinvest_interest"])
     policy_stance = payload["policy_stance"]
+    selected_banks = payload.get("selected_banks") or None
+    lang = payload.get("lang", "en")
     tiers = _prioritize_tiers(payload["allowed_bank_tiers"], prefs)
     safety_first = bool(prefs.get("safety_first", True))
     liquidity_weight = float(prefs.get("liquidity_weight", 0.5))
+    tds_limit_fmt = format_inr(TDS_THRESHOLD_SENIOR_INR if senior else TDS_THRESHOLD_REGULAR_INR)
 
     tax_factor = 1.0 - (tax_slab / 100.0)
     policy_summary = get_policy_summary(policy_stance, senior)
@@ -189,7 +193,9 @@ def plan_lump_sum_strategy(
         core_tenure = min(36, max(18, horizon_months))
         ladder_tenures = [12, 18]
 
-    best_overall = get_best_rate_for_tenure(core_tenure, "FD", tiers, senior, db_path=db_path)
+    best_overall = get_best_rate_for_tenure(
+        core_tenure, "FD", tiers, senior, selected_banks=selected_banks, db_path=db_path
+    )
     if expected_monthly > 0:
         net_per_rupee = (fd_monthly_payout_gross(1000.0, best_overall["applied_rate"]) / 1000.0) * tax_factor
         needed_share = (expected_monthly / max(1e-9, net_per_rupee)) / corpus
@@ -213,7 +219,7 @@ def plan_lump_sum_strategy(
     while remaining_core > 0:
         tranche = min(remaining_core, max_per_bank) if remaining_core > max_per_bank else remaining_core
         bank_pick = get_best_rate_for_tenure(
-            core_tenure, "FD", tiers, senior, exclude_banks=used_banks, db_path=db_path
+            core_tenure, "FD", tiers, senior, exclude_banks=used_banks, selected_banks=selected_banks, db_path=db_path
         )
         used_banks.add(bank_pick["bank_id"])
         gross_monthly = fd_monthly_payout_gross(tranche, bank_pick["applied_rate"]) if expected_monthly > 0 else 0.0
@@ -244,6 +250,18 @@ def plan_lump_sum_strategy(
                 "monthly_net_income_inr": net_monthly,
                 "projected_maturity_inr": maturity_val,
                 "annual_interest_inr": annual_int,
+                "execution_steps": build_fd_execution_steps(
+                    lang=lang,
+                    bank_name=bank_pick["bank_name"],
+                    principal_fmt=format_inr(tranche),
+                    tenure_label=bank_pick["tenure_label"],
+                    rate_pct=bank_pick["applied_rate"],
+                    monthly_net_fmt=format_inr(net_monthly),
+                    maturity_fmt=format_inr(maturity_val),
+                    is_monthly_payout=(expected_monthly > 0),
+                    senior=senior,
+                    tds_limit_fmt=tds_limit_fmt,
+                ),
             }
         )
         remaining_core = round(remaining_core - tranche, 2)
@@ -257,7 +275,7 @@ def plan_lump_sum_strategy(
             if amount <= 0:
                 continue
             bank_pick = get_best_rate_for_tenure(
-                t_months, "FD", tiers, senior, exclude_banks=used_banks, db_path=db_path
+                t_months, "FD", tiers, senior, exclude_banks=used_banks, selected_banks=selected_banks, db_path=db_path
             )
             used_banks.add(bank_pick["bank_id"])
             maturity_val = fd_maturity_quarterly(amount, bank_pick["applied_rate"], bank_pick["tenure_months"])
@@ -279,6 +297,18 @@ def plan_lump_sum_strategy(
                     "monthly_net_income_inr": 0.0,
                     "projected_maturity_inr": maturity_val,
                     "annual_interest_inr": annual_int,
+                    "execution_steps": build_fd_execution_steps(
+                        lang=lang,
+                        bank_name=bank_pick["bank_name"],
+                        principal_fmt=format_inr(amount),
+                        tenure_label=bank_pick["tenure_label"],
+                        rate_pct=bank_pick["applied_rate"],
+                        monthly_net_fmt="₹0",
+                        maturity_fmt=format_inr(maturity_val),
+                        is_monthly_payout=False,
+                        senior=senior,
+                        tds_limit_fmt=tds_limit_fmt,
+                    ),
                 }
             )
 
@@ -294,7 +324,7 @@ def plan_lump_sum_strategy(
             else round(total_monthly_net * 0.5, 2)
         )
         if sweep_amount >= 500:
-            rd_pick = get_best_rate_for_tenure(12, "RD", tiers, senior, db_path=db_path)
+            rd_pick = get_best_rate_for_tenure(12, "RD", tiers, senior, selected_banks=selected_banks, db_path=db_path)
             rd_mat = rd_maturity_quarterly(sweep_amount, rd_pick["applied_rate"], 12)
             rd_int = round(rd_mat - sweep_amount * 12, 2)
             rd_net = round(sweep_amount * 12 + rd_int * tax_factor, 2)
@@ -312,7 +342,9 @@ def plan_lump_sum_strategy(
             }
 
     # Check maximum pure-interest monthly yield across entire corpus
-    best_overall = get_best_rate_for_tenure(core_tenure, "FD", tiers, senior, db_path=db_path)
+    best_overall = get_best_rate_for_tenure(
+        core_tenure, "FD", tiers, senior, selected_banks=selected_banks, db_path=db_path
+    )
     max_possible_gross = fd_monthly_payout_gross(corpus, best_overall["applied_rate"])
     max_possible_net = round(max_possible_gross * tax_factor, 2)
 
@@ -341,8 +373,10 @@ def plan_lump_sum_strategy(
     total_projected_maturity = round(sum(i["projected_maturity_inr"] for i in instruments), 2)
     guardrails = evaluate_dicgc_and_tds(instruments, senior)
 
-    return {
+    result = {
         "mode": "lump_sum",
+        "lang": lang,
+        "selected_banks": selected_banks or [],
         "summary": {
             "corpus_inr": corpus,
             "weighted_avg_rate_pct": weighted_rate,
@@ -358,6 +392,8 @@ def plan_lump_sum_strategy(
         "policy": policy_summary,
         "guardrails": guardrails,
     }
+    result["action_guide"] = build_action_guide(result, lang, format_inr)
+    return result
 
 
 def plan_monthly_goals_strategy(
@@ -372,6 +408,8 @@ def plan_monthly_goals_strategy(
     senior = bool(payload["senior_citizen"])
     adjust_inflation = bool(payload["adjust_inflation"])
     policy_stance = payload["policy_stance"]
+    selected_banks = payload.get("selected_banks") or None
+    lang = payload.get("lang", "en")
     tiers = _prioritize_tiers(payload["allowed_bank_tiers"], prefs)
     split_pref = bool(prefs.get("split_rd_preference", True))
     policy_summary = get_policy_summary(policy_stance, senior)
@@ -394,7 +432,7 @@ def plan_monthly_goals_strategy(
 
         # Policy-aware tenure choice: if rate-hike expected and goal > 1Y, still allow rolling 1Y RD option note
         bank_pick = get_best_rate_for_tenure(
-            months, "RD", tiers, senior, exclude_banks=used_banks, db_path=db_path
+            months, "RD", tiers, senior, exclude_banks=used_banks, selected_banks=selected_banks, db_path=db_path
         )
         used_banks.add(bank_pick["bank_id"])
 
@@ -431,6 +469,17 @@ def plan_monthly_goals_strategy(
                     if len(split_buckets) == 2
                     else "Single dedicated goal RD."
                 ),
+                "execution_steps": build_rd_execution_steps(
+                    lang=lang,
+                    goal_name=goal["name"],
+                    bank_name=bank_pick["bank_name"],
+                    monthly_fmt=format_inr(m_installment),
+                    split_fmt_list=[format_inr(x) for x in split_buckets],
+                    cadence_months=months,
+                    rate_pct=bank_pick["applied_rate"],
+                    future_target_fmt=format_inr(adjusted_target),
+                    net_maturity_fmt=format_inr(solved["net_maturity_inr"]),
+                ),
             }
         )
 
@@ -454,7 +503,9 @@ def plan_monthly_goals_strategy(
     # 5-Year Increment Cashflow Projection
     yearly_projection = []
     cumulative_wealth_fd = 0.0
-    surplus_bank = get_best_rate_for_tenure(12, "RD", tiers, senior, db_path=db_path)
+    surplus_bank = get_best_rate_for_tenure(
+        12, "RD", tiers, senior, selected_banks=selected_banks, db_path=db_path
+    )
     for year in range(1, 6):
         capacity = round(monthly_savings * ((1.0 + step_up_pct / 100.0) ** (year - 1)), 2)
         surplus = round(capacity - total_required_monthly, 2)
@@ -500,8 +551,10 @@ def plan_monthly_goals_strategy(
 
     guardrails = evaluate_dicgc_and_tds(guardrail_instruments, senior)
 
-    return {
+    result = {
         "mode": "monthly_goals",
+        "lang": lang,
+        "selected_banks": selected_banks or [],
         "summary": {
             "year1_monthly_savings_inr": monthly_savings,
             "annual_step_up_pct": step_up_pct,
@@ -524,3 +577,5 @@ def plan_monthly_goals_strategy(
         "policy": policy_summary,
         "guardrails": guardrails,
     }
+    result["action_guide"] = build_action_guide(result, lang, format_inr)
+    return result

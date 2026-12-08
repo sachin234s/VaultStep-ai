@@ -36,6 +36,14 @@
     return data;
   }
 
+  const i18n = window.VS_I18N || { getLang: () => "en", setLang: () => {}, t: (k) => k, applyTranslations: () => {} };
+  const t = (k) => i18n.t(k);
+
+  i18n.applyTranslations();
+  document.querySelectorAll(".lang-btn").forEach((btn) => {
+    btn.addEventListener("click", () => i18n.setLang(btn.getAttribute("data-lang")));
+  });
+
   function trackEvent(eventName, meta = {}) {
     if (localStorage.getItem("dl_analytics_consent") !== "yes") return;
     apiFetch("/api/analytics", {
@@ -127,11 +135,30 @@
   const corpusInput = document.getElementById("corpus_inr");
   const corpusHint = document.getElementById("corpus_hint");
 
+  function formatIndianWords(num) {
+    const n = Number(num) || 0;
+    if (n >= 10000000) return `${formatINR(n)} (${(n / 10000000).toFixed(2)} Cr)`;
+    if (n >= 100000) return `${formatINR(n)} (${(n / 100000).toFixed(2)} Lakhs)`;
+    return formatINR(n);
+  }
+
   if (corpusInput && corpusHint) {
     corpusInput.addEventListener("input", () => {
-      corpusHint.textContent = formatINR(corpusInput.value);
+      corpusHint.textContent = formatIndianWords(corpusInput.value);
     });
   }
+
+  document.querySelectorAll(".amt-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = document.getElementById(btn.dataset.target);
+      if (target) {
+        target.value = btn.dataset.val;
+        if (btn.dataset.target === "corpus_inr" && corpusHint) {
+          corpusHint.textContent = formatIndianWords(btn.dataset.val);
+        }
+      }
+    });
+  });
 
   // Mode Tabs
   const tabLump = document.getElementById("tab-lump");
@@ -210,13 +237,27 @@
     document.getElementById("btn-nl-submit").disabled = isLoading;
   }
 
+  let lastPlanRequest = null;
+
   function renderStrategy(strategy) {
     resultsEmpty.classList.add("hidden");
     resultsContent.classList.remove("hidden");
     const narrative = strategy.narrative || { bullets: [], learned_profile_applied: "" };
     const guard = strategy.guardrails || { dicgc_warnings: [], tds_warnings: [] };
+    const guide = strategy.action_guide;
 
-    let bodyHtml = `
+    let bodyHtml = "";
+    if (guide && Array.isArray(guide.steps)) {
+      bodyHtml += `
+        <div class="action-guide-box">
+          <h3>${esc(guide.title)}</h3>
+          <p>${esc(guide.intro)}</p>
+          <ol class="action-steps">${guide.steps.map((st) => `<li>${esc(st)}</li>`).join("")}</ol>
+        </div>
+      `;
+    }
+
+    bodyHtml += `
       <div class="info-box">
         <strong>${esc(narrative.headline || "AI Strategy Rationale")}</strong><br/>
         <span class="muted">Applied Profile: ${esc(narrative.learned_profile_applied)}</span>
@@ -229,31 +270,37 @@
       const feas = strategy.feasibility;
       bodyHtml += `
         <div class="kpi-grid">
-          <div class="kpi"><span>Weighted Rate</span><strong>${Number(s.weighted_avg_rate_pct).toFixed(2)}% p.a.</strong></div>
-          <div class="kpi"><span>Monthly Post-Tax Income</span><strong>${formatINR(s.monthly_net_income_inr)}/mo</strong></div>
-          <div class="kpi"><span>Projected Maturity</span><strong>${formatINR(s.total_projected_maturity_inr)}</strong></div>
+          <div class="kpi"><span>${esc(t("kpi_rate"))}</span><strong>${Number(s.weighted_avg_rate_pct).toFixed(2)}% p.a.</strong></div>
+          <div class="kpi"><span>${esc(t("kpi_monthly"))}</span><strong>${formatINR(s.monthly_net_income_inr)}/mo</strong></div>
+          <div class="kpi"><span>${esc(t("kpi_maturity"))}</span><strong>${formatINR(s.total_projected_maturity_inr)}</strong></div>
         </div>
         <div class="${feas.feasible_without_principal_drawdown ? "banner-ok" : "banner-warn"}">
           ${esc(feas.message)}
         </div>
-        <h3>Recommended Deposit Split</h3>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead><tr><th>Slot</th><th>Bank (Tier)</th><th>Tenure &amp; Rate</th><th>Principal</th><th>Monthly Net / Maturity</th></tr></thead>
-            <tbody>
-              ${strategy.instruments
-                .map(
-                  (i) => `<tr>
-                    <td><strong>${esc(i.slot)}</strong><br/><span class="muted">${esc(i.payout_mode)}</span></td>
-                    <td>${esc(i.bank_name)} (${esc(i.tier)})</td>
-                    <td>${esc(i.tenure_label)} @ ${Number(i.rate_pct).toFixed(2)}%</td>
-                    <td>${formatINR(i.principal_inr)}</td>
-                    <td>${i.monthly_net_income_inr > 0 ? formatINR(i.monthly_net_income_inr) + "/mo" : formatINR(i.projected_maturity_inr)}</td>
-                  </tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
+        <h3>${esc(t("deposit_split_h"))}</h3>
+        <div class="split-cards">
+          ${strategy.instruments
+            .map(
+              (i) => `<div class="split-card">
+                <div class="split-card-top">
+                  <div>
+                    <strong>${esc(i.slot)} — ${esc(i.bank_name)} (${esc(i.tier)})</strong><br/>
+                    <span class="muted">${esc(i.payout_mode)} • ${esc(i.tenure_label)} @ ${Number(i.rate_pct).toFixed(2)}% p.a.</span>
+                  </div>
+                  <div class="split-card-metrics">
+                    <strong>${formatINR(i.principal_inr)}</strong><br/>
+                    <span class="muted">${i.monthly_net_income_inr > 0 ? formatINR(i.monthly_net_income_inr) + "/mo net" : "Maturity: " + formatINR(i.projected_maturity_inr)}</span>
+                  </div>
+                </div>
+                ${i.execution_steps && i.execution_steps.length
+                  ? `<details class="exec-details">
+                      <summary>${esc(t("expand_steps"))}</summary>
+                      <ul class="exec-steps-list">${i.execution_steps.map((st) => `<li>${esc(st)}</li>`).join("")}</ul>
+                    </details>`
+                  : ""}
+              </div>`
+            )
+            .join("")}
         </div>
       `;
       if (strategy.rd_sweep) {
@@ -265,35 +312,41 @@
       const maxCap = Math.max(...strategy.yearly_projection.map((y) => y.monthly_savings_capacity_inr), 1);
       bodyHtml += `
         <div class="kpi-grid">
-          <div class="kpi"><span>Total Monthly Goal RDs</span><strong>${formatINR(s.total_monthly_goal_rd_inr)}/mo</strong></div>
-          <div class="kpi"><span>Year-1 Surplus / Gap</span><strong>${s.feasible_year_1 ? "+" + formatINR(s.year1_surplus_inr) : "-" + formatINR(s.year1_shortfall_inr)}</strong></div>
-          <div class="kpi"><span>5-Yr Surplus Corpus</span><strong>${formatINR(s.projected_5yr_surplus_corpus_inr)}</strong></div>
+          <div class="kpi"><span>${esc(t("kpi_goal_rds"))}</span><strong>${formatINR(s.total_monthly_goal_rd_inr)}/mo</strong></div>
+          <div class="kpi"><span>${esc(t("kpi_y1_surplus"))}</span><strong>${s.feasible_year_1 ? "+" + formatINR(s.year1_surplus_inr) : "-" + formatINR(s.year1_shortfall_inr)}</strong></div>
+          <div class="kpi"><span>${esc(t("kpi_5yr_corpus"))}</span><strong>${formatINR(s.projected_5yr_surplus_corpus_inr)}</strong></div>
         </div>
         <div class="${s.feasible_year_1 ? "banner-ok" : "banner-warn"}">
           ${s.feasible_year_1
             ? `Year 1 is feasible! Remaining ${formatINR(s.year1_surplus_inr)}/mo sweeps into a wealth-builder RD at ${esc(strategy.surplus_sweep_bank.bank_name)} (${Number(strategy.surplus_sweep_bank.rd_rate_pct).toFixed(2)}%).`
             : `Year-1 Shortfall of ${formatINR(s.year1_shortfall_inr)}/mo detected. ${(strategy.rescue_options || []).map(esc).join(" ")}`}
         </div>
-        <h3>Multi-Goal RD Allocations (Inflation &amp; Post-Tax Solved)</h3>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead><tr><th>Goal (Cadence)</th><th>Future Target</th><th>Recommended Bank</th><th>Monthly RD</th><th>Split-RD Liquidity</th></tr></thead>
-            <tbody>
-              ${strategy.goal_allocations
-                .map(
-                  (g) => `<tr>
-                    <td><strong>${esc(g.goal_name)}</strong><br/><span class="muted">Every ${g.cadence_years}Y</span></td>
-                    <td>${formatINR(g.future_target_inr)}<br/><span class="muted">Today: ${formatINR(g.today_target_inr)}</span></td>
-                    <td>${esc(g.bank_name)} (${Number(g.rd_rate_pct).toFixed(2)}%)</td>
-                    <td><strong>${formatINR(g.monthly_rd_required_inr)}/mo</strong></td>
-                    <td>${esc(g.liquidity_tip)}</td>
-                  </tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
+        <h3>${esc(t("goal_alloc_h"))}</h3>
+        <div class="split-cards">
+          ${strategy.goal_allocations
+            .map(
+              (g) => `<div class="split-card">
+                <div class="split-card-top">
+                  <div>
+                    <strong>${esc(g.goal_name)} (Every ${g.cadence_years}Y)</strong><br/>
+                    <span class="muted">${esc(g.bank_name)} (${Number(g.rd_rate_pct).toFixed(2)}% p.a.) • ${esc(g.liquidity_tip)}</span>
+                  </div>
+                  <div class="split-card-metrics">
+                    <strong>${formatINR(g.monthly_rd_required_inr)}/mo</strong><br/>
+                    <span class="muted">Target: ${formatINR(g.future_target_inr)} (Today: ${formatINR(g.today_target_inr)})</span>
+                  </div>
+                </div>
+                ${g.execution_steps && g.execution_steps.length
+                  ? `<details class="exec-details">
+                      <summary>${esc(t("expand_steps"))}</summary>
+                      <ul class="exec-steps-list">${g.execution_steps.map((st) => `<li>${esc(st)}</li>`).join("")}</ul>
+                    </details>`
+                  : ""}
+              </div>`
+            )
+            .join("")}
         </div>
-        <h3>5-Year Increment Cashflow Trajectory</h3>
+        <h3>${esc(t("traj_h"))}</h3>
         <div class="bar-chart">
           ${strategy.yearly_projection
             .map((y) => {
@@ -314,8 +367,8 @@
     const warnings = [...(guard.dicgc_warnings || []), ...(guard.tds_warnings || [])];
     bodyHtml += `
       <div class="${warnings.length ? "banner-warn" : "banner-ok"}">
-        <strong>RBI / DICGC &amp; Section 194A TDS Check:</strong>
-        ${warnings.length ? warnings.map((w) => `<div>• ${esc(w)}</div>`).join("") : "All bank exposures sit safely within the ₹5,00,000 DICGC insurance limit and TDS thresholds."}
+        <strong>${esc(t("guardrails_h"))}:</strong>
+        ${warnings.length ? warnings.map((w) => `<div>• ${esc(w)}</div>`).join("") : esc(t("guardrails_ok"))}
         <div class="muted policy-note">${esc(strategy.policy.tds_note)}</div>
       </div>
     `;
@@ -323,16 +376,16 @@
     // Inline Feedback Widget
     bodyHtml += `
       <div class="feedback-box">
-        <strong>Was this strategy helpful? (Improves your future recommendations)</strong>
+        <strong>${esc(t("fb_prompt"))}</strong>
         <div class="feedback-actions">
-          <button type="button" class="btn btn-primary btn-sm fb-quick" data-rating="helpful" data-tag="accurate">👍 Helpful</button>
-          <button type="button" class="btn btn-secondary btn-sm fb-quick" data-rating="adjust" data-tag="prefer_psu">Prefer Safer PSU Banks</button>
-          <button type="button" class="btn btn-secondary btn-sm fb-quick" data-rating="adjust" data-tag="higher_liquidity">Need More Liquidity</button>
-          <button type="button" class="btn btn-secondary btn-sm fb-quick" data-rating="adjust" data-tag="higher_yield">Want Higher Yield</button>
+          <button type="button" class="btn btn-primary btn-sm fb-quick" data-rating="helpful" data-tag="accurate">${esc(t("fb_helpful"))}</button>
+          <button type="button" class="btn btn-secondary btn-sm fb-quick" data-rating="adjust" data-tag="prefer_psu">${esc(t("fb_psu"))}</button>
+          <button type="button" class="btn btn-secondary btn-sm fb-quick" data-rating="adjust" data-tag="higher_liquidity">${esc(t("fb_liquid"))}</button>
+          <button type="button" class="btn btn-secondary btn-sm fb-quick" data-rating="adjust" data-tag="higher_yield">${esc(t("fb_yield"))}</button>
         </div>
         <div class="nl-row">
-          <input id="fb-comment" type="text" maxlength="280" placeholder="Optional note (e.g. avoid SFBs, need ₹1L liquid in 6M)..." />
-          <button id="btn-fb-submit" type="button" class="btn btn-secondary btn-sm">Send Feedback</button>
+          <input id="fb-comment" type="text" maxlength="280" placeholder="${esc(t("fb_placeholder"))}" />
+          <button id="btn-fb-submit" type="button" class="btn btn-secondary btn-sm">${esc(t("btn_send_fb"))}</button>
         </div>
         <div id="fb-status" class="muted fb-status-msg"></div>
       </div>
@@ -427,6 +480,7 @@
     setLoading(true);
     try {
       const tiers = Array.from(lumpForm.querySelectorAll('input[name="lump_tiers"]:checked')).map((el) => el.value);
+      const selectedBanks = Array.from(lumpForm.querySelectorAll('input[name="lump_banks"]:checked')).map((el) => el.value);
       const payload = {
         corpus_inr: Number(document.getElementById("corpus_inr").value),
         expected_monthly_income_inr: Number(document.getElementById("expected_monthly_income_inr").value || 0),
@@ -436,7 +490,10 @@
         senior_citizen: document.getElementById("lump_senior").checked,
         reinvest_interest: document.getElementById("lump_reinvest").checked,
         allowed_bank_tiers: tiers,
+        selected_banks: selectedBanks,
+        lang: i18n.getLang(),
       };
+      lastPlanRequest = { endpoint: "/api/plan/lump-sum", payload };
       const res = await apiFetch("/api/plan/lump-sum", { method: "POST", body: JSON.stringify(payload) });
       renderStrategy(res.strategy);
       await refreshSessionState();
@@ -455,6 +512,7 @@
     setLoading(true);
     try {
       const tiers = Array.from(goalsForm.querySelectorAll('input[name="goals_tiers"]:checked')).map((el) => el.value);
+      const selectedBanks = Array.from(goalsForm.querySelectorAll('input[name="goals_banks"]:checked')).map((el) => el.value);
       const goals = Array.from(goalsRowsEl.querySelectorAll(".goal-row")).map((row) => ({
         name: row.querySelector(".g-name").value,
         target_amount_inr: Number(row.querySelector(".g-target").value),
@@ -469,8 +527,11 @@
         adjust_inflation: document.getElementById("goals_inflation").checked,
         senior_citizen: document.getElementById("goals_senior").checked,
         allowed_bank_tiers: tiers,
+        selected_banks: selectedBanks,
+        lang: i18n.getLang(),
         goals,
       };
+      lastPlanRequest = { endpoint: "/api/plan/monthly-goals", payload };
       const res = await apiFetch("/api/plan/monthly-goals", { method: "POST", body: JSON.stringify(payload) });
       renderStrategy(res.strategy);
       await refreshSessionState();
@@ -512,7 +573,13 @@
     nlError.textContent = "";
     setLoading(true);
     try {
-      const res = await apiFetch("/api/plan/natural", { method: "POST", body: JSON.stringify({ prompt: text }) });
+      const activeBanks = Array.from(
+        document.querySelectorAll('input[name="lump_banks"]:checked, input[name="goals_banks"]:checked')
+      ).map((el) => el.value);
+      const uniqueBanks = [...new Set(activeBanks)];
+      const payload = { prompt: text, selected_banks: uniqueBanks, lang: i18n.getLang() };
+      lastPlanRequest = { endpoint: "/api/plan/natural", payload };
+      const res = await apiFetch("/api/plan/natural", { method: "POST", body: JSON.stringify(payload) });
       switchMode(res.parsed_mode);
       syncFormFromParsed(res.parsed_mode, res.parsed_input);
       renderStrategy(res.strategy);
@@ -525,12 +592,24 @@
     }
   }
 
+  window.addEventListener("vs:lang-changed", async (ev) => {
+    if (!lastPlanRequest) return;
+    lastPlanRequest.payload.lang = ev.detail.lang;
+    try {
+      const res = await apiFetch(lastPlanRequest.endpoint, {
+        method: "POST",
+        body: JSON.stringify(lastPlanRequest.payload),
+      });
+      renderStrategy(res.strategy);
+    } catch (_) {}
+  });
+
   nlForm.addEventListener("submit", (e) => {
     e.preventDefault();
     runNaturalPrompt(nlPrompt.value);
   });
 
-  document.querySelectorAll(".chip[data-preset]").forEach((btn) => {
+  document.querySelectorAll(".chip[data-preset], .chip-trigger[data-preset]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const p = btn.dataset.preset;
       const samples = {
@@ -540,6 +619,10 @@
       };
       nlPrompt.value = samples[p] || samples.lump;
       runNaturalPrompt(nlPrompt.value);
+      const ws = document.getElementById("planner-workspace");
+      if (ws && btn.classList.contains("chip-trigger")) {
+        ws.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
     });
   });
 

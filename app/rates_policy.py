@@ -125,16 +125,20 @@ def get_best_rate_for_tenure(
     allowed_tiers: list[str],
     senior_citizen: bool,
     exclude_banks: set[str] | None = None,
+    selected_banks: list[str] | None = None,
     db_path: Path = DB_PATH,
 ) -> dict[str, Any]:
-    """Select the highest-yielding rate entry matching tenure & tier constraints."""
+    """Select the highest-yielding rate entry matching bank, tenure & tier constraints."""
     rates = get_all_rates(db_path=db_path)
     exclude_banks = exclude_banks or set()
-    candidates = [
-        r for r in rates if r["tier"] in allowed_tiers and r["bank_id"] not in exclude_banks
-    ]
+    if selected_banks:
+        pool = [r for r in rates if r["bank_id"] in selected_banks] or rates
+    else:
+        pool = [r for r in rates if r["tier"] in allowed_tiers] or rates
+
+    candidates = [r for r in pool if r["bank_id"] not in exclude_banks]
     if not candidates:
-        candidates = [r for r in rates if r["tier"] in allowed_tiers] or rates
+        candidates = pool
 
     rate_col = (
         ("senior_fd_rate" if senior_citizen else "fd_rate")

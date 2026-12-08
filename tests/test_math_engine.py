@@ -147,6 +147,56 @@ class TestMathEngine(unittest.TestCase):
         self.assertFalse(res_short["summary"]["feasible_year_1"])
         self.assertGreater(len(res_short["rescue_options"]), 0)
 
+    def test_selected_banks_and_localized_execution_steps(self) -> None:
+        prefs = {
+            "preferred_bank_tiers": ["PSU", "PRIVATE", "SFB"],
+            "liquidity_weight": 0.5,
+            "safety_first": True,
+            "split_rd_preference": True,
+        }
+        res_hi = plan_lump_sum_strategy(
+            {
+                "corpus_inr": 800_000,
+                "expected_monthly_income_inr": 3_500,
+                "horizon_months": 24,
+                "tax_slab_pct": 10,
+                "senior_citizen": False,
+                "reinvest_interest": False,
+                "allowed_bank_tiers": ["PSU", "PRIVATE", "SFB"],
+                "selected_banks": ["sbi", "hdfc"],
+                "policy_stance": "HOLD_NEUTRAL",
+                "lang": "hi",
+            },
+            prefs,
+            db_path=self.db_path,
+        )
+        for inst in res_hi["instruments"]:
+            self.assertIn(inst["bank_id"], ("sbi", "hdfc"))
+            self.assertGreaterEqual(len(inst["execution_steps"]), 4)
+        self.assertIn("चरण 1", res_hi["action_guide"]["steps"][0])
+
+        res_kn = plan_monthly_goals_strategy(
+            {
+                "monthly_savings_inr": 30_000,
+                "annual_step_up_pct": 10,
+                "tax_slab_pct": 10,
+                "senior_citizen": False,
+                "adjust_inflation": True,
+                "allowed_bank_tiers": ["PSU", "PRIVATE", "SFB"],
+                "selected_banks": ["icici"],
+                "policy_stance": "RATE_CUT_EXPECTED",
+                "lang": "kn",
+                "goals": [
+                    {"name": "Travel", "target_amount_inr": 100_000, "cadence_years": 1, "inflation_pct": 6.0}
+                ],
+            },
+            prefs,
+            db_path=self.db_path,
+        )
+        self.assertEqual(res_kn["goal_allocations"][0]["bank_id"], "icici")
+        self.assertGreaterEqual(len(res_kn["goal_allocations"][0]["execution_steps"]), 4)
+        self.assertIn("ಹಂತ 1", res_kn["action_guide"]["steps"][0])
+
 
 if __name__ == "__main__":
     unittest.main()

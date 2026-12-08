@@ -69,15 +69,20 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
         <img src="/favicon-32x32.png" alt="VaultStep emblem showing ascending deposit steps" width="32" height="32" />
         <div>
           <span class="brand-name">{APP_NAME}</span>
-          <span class="brand-sub">India FD &amp; RD AI Planner</span>
+          <span class="brand-sub" data-i18n="brand_sub">India FD &amp; RD AI Planner</span>
         </div>
       </a>
       <nav class="main-nav" aria-label="Primary navigation">
-        <a href="/" class="{'active' if path == '/' else ''}">Strategy Planner</a>
-        <a href="/rates" class="{'active' if path == '/rates' else ''}">Bank Rates &amp; Alerts</a>
-        <a href="/privacy" class="{'active' if path == '/privacy' else ''}">Privacy</a>
-        <a href="/terms" class="{'active' if path == '/terms' else ''}">Terms</a>
+        <a href="/" data-i18n="nav_planner" class="{'active' if path == '/' else ''}">Strategy Planner</a>
+        <a href="/rates" data-i18n="nav_rates" class="{'active' if path == '/rates' else ''}">Bank Rates &amp; Alerts</a>
+        <a href="/privacy" data-i18n="nav_privacy" class="{'active' if path == '/privacy' else ''}">Privacy</a>
+        <a href="/terms" data-i18n="nav_terms" class="{'active' if path == '/terms' else ''}">Terms</a>
       </nav>
+      <div class="lang-switch" role="group" aria-label="Language selector">
+        <button type="button" class="lang-btn active" data-lang="en">English</button>
+        <button type="button" class="lang-btn" data-lang="hi">हिन्दी</button>
+        <button type="button" class="lang-btn" data-lang="kn">ಕನ್ನಡ</button>
+      </div>
     </div>
   </header>
 
@@ -120,7 +125,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
 
   <!-- Sticky Mobile CTA -->
   <div class="sticky-mobile-cta" role="region" aria-label="Quick mobile planner action">
-    <a href="/#planner-workspace" class="btn btn-primary btn-block">Plan My FD / RD Strategy</a>
+    <a href="/#planner-workspace" data-i18n="sticky_cta" class="btn btn-primary btn-block">Create My FD / RD Plan</a>
   </div>
 
   <!-- DPDP Cookie & Analytics Consent Banner -->
@@ -137,6 +142,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
     </div>
   </div>
 
+  <script src="/static/i18n.js" defer></script>
   <script src="/static/app.js" defer></script>
 </body>
 </html>"""
@@ -146,24 +152,67 @@ def render_home_page(csrf_token: str) -> str:
     body = """
     <section class="hero">
       <div class="hero-copy">
-        <span class="pill">India-First • ₹5L DICGC Guardrails • Section 194A TDS Aware</span>
-        <h1>Turn Your Savings Into an Intelligent FD &amp; RD Strategy</h1>
-        <p class="lead">
-          Compare PSU, Private &amp; Small Finance Bank rates, optimize lump sums for constant monthly income,
-          or plan annual salary increments across recurring <strong>Travel</strong> &amp; <strong>Jewellery</strong> goals.
+        <span class="pill" data-i18n="hero_pill">India-First • ₹5L DICGC Insured Cap • Section 194A TDS Aware</span>
+        <h1 data-i18n="hero_title">Turn Your Savings Into a Clear, Step-by-Step FD &amp; RD Plan</h1>
+        <p class="lead" data-i18n="hero_lead">
+          Pick your trusted banks (optional), optimize a lump sum for steady monthly income, or plan annual salary increments for recurring Travel &amp; Jewellery goals — explained in plain language.
         </p>
         <div class="hero-cta-row">
-          <a href="#planner-workspace" class="btn btn-primary btn-lg">Build My FD / RD Strategy</a>
-          <a href="/rates" class="btn btn-secondary btn-lg">Check Bank Rates &amp; Alerts</a>
+          <a href="#planner-workspace" data-i18n="hero_cta_primary" class="btn btn-primary btn-lg">Create My Step-by-Step Plan</a>
+          <a href="/rates" data-i18n="hero_cta_secondary" class="btn btn-secondary btn-lg">Explore Bank Interest Rates</a>
         </div>
         <div class="hero-metrics">
-          <div class="metric-chip"><strong>Quarterly Compounding</strong><span>Indian Bank Standard</span></div>
-          <div class="metric-chip"><strong>₹50k / ₹1L TDS</strong><span>Sec 194A Thresholds</span></div>
-          <div class="metric-chip"><strong>Adaptive AI</strong><span>Learns From Feedback</span></div>
+          <div class="metric-chip"><strong data-i18n="chip_compound_t">Quarterly Compounding</strong><span data-i18n="chip_compound_s">Indian Bank Standard</span></div>
+          <div class="metric-chip"><strong data-i18n="chip_tds_t">₹50k / ₹1L TDS Rules</strong><span data-i18n="chip_tds_s">Sec 194A + Form 15G/15H</span></div>
+          <div class="metric-chip"><strong data-i18n="chip_ai_t">Plain-English Steps</strong><span data-i18n="chip_ai_s">Learns From Feedback</span></div>
         </div>
       </div>
       <div class="hero-visual">
         <img src="/og-image.png" alt="VaultStep visual preview showing ascending FD and RD step-up returns" class="hero-card-img" width="600" height="315" />
+      </div>
+    </section>
+
+    <!-- Collapsible 30-Second Guide (does not crowd the planner) -->
+    <details class="guide-toggle">
+      <summary data-i18n="guide_toggle_summary">New to Indian FD &amp; RD rules? Tap for a 30-second plain-English guide ▾</summary>
+      <div class="guide-grid">
+        <div class="guide-card">
+          <strong data-i18n="g1_t">1. ₹5 Lakh DICGC Safety Cap</strong>
+          <p data-i18n="g1_b">RBI's DICGC insures up to ₹5,00,000 (principal + interest) per bank. VaultStep automatically splits larger amounts across banks.</p>
+        </div>
+        <div class="guide-card">
+          <strong data-i18n="g2_t">2. Monthly Income vs. Growth</strong>
+          <p data-i18n="g2_b">Non-cumulative FDs pay monthly income directly to your bank account; cumulative FDs compound quarterly to grow your lump sum.</p>
+        </div>
+        <div class="guide-card">
+          <strong data-i18n="g3_t">3. Section 194A TDS Limits</strong>
+          <p data-i18n="g3_b">Banks deduct 10% TDS if annual interest exceeds ₹50,000 (₹1,00,000 for Senior Citizens 60+). Eligible savers can submit Form 15G/15H.</p>
+        </div>
+        <div class="guide-card">
+          <strong data-i18n="g4_t">4. Split-RD Emergency Trick</strong>
+          <p data-i18n="g4_b">Instead of one big RD for Jewellery or Travel, splitting into two smaller RDs lets you break only one in an emergency.</p>
+        </div>
+      </div>
+    </details>
+
+    <!-- 1-Click Starter Goal Cards -->
+    <section class="starter-section" aria-label="Quick start scenarios">
+      <div class="starter-grid">
+        <button type="button" class="starter-card chip-trigger" data-preset="lump">
+          <span class="starter-badge">Lump Sum</span>
+          <strong data-i18n="sc1_t">Earn Monthly Income from ₹10L</strong>
+          <span class="muted" data-i18n="sc1_s">Safe multi-bank FD split + liquidity ladder</span>
+        </button>
+        <button type="button" class="starter-card chip-trigger" data-preset="goals">
+          <span class="starter-badge">Monthly + Step-Up</span>
+          <strong data-i18n="sc2_t">Save Monthly for Travel &amp; Jewellery</strong>
+          <span class="muted" data-i18n="sc2_s">₹35k/mo + 10% raise → 1Y Travel &amp; 3Y Jewellery</span>
+        </button>
+        <button type="button" class="starter-card chip-trigger" data-preset="senior">
+          <span class="starter-badge">Senior 60+</span>
+          <strong data-i18n="sc3_t">Safe PSU Monthly Income (₹15L)</strong>
+          <span class="muted" data-i18n="sc3_s">+0.50% senior rate &amp; ₹1L TDS protection</span>
+        </button>
       </div>
     </section>
 
@@ -172,156 +221,209 @@ def render_home_page(csrf_token: str) -> str:
     <section id="planner-workspace" class="planner-grid">
       <div class="card">
         <div class="card-header">
-          <h2>1. Describe Your Goal or Configure Inputs</h2>
-          <button id="btn-reset-session" type="button" class="btn-link" title="Clear session history and learned preferences">Reset Session Data</button>
+          <h2 data-i18n="sec1_title">1. Tell Us Your Goal or Choose Inputs</h2>
+          <button id="btn-reset-session" type="button" class="btn-link" data-i18n="btn_reset" title="Clear session history and learned preferences">Reset Session Data</button>
         </div>
 
         <!-- Natural Language AI Prompt -->
         <form id="nl-form" class="nl-box" novalidate>
-          <label for="nl-prompt">Ask in plain English (AI parses amounts, goals &amp; cadence):</label>
+          <label for="nl-prompt" data-i18n="nl_label">Ask in plain language (we automatically extract amounts, goals &amp; timelines):</label>
           <div class="nl-row">
             <input id="nl-prompt" name="prompt" type="text" maxlength="350"
+              data-i18n-placeholder="nl_placeholder"
               placeholder="e.g. I have 10 lakh and need constant monthly income" />
-            <button id="btn-nl-submit" type="submit" class="btn btn-primary">Auto-Plan</button>
+            <button id="btn-nl-submit" type="submit" class="btn btn-primary" data-i18n="btn_auto_plan">Build Plan Automatically</button>
           </div>
           <div id="nl-error" class="field-error" role="alert"></div>
           <div class="preset-chips">
-            <span class="muted">Try scenarios:</span>
-            <button type="button" class="chip" data-preset="lump">₹10L Lump Sum + Monthly Income</button>
-            <button type="button" class="chip" data-preset="goals">₹35k/mo + 10% Increment (Travel 1Y + Jewellery 3Y)</button>
-            <button type="button" class="chip" data-preset="senior">Senior Citizen ₹15L Safe PSU Income</button>
+            <span class="muted" data-i18n="try_scenarios">Quick examples:</span>
+            <button type="button" class="chip" data-preset="lump" data-i18n="preset_lump">₹10L Lump Sum + Monthly Income</button>
+            <button type="button" class="chip" data-preset="goals" data-i18n="preset_goals">₹35k/mo + 10% Increment (Travel 1Y + Jewellery 3Y)</button>
+            <button type="button" class="chip" data-preset="senior" data-i18n="preset_senior">Senior Citizen ₹15L Safe PSU Income</button>
           </div>
         </form>
 
         <!-- Mode Switcher Tabs -->
         <div class="tabs" role="tablist" aria-label="Planning mode">
-          <button id="tab-lump" type="button" role="tab" aria-selected="true" class="tab active" data-mode="lump_sum">
-            Mode A: Lump-Sum Income &amp; Ladder
+          <button id="tab-lump" type="button" role="tab" aria-selected="true" class="tab active" data-mode="lump_sum" data-i18n="tab_lump">
+            Lump-Sum Income &amp; Safety Ladder
           </button>
-          <button id="tab-goals" type="button" role="tab" aria-selected="false" class="tab" data-mode="monthly_goals">
-            Mode B: Monthly Increment &amp; Goals
+          <button id="tab-goals" type="button" role="tab" aria-selected="false" class="tab" data-mode="monthly_goals" data-i18n="tab_goals">
+            Monthly Savings + Increment Goals
           </button>
         </div>
 
         <!-- Mode A Form -->
         <form id="lump-form" class="mode-form" novalidate>
+          <div class="form-field">
+            <label for="corpus_inr" data-i18n="lbl_corpus">Total Lump-Sum Amount to Invest (₹)</label>
+            <input id="corpus_inr" name="corpus_inr" type="number" min="5000" max="100000000" step="1000" value="1000000" required />
+            <div class="amt-row">
+              <small class="hint" id="corpus_hint">₹10,00,000 (10.00 Lakhs)</small>
+              <div class="amt-chips">
+                <button type="button" class="chip amt-chip" data-target="corpus_inr" data-val="200000">₹2L</button>
+                <button type="button" class="chip amt-chip" data-target="corpus_inr" data-val="500000">₹5L</button>
+                <button type="button" class="chip amt-chip" data-target="corpus_inr" data-val="1000000">₹10L</button>
+                <button type="button" class="chip amt-chip" data-target="corpus_inr" data-val="2500000">₹25L</button>
+              </div>
+            </div>
+            <span class="field-error" data-err="corpus_inr"></span>
+          </div>
           <div class="form-grid">
             <div class="form-field">
-              <label for="corpus_inr">Investment Corpus (₹)</label>
-              <input id="corpus_inr" name="corpus_inr" type="number" min="5000" max="100000000" step="1000" value="1000000" required />
-              <small class="hint" id="corpus_hint">₹10,00,000</small>
-              <span class="field-error" data-err="corpus_inr"></span>
-            </div>
-            <div class="form-field">
-              <label for="expected_monthly_income_inr">Expected Monthly Income (₹, 0 = Growth)</label>
+              <label for="expected_monthly_income_inr" data-i18n="lbl_expected_income">Monthly Income Needed (₹, 0 = Pure Growth)</label>
               <input id="expected_monthly_income_inr" name="expected_monthly_income_inr" type="number" min="0" max="10000000" step="500" value="5500" />
               <span class="field-error" data-err="expected_monthly_income_inr"></span>
             </div>
             <div class="form-field">
-              <label for="horizon_months">Horizon (Months)</label>
+              <label for="horizon_months" data-i18n="lbl_horizon">Investment Horizon (Months)</label>
               <input id="horizon_months" name="horizon_months" type="number" min="6" max="120" value="36" required />
               <span class="field-error" data-err="horizon_months"></span>
             </div>
-            <div class="form-field">
-              <label for="lump_tax_slab">Income Tax Slab</label>
-              <select id="lump_tax_slab" name="tax_slab_pct">
-                <option value="0">0% (Exempt / Nil Tax)</option>
-                <option value="5">5%</option>
-                <option value="10">10%</option>
-                <option value="15">15%</option>
-                <option value="20" selected>20%</option>
-                <option value="30">30%</option>
-              </select>
-            </div>
-            <div class="form-field">
-              <label for="lump_policy">RBI Monetary Policy Outlook</label>
-              <select id="lump_policy" name="policy_stance">
-                <option value="RATE_CUT_EXPECTED" selected>Rate-Cut Expected (Lock Longer Tenures)</option>
-                <option value="HOLD_NEUTRAL">Neutral / Hold (Capture 400D–444D Specials)</option>
-                <option value="RATE_HIKE_EXPECTED">Rate-Hike Expected (Stay Short &amp; Liquid)</option>
-              </select>
-            </div>
-            <div class="form-field checkboxes">
-              <label><input type="checkbox" name="senior_citizen" id="lump_senior" /> Senior Citizen (60+ yrs: +0.50% &amp; ₹1L TDS limit)</label>
-              <label><input type="checkbox" name="reinvest_interest" id="lump_reinvest" checked /> Sweep spare monthly interest into an RD</label>
-            </div>
           </div>
-          <div class="tier-group">
-            <span class="tier-label">Allowed Bank Tiers:</span>
-            <label><input type="checkbox" name="lump_tiers" value="PSU" checked /> PSU (SBI, BoB)</label>
-            <label><input type="checkbox" name="lump_tiers" value="PRIVATE" checked /> Private (HDFC, ICICI)</label>
-            <label><input type="checkbox" name="lump_tiers" value="SFB" checked /> Small Finance Banks (≤₹5L DICGC)</label>
-          </div>
+
+          <details class="adv-settings">
+            <summary data-i18n="adv_summary">Optional: Choose Specific Banks, Tax Bracket, Senior Citizen &amp; RBI Outlook ▾</summary>
+            <div class="adv-body">
+              <div class="form-grid">
+                <div class="form-field">
+                  <label for="lump_tax_slab" data-i18n="lbl_tax_slab">Your Tax Bracket</label>
+                  <select id="lump_tax_slab" name="tax_slab_pct">
+                    <option value="0">0% (Exempt / Nil Tax)</option>
+                    <option value="5">5%</option>
+                    <option value="10">10%</option>
+                    <option value="15">15%</option>
+                    <option value="20" selected>20%</option>
+                    <option value="30">30%</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="lump_policy" data-i18n="lbl_policy">Expected Interest Rate Trend (RBI)</label>
+                  <select id="lump_policy" name="policy_stance">
+                    <option value="RATE_CUT_EXPECTED" selected>Rate-Cut Expected (Lock Longer Tenures)</option>
+                    <option value="HOLD_NEUTRAL">Neutral / Hold (Capture 400D–444D Specials)</option>
+                    <option value="RATE_HIKE_EXPECTED">Rate-Hike Expected (Stay Short &amp; Liquid)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-field checkboxes">
+                <label><input type="checkbox" name="senior_citizen" id="lump_senior" /> <span data-i18n="lbl_senior">Senior Citizen (Age 60+: +0.50% extra rate &amp; ₹1L TDS limit)</span></label>
+                <label><input type="checkbox" name="reinvest_interest" id="lump_reinvest" checked /> <span data-i18n="lbl_reinvest">Auto-sweep spare monthly interest into a Recurring Deposit (RD)</span></label>
+              </div>
+              <div class="tier-group">
+                <span class="tier-label" data-i18n="lbl_tiers">Allowed Bank Types:</span>
+                <label><input type="checkbox" name="lump_tiers" value="PSU" checked /> PSU (SBI, BoB)</label>
+                <label><input type="checkbox" name="lump_tiers" value="PRIVATE" checked /> Private (HDFC, ICICI)</label>
+                <label><input type="checkbox" name="lump_tiers" value="SFB" checked /> Small Finance Banks (≤₹5L DICGC)</label>
+              </div>
+              <div class="bank-picker">
+                <span class="tier-label" data-i18n="lbl_banks_opt">Optional: Prefer Specific Banks / Institutions (leave unchecked for best rates across allowed tiers):</span>
+                <div class="bank-chips">
+                  <label class="bank-chip"><input type="checkbox" name="lump_banks" value="sbi" /> SBI</label>
+                  <label class="bank-chip"><input type="checkbox" name="lump_banks" value="bob" /> Bank of Baroda</label>
+                  <label class="bank-chip"><input type="checkbox" name="lump_banks" value="hdfc" /> HDFC Bank</label>
+                  <label class="bank-chip"><input type="checkbox" name="lump_banks" value="icici" /> ICICI Bank</label>
+                  <label class="bank-chip"><input type="checkbox" name="lump_banks" value="ujjivan" /> Ujjivan SFB</label>
+                  <label class="bank-chip"><input type="checkbox" name="lump_banks" value="equitas" /> Equitas SFB</label>
+                </div>
+              </div>
+            </div>
+          </details>
           <span class="field-error" data-err="allowed_bank_tiers"></span>
           <div id="lump-form-error" class="form-alert hidden" role="alert"></div>
-          <button id="btn-lump-submit" type="submit" class="btn btn-primary btn-block">Calculate Lump-Sum Strategy</button>
+          <button id="btn-lump-submit" type="submit" class="btn btn-primary btn-block" data-i18n="btn_calc_lump">Show My Lump-Sum Step-by-Step Plan</button>
         </form>
 
         <!-- Mode B Form -->
         <form id="goals-form" class="mode-form hidden" novalidate>
           <div class="form-grid">
             <div class="form-field">
-              <label for="monthly_savings_inr">Monthly Savings Capacity (₹)</label>
+              <label for="monthly_savings_inr" data-i18n="lbl_monthly_savings">How Much Can You Save Per Month Today? (₹)</label>
               <input id="monthly_savings_inr" name="monthly_savings_inr" type="number" min="500" max="10000000" step="500" value="35000" required />
+              <div class="amt-chips">
+                <button type="button" class="chip amt-chip" data-target="monthly_savings_inr" data-val="15000">₹15k</button>
+                <button type="button" class="chip amt-chip" data-target="monthly_savings_inr" data-val="35000">₹35k</button>
+                <button type="button" class="chip amt-chip" data-target="monthly_savings_inr" data-val="50000">₹50k</button>
+                <button type="button" class="chip amt-chip" data-target="monthly_savings_inr" data-val="75000">₹75k</button>
+              </div>
               <span class="field-error" data-err="monthly_savings_inr"></span>
             </div>
             <div class="form-field">
-              <label for="annual_step_up_pct">Annual Increment / Step-Up (%)</label>
+              <label for="annual_step_up_pct" data-i18n="lbl_step_up">Expected Annual Salary / Savings Increment (%)</label>
               <input id="annual_step_up_pct" name="annual_step_up_pct" type="number" min="0" max="50" step="1" value="10" required />
               <span class="field-error" data-err="annual_step_up_pct"></span>
-            </div>
-            <div class="form-field">
-              <label for="goals_tax_slab">Income Tax Slab</label>
-              <select id="goals_tax_slab" name="tax_slab_pct">
-                <option value="0">0%</option>
-                <option value="5">5%</option>
-                <option value="10">10%</option>
-                <option value="15">15%</option>
-                <option value="20" selected>20%</option>
-                <option value="30">30%</option>
-              </select>
-            </div>
-            <div class="form-field">
-              <label for="goals_policy">RBI Monetary Policy Outlook</label>
-              <select id="goals_policy" name="policy_stance">
-                <option value="RATE_CUT_EXPECTED" selected>Rate-Cut Expected</option>
-                <option value="HOLD_NEUTRAL">Neutral / Hold</option>
-                <option value="RATE_HIKE_EXPECTED">Rate-Hike Expected</option>
-              </select>
             </div>
           </div>
 
           <div class="goals-list-header">
-            <h3>Recurring Goals (Travel, Jewellery, Gadgets, Education)</h3>
-            <button id="btn-add-goal" type="button" class="btn btn-secondary btn-sm">+ Add Goal</button>
+            <h3 data-i18n="goals_header">Your Recurring Life Goals (Travel, Jewellery, Gadgets, Education)</h3>
+            <button id="btn-add-goal" type="button" class="btn btn-secondary btn-sm" data-i18n="btn_add_goal">+ Add Another Goal</button>
           </div>
           <div id="goals-rows"></div>
           <span class="field-error" data-err="goals"></span>
 
-          <div class="form-field checkboxes">
-            <label><input type="checkbox" id="goals_inflation" checked /> Adjust future goal targets for inflation (Travel/Gold)</label>
-            <label><input type="checkbox" id="goals_senior" /> Senior Citizen (60+)</label>
-          </div>
-          <div class="tier-group">
-            <span class="tier-label">Allowed Bank Tiers:</span>
-            <label><input type="checkbox" name="goals_tiers" value="PSU" checked /> PSU</label>
-            <label><input type="checkbox" name="goals_tiers" value="PRIVATE" checked /> Private</label>
-            <label><input type="checkbox" name="goals_tiers" value="SFB" checked /> SFB</label>
-          </div>
+          <details class="adv-settings">
+            <summary data-i18n="adv_summary">Optional: Choose Specific Banks, Tax Bracket, Senior Citizen &amp; RBI Outlook ▾</summary>
+            <div class="adv-body">
+              <div class="form-grid">
+                <div class="form-field">
+                  <label for="goals_tax_slab" data-i18n="lbl_tax_slab">Your Tax Bracket</label>
+                  <select id="goals_tax_slab" name="tax_slab_pct">
+                    <option value="0">0%</option>
+                    <option value="5">5%</option>
+                    <option value="10">10%</option>
+                    <option value="15">15%</option>
+                    <option value="20" selected>20%</option>
+                    <option value="30">30%</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="goals_policy" data-i18n="lbl_policy">Expected Interest Rate Trend (RBI)</label>
+                  <select id="goals_policy" name="policy_stance">
+                    <option value="RATE_CUT_EXPECTED" selected>Rate-Cut Expected</option>
+                    <option value="HOLD_NEUTRAL">Neutral / Hold</option>
+                    <option value="RATE_HIKE_EXPECTED">Rate-Hike Expected</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-field checkboxes">
+                <label><input type="checkbox" id="goals_inflation" checked /> <span data-i18n="lbl_inflation">Adjust future goal cost for inflation (recommended for Gold &amp; Travel)</span></label>
+                <label><input type="checkbox" id="goals_senior" /> <span data-i18n="lbl_senior">Senior Citizen (Age 60+: +0.50% extra rate &amp; ₹1L TDS limit)</span></label>
+              </div>
+              <div class="tier-group">
+                <span class="tier-label" data-i18n="lbl_tiers">Allowed Bank Types:</span>
+                <label><input type="checkbox" name="goals_tiers" value="PSU" checked /> PSU</label>
+                <label><input type="checkbox" name="goals_tiers" value="PRIVATE" checked /> Private</label>
+                <label><input type="checkbox" name="goals_tiers" value="SFB" checked /> SFB</label>
+              </div>
+              <div class="bank-picker">
+                <span class="tier-label" data-i18n="lbl_banks_opt">Optional: Prefer Specific Banks / Institutions (leave unchecked for best rates across allowed tiers):</span>
+                <div class="bank-chips">
+                  <label class="bank-chip"><input type="checkbox" name="goals_banks" value="sbi" /> SBI</label>
+                  <label class="bank-chip"><input type="checkbox" name="goals_banks" value="bob" /> Bank of Baroda</label>
+                  <label class="bank-chip"><input type="checkbox" name="goals_banks" value="hdfc" /> HDFC Bank</label>
+                  <label class="bank-chip"><input type="checkbox" name="goals_banks" value="icici" /> ICICI Bank</label>
+                  <label class="bank-chip"><input type="checkbox" name="goals_banks" value="ujjivan" /> Ujjivan SFB</label>
+                  <label class="bank-chip"><input type="checkbox" name="goals_banks" value="equitas" /> Equitas SFB</label>
+                </div>
+              </div>
+            </div>
+          </details>
           <div id="goals-form-error" class="form-alert hidden" role="alert"></div>
-          <button id="btn-goals-submit" type="submit" class="btn btn-primary btn-block">Calculate Increment &amp; Goal Plan</button>
+          <button id="btn-goals-submit" type="submit" class="btn btn-primary btn-block" data-i18n="btn_calc_goals">Show My Increment &amp; Goal Plan</button>
         </form>
       </div>
 
       <!-- Results & Intelligence Column -->
       <div class="card results-card">
         <div class="card-header">
-          <h2>2. Strategy Output &amp; Adaptive Intelligence</h2>
+          <h2 data-i18n="sec2_title">2. Your Personalized Strategy &amp; Execution Playbook</h2>
           <span id="loading-pill" class="loading-pill hidden">Computing exact ₹ math...</span>
         </div>
 
         <div id="results-empty" class="empty-state">
-          <p>Submit a scenario or click a preset chip on the left to generate your personalized FD/RD ladder, post-tax projections, DICGC safety check, and policy guidance.</p>
+          <p data-i18n="empty_state">Choose a quick-start card above or enter your numbers on the left to see exact deposit splits, post-tax monthly cashflows, and expandable step-by-step booking instructions.</p>
+          <button type="button" class="btn btn-secondary btn-sm chip-trigger" data-preset="lump" data-i18n="btn_try_sample">Try Sample ₹10 Lakh Plan</button>
         </div>
 
         <div id="results-content" class="hidden" aria-live="polite"></div>
@@ -331,17 +433,17 @@ def render_home_page(csrf_token: str) -> str:
     <!-- Learned Preferences, Rate Alert Quick Form & Session History -->
     <section class="lower-grid">
       <div class="card">
-        <h2>Your Adaptive Profile &amp; Session History</h2>
+        <h2 data-i18n="sec3_title">Your Adaptive Profile &amp; Recent Searches</h2>
         <div id="learned-profile-box" class="info-box">Loading session preferences...</div>
-        <h3>Recent Searches &amp; Strategies in This Session</h3>
+        <h3 data-i18n="sec3_history">Saved Plans in This Session</h3>
         <ul id="session-history-list" class="history-list">
           <li class="muted">No saved requests yet in this session.</li>
         </ul>
       </div>
 
       <div class="card">
-        <h2>Set Interest Rate Change Alert</h2>
-        <p class="muted">Get notified in-app whenever your chosen bank revises FD rates above or below your target.</p>
+        <h2 data-i18n="sec4_title">Get Notified When Bank Rates Change</h2>
+        <p class="muted" data-i18n="sec4_desc">Set a target interest rate. We alert you here whenever your selected bank moves above or below it.</p>
         <form id="quick-alert-form" class="alert-form" novalidate>
           <div class="form-field">
             <label for="alert_bank_id">Bank</label>
@@ -368,7 +470,7 @@ def render_home_page(csrf_token: str) -> str:
             </div>
           </div>
           <div id="alert-form-error" class="field-error" role="alert"></div>
-          <button id="btn-alert-submit" type="submit" class="btn btn-secondary btn-block">Create Rate Alert</button>
+          <button id="btn-alert-submit" type="submit" class="btn btn-secondary btn-block" data-i18n="btn_create_alert">Save Rate Alert</button>
         </form>
         <div id="active-alerts-box" class="alerts-list"></div>
       </div>
