@@ -1,0 +1,576 @@
+/* VaultStep Frontend Logic — CSP-safe, zero inline handlers, Indian INR formatting */
+(function () {
+  "use strict";
+
+  const csrfMeta = document.querySelector('meta[name="csrf-token"]');
+  const csrfToken = csrfMeta ? csrfMeta.getAttribute("content") : "";
+  const pagePath = document.body.getAttribute("data-page") || "/";
+
+  function esc(val) {
+    return String(val == null ? "" : val)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function formatINR(num) {
+    const n = Math.round(Number(num) || 0);
+    return (n < 0 ? "-₹" : "₹") + Math.abs(n).toLocaleString("en-IN");
+  }
+
+  async function apiFetch(url, options = {}) {
+    const headers = Object.assign(
+      { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+      options.headers || {}
+    );
+    const resp = await fetch(url, Object.assign({}, options, { headers }));
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const err = new Error(data.error || "Request failed");
+      err.fieldErrors = data.field_errors || {};
+      err.status = resp.status;
+      throw err;
+    }
+    return data;
+  }
+
+  function trackEvent(eventName, meta = {}) {
+    if (localStorage.getItem("dl_analytics_consent") !== "yes") return;
+    apiFetch("/api/analytics", {
+      method: "POST",
+      body: JSON.stringify({ event_name: eventName, page_path: pagePath, meta }),
+    }).catch(() => {});
+  }
+
+  // Cookie Consent Banner
+  const cookieBanner = document.getElementById("cookie-banner");
+  const consentStored = localStorage.getItem("dl_analytics_consent");
+  if (cookieBanner && !consentStored) {
+    cookieBanner.classList.remove("hidden");
+  }
+  const btnCookieAccept = document.getElementById("btn-cookie-accept");
+  const btnCookieEssential = document.getElementById("btn-cookie-essential");
+  if (btnCookieAccept) {
+    btnCookieAccept.addEventListener("click", async () => {
+      localStorage.setItem("dl_analytics_consent", "yes");
+      cookieBanner.classList.add("hidden");
+      await apiFetch("/api/consent", { method: "POST", body: JSON.stringify({ consent_analytics: true }) }).catch(() => {});
+      trackEvent("page_view_consent");
+    });
+  }
+  if (btnCookieEssential) {
+    btnCookieEssential.addEventListener("click", async () => {
+      localStorage.setItem("dl_analytics_consent", "no");
+      cookieBanner.classList.add("hidden");
+      await apiFetch("/api/consent", { method: "POST", body: JSON.stringify({ consent_analytics: false }) }).catch(() => {});
+    });
+  }
+
+  // ======================== RATES PAGE LOGIC ========================
+  const ratesTable = document.getElementById("rates-table");
+  if (ratesTable) {
+    const tierFilter = document.getElementById("tier-filter");
+    const simForm = document.getElementById("simulate-rate-form");
+    const simStatus = document.getElementById("sim-status");
+
+    async function loadRates(tier = "") {
+      const query = tier ? `?tier=${encodeURIComponent(tier)}` : "";
+      const data = await apiFetch(`/api/rates${query}`, { method: "GET" });
+      const tbody = ratesTable.querySelector("tbody");
+      tbody.innerHTML = data.rates
+        .map(
+          (r) => `<tr>
+            <td><strong>${esc(r.bank_name)}</strong></td>
+            <td>${esc(r.tier)}</td>
+            <td>${esc(r.tenure_label)}${r.is_special_tenure ? ' <span class="pill">Special</span>' : ""}</td>
+            <td>${Number(r.fd_rate).toFixed(2)}%</td>
+            <td>${Number(r.senior_fd_rate).toFixed(2)}%</td>
+            <td>${Number(r.rd_rate).toFixed(2)}%</td>
+            <td>${Number(r.senior_rd_rate).toFixed(2)}%</td>
+          </tr>`
+        )
+        .join("");
+    }
+
+    loadRates();
+    if (tierFilter) {
+      tierFilter.addEventListener("change", () => loadRates(tierFilter.value));
+    }
+    if (simForm) {
+      simForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const bankId = document.getElementById("sim-bank").value;
+        const deltaBps = Number(document.getElementById("sim-delta").value);
+        const res = await apiFetch("/api/rates/simulate", {
+          method: "POST",
+          body: JSON.stringify({ bank_id: bankId, delta_bps: deltaBps }),
+        });
+        const s = res.simulation;
+        simStatus.classList.remove("hidden");
+        simStatus.innerHTML = `<strong>Market Update Applied:</strong> ${esc(s.bank_name)} adjusted by ${s.delta_bps > 0 ? "+" : ""}${s.delta_bps} bps (peak FD now ${Number(s.new_peak_fd_rate).toFixed(2)}%). <strong>${s.alerts_triggered}</strong> session alert(s) triggered.`;
+        await loadRates(tierFilter ? tierFilter.value : "");
+      });
+    }
+    return;
+  }
+
+  // ======================== HOME PLANNER LOGIC ========================
+  const lumpForm = document.getElementById("lump-form");
+  const goalsForm = document.getElementById("goals-form");
+  if (!lumpForm || !goalsForm) return;
+
+  const loadingPill = document.getElementById("loading-pill");
+  const resultsEmpty = document.getElementById("results-empty");
+  const resultsContent = document.getElementById("results-content");
+  const corpusInput = document.getElementById("corpus_inr");
+  const corpusHint = document.getElementById("corpus_hint");
+
+  if (corpusInput && corpusHint) {
+    corpusInput.addEventListener("input", () => {
+      corpusHint.textContent = formatINR(corpusInput.value);
+    });
+  }
+
+  // Mode Tabs
+  const tabLump = document.getElementById("tab-lump");
+  const tabGoals = document.getElementById("tab-goals");
+  function switchMode(mode) {
+    if (mode === "monthly_goals") {
+      tabLump.classList.remove("active");
+      tabGoals.classList.add("active");
+      tabLump.setAttribute("aria-selected", "false");
+      tabGoals.setAttribute("aria-selected", "true");
+      lumpForm.classList.add("hidden");
+      goalsForm.classList.remove("hidden");
+    } else {
+      tabGoals.classList.remove("active");
+      tabLump.classList.add("active");
+      tabGoals.setAttribute("aria-selected", "false");
+      tabLump.setAttribute("aria-selected", "true");
+      goalsForm.classList.add("hidden");
+      lumpForm.classList.remove("hidden");
+    }
+  }
+  tabLump.addEventListener("click", () => switchMode("lump_sum"));
+  tabGoals.addEventListener("click", () => switchMode("monthly_goals"));
+
+  // Dynamic Goal Rows for Mode B
+  const goalsRowsEl = document.getElementById("goals-rows");
+  function addGoalRow(name = "", target = 100000, cadence = 1, inflation = 6.5) {
+    const row = document.createElement("div");
+    row.className = "goal-row";
+    row.innerHTML = `
+      <div><label>Goal Name</label><input type="text" class="g-name" maxlength="60" value="${esc(name)}" required /></div>
+      <div><label>Today's Cost (₹)</label><input type="number" class="g-target" min="5000" max="50000000" step="1000" value="${esc(target)}" required /></div>
+      <div><label>Every (Yrs)</label><input type="number" class="g-cadence" min="1" max="10" value="${esc(cadence)}" required /></div>
+      <div><label>Inflation %</label><input type="number" class="g-inf" min="0" max="20" step="0.5" value="${esc(inflation)}" required /></div>
+      <button type="button" class="btn btn-secondary btn-sm g-remove" aria-label="Remove goal">✕</button>
+    `;
+    row.querySelector(".g-remove").addEventListener("click", () => {
+      if (goalsRowsEl.children.length > 1) row.remove();
+    });
+    goalsRowsEl.appendChild(row);
+  }
+  addGoalRow("Annual Travel & Holidays", 120000, 1, 6.5);
+  addGoalRow("Jewellery Milestone", 500000, 3, 8.5);
+  document.getElementById("btn-add-goal").addEventListener("click", () => {
+    if (goalsRowsEl.children.length < 8) addGoalRow("Custom Goal", 150000, 2, 6.0);
+  });
+
+  function clearFormErrors(form) {
+    form.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
+    const alertBox = form.querySelector(".form-alert");
+    if (alertBox) {
+      alertBox.classList.add("hidden");
+      alertBox.textContent = "";
+    }
+  }
+
+  function showFormErrors(form, err) {
+    const alertBox = form.querySelector(".form-alert");
+    if (alertBox) {
+      alertBox.textContent = err.message || "Please check your inputs.";
+      alertBox.classList.remove("hidden");
+    }
+    if (err.fieldErrors) {
+      Object.entries(err.fieldErrors).forEach(([field, msg]) => {
+        const span = form.querySelector(`[data-err="${field}"]`);
+        if (span) span.textContent = msg;
+      });
+    }
+  }
+
+  function setLoading(isLoading) {
+    if (isLoading) loadingPill.classList.remove("hidden");
+    else loadingPill.classList.add("hidden");
+    document.getElementById("btn-lump-submit").disabled = isLoading;
+    document.getElementById("btn-goals-submit").disabled = isLoading;
+    document.getElementById("btn-nl-submit").disabled = isLoading;
+  }
+
+  function renderStrategy(strategy) {
+    resultsEmpty.classList.add("hidden");
+    resultsContent.classList.remove("hidden");
+    const narrative = strategy.narrative || { bullets: [], learned_profile_applied: "" };
+    const guard = strategy.guardrails || { dicgc_warnings: [], tds_warnings: [] };
+
+    let bodyHtml = `
+      <div class="info-box">
+        <strong>${esc(narrative.headline || "AI Strategy Rationale")}</strong><br/>
+        <span class="muted">Applied Profile: ${esc(narrative.learned_profile_applied)}</span>
+        <ul>${(narrative.bullets || []).map((b) => `<li>${esc(b)}</li>`).join("")}</ul>
+      </div>
+    `;
+
+    if (strategy.mode === "lump_sum") {
+      const s = strategy.summary;
+      const feas = strategy.feasibility;
+      bodyHtml += `
+        <div class="kpi-grid">
+          <div class="kpi"><span>Weighted Rate</span><strong>${Number(s.weighted_avg_rate_pct).toFixed(2)}% p.a.</strong></div>
+          <div class="kpi"><span>Monthly Post-Tax Income</span><strong>${formatINR(s.monthly_net_income_inr)}/mo</strong></div>
+          <div class="kpi"><span>Projected Maturity</span><strong>${formatINR(s.total_projected_maturity_inr)}</strong></div>
+        </div>
+        <div class="${feas.feasible_without_principal_drawdown ? "banner-ok" : "banner-warn"}">
+          ${esc(feas.message)}
+        </div>
+        <h3>Recommended Deposit Split</h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Slot</th><th>Bank (Tier)</th><th>Tenure &amp; Rate</th><th>Principal</th><th>Monthly Net / Maturity</th></tr></thead>
+            <tbody>
+              ${strategy.instruments
+                .map(
+                  (i) => `<tr>
+                    <td><strong>${esc(i.slot)}</strong><br/><span class="muted">${esc(i.payout_mode)}</span></td>
+                    <td>${esc(i.bank_name)} (${esc(i.tier)})</td>
+                    <td>${esc(i.tenure_label)} @ ${Number(i.rate_pct).toFixed(2)}%</td>
+                    <td>${formatINR(i.principal_inr)}</td>
+                    <td>${i.monthly_net_income_inr > 0 ? formatINR(i.monthly_net_income_inr) + "/mo" : formatINR(i.projected_maturity_inr)}</td>
+                  </tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+      if (strategy.rd_sweep) {
+        const rd = strategy.rd_sweep;
+        bodyHtml += `<div class="banner-ok"><strong>RD Sweep Suggestion:</strong> Auto-sweep ${formatINR(rd.monthly_installment_inr)}/mo into a 1Y RD at ${esc(rd.bank_name)} (${Number(rd.rate_pct).toFixed(2)}%) → ${formatINR(rd.net_maturity_inr)} net maturity.</div>`;
+      }
+    } else {
+      const s = strategy.summary;
+      const maxCap = Math.max(...strategy.yearly_projection.map((y) => y.monthly_savings_capacity_inr), 1);
+      bodyHtml += `
+        <div class="kpi-grid">
+          <div class="kpi"><span>Total Monthly Goal RDs</span><strong>${formatINR(s.total_monthly_goal_rd_inr)}/mo</strong></div>
+          <div class="kpi"><span>Year-1 Surplus / Gap</span><strong>${s.feasible_year_1 ? "+" + formatINR(s.year1_surplus_inr) : "-" + formatINR(s.year1_shortfall_inr)}</strong></div>
+          <div class="kpi"><span>5-Yr Surplus Corpus</span><strong>${formatINR(s.projected_5yr_surplus_corpus_inr)}</strong></div>
+        </div>
+        <div class="${s.feasible_year_1 ? "banner-ok" : "banner-warn"}">
+          ${s.feasible_year_1
+            ? `Year 1 is feasible! Remaining ${formatINR(s.year1_surplus_inr)}/mo sweeps into a wealth-builder RD at ${esc(strategy.surplus_sweep_bank.bank_name)} (${Number(strategy.surplus_sweep_bank.rd_rate_pct).toFixed(2)}%).`
+            : `Year-1 Shortfall of ${formatINR(s.year1_shortfall_inr)}/mo detected. ${(strategy.rescue_options || []).map(esc).join(" ")}`}
+        </div>
+        <h3>Multi-Goal RD Allocations (Inflation &amp; Post-Tax Solved)</h3>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Goal (Cadence)</th><th>Future Target</th><th>Recommended Bank</th><th>Monthly RD</th><th>Split-RD Liquidity</th></tr></thead>
+            <tbody>
+              ${strategy.goal_allocations
+                .map(
+                  (g) => `<tr>
+                    <td><strong>${esc(g.goal_name)}</strong><br/><span class="muted">Every ${g.cadence_years}Y</span></td>
+                    <td>${formatINR(g.future_target_inr)}<br/><span class="muted">Today: ${formatINR(g.today_target_inr)}</span></td>
+                    <td>${esc(g.bank_name)} (${Number(g.rd_rate_pct).toFixed(2)}%)</td>
+                    <td><strong>${formatINR(g.monthly_rd_required_inr)}/mo</strong></td>
+                    <td>${esc(g.liquidity_tip)}</td>
+                  </tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+        <h3>5-Year Increment Cashflow Trajectory</h3>
+        <div class="bar-chart">
+          ${strategy.yearly_projection
+            .map((y) => {
+              const pct = Math.round((y.monthly_savings_capacity_inr / maxCap) * 100);
+              const due = y.goals_maturing.length ? ` • Maturing: ${y.goals_maturing.join(", ")}` : "";
+              return `<div class="bar-row">
+                <span>Year ${y.year}</span>
+                <progress class="bar-progress" value="${pct}" max="100" aria-label="Year ${y.year} savings capacity"></progress>
+                <span>${formatINR(y.monthly_savings_capacity_inr)}/mo</span>
+              </div><div class="bar-sub">Surplus/Gap: ${formatINR(y.monthly_surplus_or_deficit_inr)}/mo${esc(due)}</div>`;
+            })
+            .join("")}
+        </div>
+      `;
+    }
+
+    // DICGC & Section 194A TDS Guardrails
+    const warnings = [...(guard.dicgc_warnings || []), ...(guard.tds_warnings || [])];
+    bodyHtml += `
+      <div class="${warnings.length ? "banner-warn" : "banner-ok"}">
+        <strong>RBI / DICGC &amp; Section 194A TDS Check:</strong>
+        ${warnings.length ? warnings.map((w) => `<div>• ${esc(w)}</div>`).join("") : "All bank exposures sit safely within the ₹5,00,000 DICGC insurance limit and TDS thresholds."}
+        <div class="muted policy-note">${esc(strategy.policy.tds_note)}</div>
+      </div>
+    `;
+
+    // Inline Feedback Widget
+    bodyHtml += `
+      <div class="feedback-box">
+        <strong>Was this strategy helpful? (Improves your future recommendations)</strong>
+        <div class="feedback-actions">
+          <button type="button" class="btn btn-primary btn-sm fb-quick" data-rating="helpful" data-tag="accurate">👍 Helpful</button>
+          <button type="button" class="btn btn-secondary btn-sm fb-quick" data-rating="adjust" data-tag="prefer_psu">Prefer Safer PSU Banks</button>
+          <button type="button" class="btn btn-secondary btn-sm fb-quick" data-rating="adjust" data-tag="higher_liquidity">Need More Liquidity</button>
+          <button type="button" class="btn btn-secondary btn-sm fb-quick" data-rating="adjust" data-tag="higher_yield">Want Higher Yield</button>
+        </div>
+        <div class="nl-row">
+          <input id="fb-comment" type="text" maxlength="280" placeholder="Optional note (e.g. avoid SFBs, need ₹1L liquid in 6M)..." />
+          <button id="btn-fb-submit" type="button" class="btn btn-secondary btn-sm">Send Feedback</button>
+        </div>
+        <div id="fb-status" class="muted fb-status-msg"></div>
+      </div>
+    `;
+
+    resultsContent.innerHTML = bodyHtml;
+
+    // Bind Feedback handlers
+    const fbStatus = document.getElementById("fb-status");
+    async function sendFeedback(rating, tag, goThankYou = false) {
+      const comment = (document.getElementById("fb-comment") || {}).value || "";
+      const res = await apiFetch("/api/feedback", {
+        method: "POST",
+        body: JSON.stringify({
+          strategy_id: strategy.strategy_id,
+          widget_area: "strategy_card",
+          rating,
+          reason_tag: tag,
+          comment,
+        }),
+      });
+      fbStatus.innerHTML = `<strong>AI Learned:</strong> ${esc((res.learning.learned_actions || []).join(" "))}`;
+      await refreshSessionState();
+      if (goThankYou) {
+        window.location.href = "/thank-you?reason=feedback";
+      }
+    }
+
+    resultsContent.querySelectorAll(".fb-quick").forEach((btn) => {
+      btn.addEventListener("click", () => sendFeedback(btn.dataset.rating, btn.dataset.tag, false));
+    });
+    const btnFb = document.getElementById("btn-fb-submit");
+    if (btnFb) {
+      btnFb.addEventListener("click", () => sendFeedback("adjust", "custom_note", true));
+    }
+  }
+
+  async function refreshSessionState() {
+    const data = await apiFetch("/api/session", { method: "GET" });
+    const profBox = document.getElementById("learned-profile-box");
+    const histList = document.getElementById("session-history-list");
+    const alertsBox = document.getElementById("active-alerts-box");
+    const alertStrip = document.getElementById("alert-banner-area");
+
+    if (profBox && data.preferences) {
+      profBox.innerHTML = `
+        <strong>Learned Preference Profile:</strong><br/>
+        <span>${esc(data.preferences.notes_summary)}</span><br/>
+        <span class="muted">Community feedback signals logged: ${data.global_feedback_stats.total_feedback}</span>
+      `;
+    }
+    if (histList) {
+      if (!data.history || !data.history.length) {
+        histList.innerHTML = `<li class="muted">No saved requests yet in this session.</li>`;
+      } else {
+        histList.innerHTML = data.history
+          .map((h) => {
+            const label = h.mode === "lump_sum"
+              ? `Lump Sum ${formatINR(h.input_payload.corpus_inr)}`
+              : `Monthly ${formatINR(h.input_payload.monthly_savings_inr)}/mo (${(h.input_payload.goals || []).length} goals)`;
+            return `<li><strong>${esc(label)}</strong> ${h.prompt_text ? `— "${esc(h.prompt_text)}"` : ""} <span class="muted">(${esc(h.policy_stance)})</span></li>`;
+          })
+          .join("");
+      }
+    }
+    if (alertsBox) {
+      alertsBox.innerHTML = (data.alerts || [])
+        .map(
+          (a) => `<div class="alert-item ${a.status === "TRIGGERED" ? "triggered" : ""}">
+            <strong>${esc(a.bank_name)}</strong> (${a.direction === "ABOVE_OR_EQUAL" ? "≥" : "≤"} ${Number(a.target_rate).toFixed(2)}%) —
+            <span>${esc(a.status)}</span>
+            ${a.triggered_message ? `<div>${esc(a.triggered_message)}</div>` : ""}
+          </div>`
+        )
+        .join("");
+    }
+    const triggered = (data.alerts || []).filter((a) => a.status === "TRIGGERED");
+    if (alertStrip) {
+      if (triggered.length) {
+        alertStrip.classList.remove("hidden");
+        alertStrip.innerHTML = `🔔 <strong>Rate Alert Triggered:</strong> ${triggered.map((t) => esc(t.triggered_message)).join(" | ")}`;
+      } else {
+        alertStrip.classList.add("hidden");
+      }
+    }
+  }
+
+  // Submit Mode A
+  lumpForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    clearFormErrors(lumpForm);
+    setLoading(true);
+    try {
+      const tiers = Array.from(lumpForm.querySelectorAll('input[name="lump_tiers"]:checked')).map((el) => el.value);
+      const payload = {
+        corpus_inr: Number(document.getElementById("corpus_inr").value),
+        expected_monthly_income_inr: Number(document.getElementById("expected_monthly_income_inr").value || 0),
+        horizon_months: Number(document.getElementById("horizon_months").value),
+        tax_slab_pct: Number(document.getElementById("lump_tax_slab").value),
+        policy_stance: document.getElementById("lump_policy").value,
+        senior_citizen: document.getElementById("lump_senior").checked,
+        reinvest_interest: document.getElementById("lump_reinvest").checked,
+        allowed_bank_tiers: tiers,
+      };
+      const res = await apiFetch("/api/plan/lump-sum", { method: "POST", body: JSON.stringify(payload) });
+      renderStrategy(res.strategy);
+      await refreshSessionState();
+      trackEvent("plan_lump_sum");
+    } catch (err) {
+      showFormErrors(lumpForm, err);
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  // Submit Mode B
+  goalsForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    clearFormErrors(goalsForm);
+    setLoading(true);
+    try {
+      const tiers = Array.from(goalsForm.querySelectorAll('input[name="goals_tiers"]:checked')).map((el) => el.value);
+      const goals = Array.from(goalsRowsEl.querySelectorAll(".goal-row")).map((row) => ({
+        name: row.querySelector(".g-name").value,
+        target_amount_inr: Number(row.querySelector(".g-target").value),
+        cadence_years: Number(row.querySelector(".g-cadence").value),
+        inflation_pct: Number(row.querySelector(".g-inf").value),
+      }));
+      const payload = {
+        monthly_savings_inr: Number(document.getElementById("monthly_savings_inr").value),
+        annual_step_up_pct: Number(document.getElementById("annual_step_up_pct").value),
+        tax_slab_pct: Number(document.getElementById("goals_tax_slab").value),
+        policy_stance: document.getElementById("goals_policy").value,
+        adjust_inflation: document.getElementById("goals_inflation").checked,
+        senior_citizen: document.getElementById("goals_senior").checked,
+        allowed_bank_tiers: tiers,
+        goals,
+      };
+      const res = await apiFetch("/api/plan/monthly-goals", { method: "POST", body: JSON.stringify(payload) });
+      renderStrategy(res.strategy);
+      await refreshSessionState();
+      trackEvent("plan_monthly_goals");
+    } catch (err) {
+      showFormErrors(goalsForm, err);
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  // Natural Language Submit + Presets
+  const nlForm = document.getElementById("nl-form");
+  const nlPrompt = document.getElementById("nl-prompt");
+  const nlError = document.getElementById("nl-error");
+
+  function syncFormFromParsed(mode, input) {
+    if (!input) return;
+    if (mode === "lump_sum") {
+      if (corpusInput) {
+        corpusInput.value = input.corpus_inr;
+        if (corpusHint) corpusHint.textContent = formatINR(input.corpus_inr);
+      }
+      document.getElementById("expected_monthly_income_inr").value = input.expected_monthly_income_inr || 0;
+      document.getElementById("lump_senior").checked = Boolean(input.senior_citizen);
+      document.getElementById("lump_reinvest").checked = Boolean(input.reinvest_interest);
+    } else if (mode === "monthly_goals") {
+      document.getElementById("monthly_savings_inr").value = input.monthly_savings_inr;
+      document.getElementById("annual_step_up_pct").value = input.annual_step_up_pct;
+      document.getElementById("goals_senior").checked = Boolean(input.senior_citizen);
+      if (Array.isArray(input.goals) && input.goals.length) {
+        goalsRowsEl.innerHTML = "";
+        input.goals.forEach((g) => addGoalRow(g.name, g.target_amount_inr, g.cadence_years, g.inflation_pct));
+      }
+    }
+  }
+
+  async function runNaturalPrompt(text) {
+    nlError.textContent = "";
+    setLoading(true);
+    try {
+      const res = await apiFetch("/api/plan/natural", { method: "POST", body: JSON.stringify({ prompt: text }) });
+      switchMode(res.parsed_mode);
+      syncFormFromParsed(res.parsed_mode, res.parsed_input);
+      renderStrategy(res.strategy);
+      await refreshSessionState();
+      trackEvent("plan_natural_language", { mode: res.parsed_mode });
+    } catch (err) {
+      nlError.textContent = err.message || "Enter a valid prompt.";
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  nlForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    runNaturalPrompt(nlPrompt.value);
+  });
+
+  document.querySelectorAll(".chip[data-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const p = btn.dataset.preset;
+      const samples = {
+        lump: "I have 10 lakh and need constant monthly income of 5500 with safe FDs",
+        goals: "I can save 35000 per month with 10% increment to buy jewellery every 3 years worth 5 lakh and travel every 1 year budget 1.2 lakh",
+        senior: "Senior citizen with 15 lakh looking for regular monthly income in PSU banks",
+      };
+      nlPrompt.value = samples[p] || samples.lump;
+      runNaturalPrompt(nlPrompt.value);
+    });
+  });
+
+  // Quick Rate Alert
+  const alertForm = document.getElementById("quick-alert-form");
+  const alertErr = document.getElementById("alert-form-error");
+  alertForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    alertErr.textContent = "";
+    try {
+      await apiFetch("/api/alerts", {
+        method: "POST",
+        body: JSON.stringify({
+          bank_id: document.getElementById("alert_bank_id").value,
+          direction: document.getElementById("alert_direction").value,
+          target_rate: Number(document.getElementById("alert_target_rate").value),
+        }),
+      });
+      window.location.href = "/thank-you?reason=alert";
+    } catch (err) {
+      alertErr.textContent = err.message || "Invalid alert parameters.";
+    }
+  });
+
+  // Reset Session (DPDP)
+  document.getElementById("btn-reset-session").addEventListener("click", async () => {
+    await apiFetch("/api/session/reset", { method: "POST", body: "{}" });
+    resultsContent.classList.add("hidden");
+    resultsEmpty.classList.remove("hidden");
+    await refreshSessionState();
+  });
+
+  refreshSessionState();
+})();

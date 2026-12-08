@@ -1,0 +1,240 @@
+"""AI/NLP intent parser, policy advisor narrative, and per-user feedback learning loop."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+from app.config import DB_PATH
+from app.db import get_preferences, update_preferences
+from app.math_engine import format_inr
+
+
+def _parse_indian_amount(raw_num: str, unit: str | None) -> float:
+    val = float(raw_num.replace(",", ""))
+    if not unit:
+        return val
+    u = unit.lower()
+    if u in ("l", "lac", "lacs", "lakh", "lakhs"):
+        return val * 100_000.0
+    if u in ("cr", "crore", "crores"):
+        return val * 10_000_000.0
+    if u in ("k", "thousand"):
+        return val * 1_000.0
+    return val
+
+
+def parse_natural_language_goal(prompt: str) -> dict[str, Any]:
+    """Extract structured Mode A or Mode B parameters from plain-English Indian saver prompts."""
+    text = prompt.strip()
+    lower = text.lower()
+
+    senior = any(k in lower for k in ("senior", "retired", "retirement", "60+", "parents"))
+    tax_match = re.search(r"(\d{1,2})\s*%?\s*tax", lower)
+    tax_slab = int(tax_match.group(1)) if tax_match and int(tax_match.group(1)) in (0, 5, 10, 15, 20, 30) else 20
+
+    # Detect monthly savings mode ("save 30000 per month", "save ₹35k/mo")
+    monthly_match = re.search(
+        r"(?:save|saving|invest)\s*(?:rs\.?|₹)?\s*([\d,.]+)\s*(k|thousand|l|lac|lakh|lakhs)?\s*(?:per\s*month|/month|/mo|monthly|pm)",
+        lower,
+    )
+    if monthly_match or "jewellery" in lower or "jewelry" in lower or "travel" in lower:
+        monthly_amt = (
+            _parse_indian_amount(monthly_match.group(1), monthly_match.group(2))
+            if monthly_match
+            else 35_000.0
+        )
+        step_match = re.search(r"(\d{1,2})\s*%?\s*(?:increment|step[\s-]*up|hike)", lower)
+        step_up = float(step_match.group(1)) if step_match else 10.0
+
+        def _extract_goal_from_clause(keywords: str, default_cadence: int, default_target: float) -> tuple[int, float] | None:
+            kw_match = re.search(rf"\b(?:{keywords})\b", lower)
+            if not kw_match:
+                return None
+            # Look from the keyword up to the next conjunction/sentence separator (preserving decimals like 1.2 lakh)
+            tail = lower[kw_match.start():]
+            clause = re.split(r"\b(?:and|plus)\b|;|\.(?:\s|$)|(?<!\d),(?!\d)", tail, maxsplit=1)[0]
+            cad_m = re.search(r"every\s*(\d+)\s*year", clause)
+            cadence = int(cad_m.group(1)) if cad_m else default_cadence
+            amt_m = re.search(
+                r"(?:worth|budget|of|for|rs\.?|₹)\s*(?:rs\.?|₹)?\s*([\d,.]+)\s*(k|thousand|l|lac|lacs|lakh|lakhs|cr|crores?)?\b",
+                clause,
+            )
+            if not amt_m:
+                amt_m = re.search(
+                    r"([\d,.]+)\s*(k|thousand|l|lac|lacs|lakh|lakhs|cr|crores?)\b",
+                    clause,
+                )
+            target = _parse_indian_amount(amt_m.group(1), amt_m.group(2)) if amt_m else default_target
+            return max(1, min(10, cadence)), max(10_000.0, target)
+
+        goals: list[dict[str, Any]] = []
+        j_parsed = _extract_goal_from_clause("jewellery|jewelry|gold", 3, 500_000.0)
+        if j_parsed:
+            goals.append(
+                {
+                    "name": "Jewellery / Gold Milestone",
+                    "target_amount_inr": j_parsed[1],
+                    "cadence_years": j_parsed[0],
+                    "inflation_pct": 8.5,
+                }
+            )
+
+        t_parsed = _extract_goal_from_clause("travel|vacation|trip|holiday", 1, 120_000.0)
+        if t_parsed:
+            goals.append(
+                {
+                    "name": "Annual Travel & Holidays",
+                    "target_amount_inr": t_parsed[1],
+                    "cadence_years": t_parsed[0],
+                    "inflation_pct": 6.5,
+                }
+            )
+
+        if not goals:
+            goals = [
+                {"name": "Annual Travel", "target_amount_inr": 100_000.0, "cadence_years": 1, "inflation_pct": 6.5},
+                {"name": "Jewellery Milestone", "target_amount_inr": 400_000.0, "cadence_years": 3, "inflation_pct": 8.5},
+            ]
+
+        return {
+            "mode": "monthly_goals",
+            "payload": {
+                "monthly_savings_inr": max(500.0, monthly_amt),
+                "annual_step_up_pct": step_up,
+                "tax_slab_pct": tax_slab,
+                "senior_citizen": senior,
+                "adjust_inflation": True,
+                "allowed_bank_tiers": ["PSU", "PRIVATE", "SFB"],
+                "policy_stance": "RATE_CUT_EXPECTED",
+                "goals": goals,
+            },
+        }
+
+    # Otherwise Mode A (Lump Sum)
+    corpus_match = re.search(
+        r"(?:rs\.?|₹)?\s*([\d,.]+)\s*(l|lac|lacs|lakh|lakhs|cr|crore|crores|k|thousand)?",
+        lower,
+    )
+    corpus = 1_000_000.0
+    if corpus_match:
+        parsed = _parse_indian_amount(corpus_match.group(1), corpus_match.group(2))
+        if parsed >= 5_000.0:
+            corpus = parsed
+
+    wants_income = any(k in lower for k in ("income", "monthly", "constant", "pension", "regular"))
+    income_match = re.search(
+        r"(?:income|earn|need)\s*(?:of)?\s*(?:rs\.?|₹)?\s*([\d,.]+)\s*(k|thousand|l|lakh)?\s*(?:/mo|per month|monthly)?",
+        lower,
+    )
+    expected_monthly = 0.0
+    if income_match:
+        candidate = _parse_indian_amount(income_match.group(1), income_match.group(2))
+        if candidate < corpus * 0.2:
+            expected_monthly = candidate
+    elif wants_income:
+        expected_monthly = round(corpus * 0.0055, -2)  # realistic ~6.6% p.a. expectation cue
+
+    return {
+        "mode": "lump_sum",
+        "payload": {
+            "corpus_inr": corpus,
+            "expected_monthly_income_inr": expected_monthly,
+            "horizon_months": 36,
+            "tax_slab_pct": tax_slab,
+            "senior_citizen": senior,
+            "reinvest_interest": "reinvest" in lower or "rd" in lower,
+            "allowed_bank_tiers": ["PSU", "PRIVATE", "SFB"],
+            "policy_stance": "RATE_CUT_EXPECTED",
+        },
+    }
+
+
+def generate_strategy_narrative(strategy: dict[str, Any], prefs: dict[str, Any]) -> dict[str, Any]:
+    """Create plain-English explanation + personalized reasoning based on learned preferences."""
+    mode = strategy["mode"]
+    policy = strategy["policy"]
+    pref_notes = prefs.get("notes_summary", "Default balanced Indian saver profile")
+
+    if mode == "lump_sum":
+        s = strategy["summary"]
+        bullets = [
+            f"Allocated {format_inr(s['corpus_inr'])} at a weighted average yield of {s['weighted_avg_rate_pct']:.2f}% p.a. across {len(strategy['instruments'])} deposit buckets.",
+            f"Expected post-tax monthly payout: {format_inr(s['monthly_net_income_inr'])}/mo (after {s['tax_slab_pct']}% tax slab).",
+            f"Macro Timing ({policy['label']}): {policy['strategy_bias']}",
+        ]
+        if strategy.get("rd_sweep"):
+            rd = strategy["rd_sweep"]
+            bullets.append(
+                f"Interest-to-RD Sweep: Routing {format_inr(rd['monthly_installment_inr'])}/mo into a 1Y RD at {rd['bank_name']} ({rd['rate_pct']:.2f}%) builds {format_inr(rd['net_maturity_inr'])} net."
+            )
+    else:
+        s = strategy["summary"]
+        bullets = [
+            f"Allocated {format_inr(s['total_monthly_goal_rd_inr'])}/mo out of {format_inr(s['year1_monthly_savings_inr'])}/mo Year-1 savings across {len(strategy['goal_allocations'])} recurring goal(s).",
+            f"With {s['annual_step_up_pct']:.0f}% annual salary/income increments, your 5-year surplus sweep accumulates ~{format_inr(s['projected_5yr_surplus_corpus_inr'])} net.",
+            f"Macro Timing ({policy['label']}): {policy['strategy_bias']}",
+        ]
+        if not s["feasible_year_1"]:
+            bullets.append(f"Shortfall Alert: Year-1 monthly commitment exceeds savings by {format_inr(s['year1_shortfall_inr'])}; see increment rescue options below.")
+
+    return {
+        "headline": "AI Strategy Rationale & Personalization",
+        "learned_profile_applied": pref_notes,
+        "bullets": bullets,
+    }
+
+
+def apply_feedback_learning(
+    session_id: str,
+    rating: str,
+    reason_tag: str,
+    comment: str,
+    db_path: Path = DB_PATH,
+) -> dict[str, Any]:
+    """Analyze user feedback and update per-session learned preferences for future suggestions."""
+    prefs = get_preferences(session_id, db_path)
+    tiers = list(prefs["preferred_bank_tiers"])
+    liquidity = float(prefs["liquidity_weight"])
+    safety_first = bool(prefs["safety_first"])
+    split_rd = bool(prefs["split_rd_preference"])
+    learned_actions: list[str] = []
+
+    text = f"{reason_tag} {comment}".lower()
+
+    if rating == "helpful":
+        learned_actions.append("Reinforced current bank-tier & liquidity balance for your upcoming plans.")
+    else:
+        if any(k in text for k in ("psu", "safe", "safety", "avoid sfb", "govt", "sbi")):
+            tiers = ["PSU", "PRIVATE"]
+            safety_first = True
+            learned_actions.append("Prioritized PSU & Large Private banks only (excluded SFBs for lower credit risk).")
+        elif any(k in text for k in ("high_yield", "higher_yield", "higher yield", "higher return", "higher interest", "more yield", "boost yield")):
+            if "SFB" not in tiers:
+                tiers.append("SFB")
+            learned_actions.append("Enabled DICGC-insured Small Finance Banks (capped ≤₹5L/bank) to boost yield.")
+        if any(k in text for k in ("liquid", "liquidity", "emergency", "lock", "tenure", "flexible")):
+            liquidity = min(0.95, round(liquidity + 0.2, 2))
+            split_rd = True
+            learned_actions.append("Increased liquidity weight & enabled Split-RD buckets for partial emergency exit.")
+        if any(k in text for k in ("income", "monthly", "payout")):
+            liquidity = max(0.2, round(liquidity - 0.15, 2))
+            learned_actions.append("Shifted weight toward core non-cumulative monthly-payout FDs.")
+
+    summary = (
+        f"Tiers: {'/'.join(tiers)} | Liquidity bias: {int(liquidity * 100)}% | "
+        f"DICGC ₹5L split: {'On' if safety_first else 'Off'} | Split-RD: {'On' if split_rd else 'Off'}"
+    )
+    updated = {
+        "preferred_bank_tiers": tiers,
+        "liquidity_weight": liquidity,
+        "safety_first": safety_first,
+        "split_rd_preference": split_rd,
+        "notes_summary": summary,
+    }
+    update_preferences(session_id, updated, db_path)
+    return {
+        "updated_preferences": updated,
+        "learned_actions": learned_actions or ["Logged your feedback to refine future explanations and rankings."],
+    }

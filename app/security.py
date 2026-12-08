@@ -1,0 +1,305 @@
+"""Security utilities: HMAC session signing, CSRF tokens, rate limiting, and validation."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import html
+import re
+import time
+import uuid
+from collections import defaultdict, deque
+from threading import Lock
+from typing import Any
+
+from app.config import (
+    MAX_CORPUS_INR,
+    MAX_MONTHLY_SAVINGS_INR,
+    MIN_CORPUS_INR,
+    MIN_MONTHLY_SAVINGS_INR,
+    SESSION_SECRET,
+    VALID_TAX_SLABS,
+)
+
+VALID_BANK_TIERS = ("PSU", "PRIVATE", "SFB")
+VALID_POLICY_STANCES = ("RATE_CUT_EXPECTED", "HOLD_NEUTRAL", "RATE_HIKE_EXPECTED")
+
+
+class ValidationError(ValueError):
+    """Structured validation error carrying per-field messages."""
+
+    def __init__(self, field_errors: dict[str, str], message: str = "Invalid input provided."):
+        super().__init__(message)
+        self.field_errors = field_errors
+        self.message = message
+
+
+def sign_session_id(session_id: str) -> str:
+    """Create a signed token `<session_id>.<hmac_hex>`."""
+    sig = hmac.new(SESSION_SECRET, session_id.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{session_id}.{sig}"
+
+
+def verify_session_token(token: str | None) -> str | None:
+    """Verify signed session cookie and return session_id if valid."""
+    if not token or "." not in token:
+        return None
+    parts = token.split(".", 1)
+    if len(parts) != 2:
+        return None
+    session_id, provided_sig = parts
+    try:
+        uuid.UUID(session_id)
+    except ValueError:
+        return None
+    expected_sig = hmac.new(SESSION_SECRET, session_id.encode("utf-8"), hashlib.sha256).hexdigest()
+    if hmac.compare_digest(provided_sig, expected_sig):
+        return session_id
+    return None
+
+
+def generate_csrf_token(session_id: str) -> str:
+    """Derive deterministic per-session CSRF token bound via HMAC."""
+    return hmac.new(
+        SESSION_SECRET, f"csrf:{session_id}".encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+
+
+def verify_csrf_token(session_id: str, token: str | None) -> bool:
+    """Constant-time check for X-CSRF-Token."""
+    if not token:
+        return False
+    expected = generate_csrf_token(session_id)
+    return hmac.compare_digest(token.strip(), expected)
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe in-memory sliding-window rate limiter per client key."""
+
+    def __init__(self, max_requests: int = 90, window_seconds: int = 60):
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = Lock()
+
+    def allow(self, key: str) -> tuple[bool, int]:
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+        with self._lock:
+            q = self._hits[key]
+            while q and q[0] < cutoff:
+                q.popleft()
+            if len(q) >= self.max_requests:
+                retry_after = max(1, int(self.window_seconds - (now - q[0])))
+                return False, retry_after
+            q.append(now)
+            return True, 0
+
+
+def sanitize_text(value: Any, max_len: int = 300) -> str:
+    """Strip control characters, collapse whitespace, and cap length."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        value = str(value)
+    cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", value)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:max_len]
+
+
+def escape_html(value: str) -> str:
+    """HTML-escape text for safe rendering."""
+    return html.escape(value, quote=True)
+
+
+def parse_number(value: Any, field: str, minimum: float, maximum: float, errors: dict[str, str]) -> float | None:
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        errors[field] = f"Enter a valid number between {minimum:,.0f} and {maximum:,.0f}."
+        return None
+    if num != num or num < minimum or num > maximum:  # catches NaN too
+        errors[field] = f"Value must be between ₹{minimum:,.0f} and ₹{maximum:,.0f}."
+        return None
+    return num
+
+
+def validate_lump_sum_payload(data: dict[str, Any]) -> dict[str, Any]:
+    """Validate Mode A (Lump-Sum Income/Ladder) request payload."""
+    errors: dict[str, str] = {}
+    corpus = parse_number(data.get("corpus_inr"), "corpus_inr", MIN_CORPUS_INR, MAX_CORPUS_INR, errors)
+
+    expected_monthly = data.get("expected_monthly_income_inr", 0)
+    if expected_monthly in (None, ""):
+        expected_monthly_val = 0.0
+    else:
+        expected_monthly_val = parse_number(
+            expected_monthly, "expected_monthly_income_inr", 0.0, MAX_CORPUS_INR / 10, errors
+        )
+
+    horizon_months = data.get("horizon_months", 36)
+    try:
+        horizon_int = int(horizon_months)
+        if horizon_int < 6 or horizon_int > 120:
+            errors["horizon_months"] = "Horizon must be between 6 and 120 months."
+    except (TypeError, ValueError):
+        errors["horizon_months"] = "Horizon must be a whole number of months."
+        horizon_int = 36
+
+    tax_slab = data.get("tax_slab_pct", 20)
+    try:
+        tax_slab_int = int(tax_slab)
+        if tax_slab_int not in VALID_TAX_SLABS:
+            errors["tax_slab_pct"] = f"Tax slab must be one of {VALID_TAX_SLABS}."
+    except (TypeError, ValueError):
+        errors["tax_slab_pct"] = "Select a valid Indian income tax slab."
+        tax_slab_int = 20
+
+    senior_citizen = bool(data.get("senior_citizen", False))
+    reinvest_interest = bool(data.get("reinvest_interest", False))
+
+    tiers_raw = data.get("allowed_bank_tiers") or list(VALID_BANK_TIERS)
+    if not isinstance(tiers_raw, list) or not tiers_raw:
+        errors["allowed_bank_tiers"] = "Select at least one bank tier (PSU, PRIVATE, or SFB)."
+        tiers = list(VALID_BANK_TIERS)
+    else:
+        tiers = [t for t in tiers_raw if t in VALID_BANK_TIERS]
+        if not tiers:
+            errors["allowed_bank_tiers"] = "Invalid bank tier selected."
+
+    policy_stance = data.get("policy_stance", "RATE_CUT_EXPECTED")
+    if policy_stance not in VALID_POLICY_STANCES:
+        errors["policy_stance"] = "Select a valid RBI monetary policy stance."
+
+    if errors or corpus is None or expected_monthly_val is None:
+        raise ValidationError(errors)
+
+    return {
+        "corpus_inr": corpus,
+        "expected_monthly_income_inr": expected_monthly_val,
+        "horizon_months": horizon_int,
+        "tax_slab_pct": tax_slab_int,
+        "senior_citizen": senior_citizen,
+        "reinvest_interest": reinvest_interest,
+        "allowed_bank_tiers": tiers,
+        "policy_stance": policy_stance,
+    }
+
+
+def validate_monthly_goals_payload(data: dict[str, Any]) -> dict[str, Any]:
+    """Validate Mode B (Monthly Step-Up Multi-Goal Sinking-Fund) request payload."""
+    errors: dict[str, str] = {}
+    monthly_savings = parse_number(
+        data.get("monthly_savings_inr"),
+        "monthly_savings_inr",
+        MIN_MONTHLY_SAVINGS_INR,
+        MAX_MONTHLY_SAVINGS_INR,
+        errors,
+    )
+
+    try:
+        step_up = float(data.get("annual_step_up_pct", 10))
+        if step_up != step_up or step_up < 0 or step_up > 50:
+            errors["annual_step_up_pct"] = "Annual step-up must be between 0% and 50%."
+    except (TypeError, ValueError):
+        errors["annual_step_up_pct"] = "Enter a valid step-up percentage."
+        step_up = 10.0
+
+    try:
+        tax_slab_int = int(data.get("tax_slab_pct", 20))
+        if tax_slab_int not in VALID_TAX_SLABS:
+            errors["tax_slab_pct"] = f"Tax slab must be one of {VALID_TAX_SLABS}."
+    except (TypeError, ValueError):
+        errors["tax_slab_pct"] = "Select a valid tax slab."
+        tax_slab_int = 20
+
+    senior_citizen = bool(data.get("senior_citizen", False))
+    adjust_inflation = bool(data.get("adjust_inflation", True))
+
+    tiers_raw = data.get("allowed_bank_tiers") or list(VALID_BANK_TIERS)
+    tiers = [t for t in tiers_raw if t in VALID_BANK_TIERS] if isinstance(tiers_raw, list) else []
+    if not tiers:
+        errors["allowed_bank_tiers"] = "Select at least one bank tier."
+
+    policy_stance = data.get("policy_stance", "RATE_CUT_EXPECTED")
+    if policy_stance not in VALID_POLICY_STANCES:
+        errors["policy_stance"] = "Select a valid RBI policy stance."
+
+    goals_raw = data.get("goals")
+    if not isinstance(goals_raw, list) or len(goals_raw) == 0:
+        errors["goals"] = "Add at least one recurring goal (e.g., Travel or Jewellery)."
+        goals_raw = []
+    elif len(goals_raw) > 8:
+        errors["goals"] = "Maximum 8 recurring goals supported per plan."
+
+    cleaned_goals: list[dict[str, Any]] = []
+    for idx, g in enumerate(goals_raw[:8]):
+        if not isinstance(g, dict):
+            errors[f"goals.{idx}"] = "Invalid goal format."
+            continue
+        name = sanitize_text(g.get("name", ""), max_len=60)
+        if not name:
+            errors[f"goals.{idx}.name"] = f"Goal #{idx + 1} needs a name."
+        target = parse_number(
+            g.get("target_amount_inr"), f"goals.{idx}.target_amount_inr", 5_000.0, 50_000_000.0, errors
+        )
+        try:
+            cadence_years = int(g.get("cadence_years", 1))
+            if cadence_years < 1 or cadence_years > 10:
+                errors[f"goals.{idx}.cadence_years"] = "Cadence must be 1 to 10 years."
+        except (TypeError, ValueError):
+            errors[f"goals.{idx}.cadence_years"] = "Enter cadence in whole years."
+            cadence_years = 1
+
+        try:
+            inf_pct = float(g.get("inflation_pct", 6.5))
+            if inf_pct != inf_pct or inf_pct < 0 or inf_pct > 20:
+                errors[f"goals.{idx}.inflation_pct"] = "Inflation must be 0% to 20%."
+        except (TypeError, ValueError):
+            errors[f"goals.{idx}.inflation_pct"] = "Enter a valid inflation percentage."
+            inf_pct = 6.5
+
+        if target is not None and name:
+            cleaned_goals.append(
+                {
+                    "name": name,
+                    "target_amount_inr": target,
+                    "cadence_years": cadence_years,
+                    "inflation_pct": inf_pct,
+                }
+            )
+
+    if errors or monthly_savings is None:
+        raise ValidationError(errors)
+
+    return {
+        "monthly_savings_inr": monthly_savings,
+        "annual_step_up_pct": step_up,
+        "tax_slab_pct": tax_slab_int,
+        "senior_citizen": senior_citizen,
+        "adjust_inflation": adjust_inflation,
+        "allowed_bank_tiers": tiers,
+        "policy_stance": policy_stance,
+        "goals": cleaned_goals,
+    }
+
+
+def security_headers() -> dict[str, str]:
+    """Standard defensive HTTP security headers."""
+    return {
+        "Content-Security-Policy": (
+            "default-src 'self'; "
+            "img-src 'self' data:; "
+            "style-src 'self'; "
+            "script-src 'self'; "
+            "connect-src 'self'; "
+            "object-src 'none'; "
+            "frame-ancestors 'none'; "
+            "base-uri 'self'; "
+            "form-action 'self'"
+        ),
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "Permissions-Policy": "geolocation=(), camera=(), microphone=(), payment=()",
+    }

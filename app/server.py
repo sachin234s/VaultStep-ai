@@ -1,0 +1,443 @@
+"""HTTP server routing pages, static assets, SEO files, and secured JSON APIs."""
+
+from __future__ import annotations
+
+import json
+import mimetypes
+import uuid
+from http import cookies
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from app.ai_layer import apply_feedback_learning, generate_strategy_narrative, parse_natural_language_goal
+from app.assets import (
+    FAVICON_SVG,
+    get_apple_touch_png,
+    get_favicon_32_png,
+    get_og_image_png,
+)
+from app.config import DB_PATH, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS, STATIC_DIR
+from app.db import (
+    ensure_session,
+    get_global_feedback_stats,
+    get_preferences,
+    get_rate_alerts,
+    get_session_feedback,
+    get_session_history,
+    init_db,
+    log_analytics_event,
+    reset_session_data,
+    save_feedback,
+    save_plan_interaction,
+    save_rate_alert,
+    set_analytics_consent,
+)
+from app.math_engine import plan_lump_sum_strategy, plan_monthly_goals_strategy
+from app.pages import (
+    render_404_page,
+    render_home_page,
+    render_privacy_page,
+    render_rates_page,
+    render_terms_page,
+    render_thank_you_page,
+)
+from app.rates_policy import get_all_rates, seed_rates_if_empty, simulate_rate_change
+from app.security import (
+    SlidingWindowRateLimiter,
+    ValidationError,
+    generate_csrf_token,
+    sanitize_text,
+    security_headers,
+    sign_session_id,
+    validate_lump_sum_payload,
+    validate_monthly_goals_payload,
+    verify_csrf_token,
+    verify_session_token,
+)
+
+MAX_JSON_BODY_BYTES = 64 * 1024
+
+
+class VaultStepHandler(BaseHTTPRequestHandler):
+    server_version = "VaultStep/1.0"
+
+    @property
+    def db_path(self) -> Path:
+        return getattr(self.server, "db_path", DB_PATH)
+
+    @property
+    def rate_limiter(self) -> SlidingWindowRateLimiter:
+        return getattr(self.server, "rate_limiter")
+
+    def log_message(self, format: str, *args: Any) -> None:
+        # Suppress noisy stdout access logs during tests unless needed
+        if getattr(self.server, "quiet", False):
+            return
+        super().log_message(format, *args)
+
+    def _resolve_session(self) -> tuple[str, bool]:
+        raw_cookie = self.headers.get("Cookie", "")
+        jar = cookies.SimpleCookie()
+        try:
+            jar.load(raw_cookie)
+        except cookies.CookieError:
+            jar = cookies.SimpleCookie()
+        morsel = jar.get(SESSION_COOKIE_NAME)
+        sid = verify_session_token(morsel.value if morsel else None)
+        is_new = False
+        if sid is None:
+            sid = str(uuid.uuid4())
+            is_new = True
+        ensure_session(sid, self.db_path)
+        return sid, is_new
+
+    def _send_common_headers(self, content_type: str, sid: str | None = None, is_new: bool = False) -> None:
+        self.send_header("Content-Type", content_type)
+        for k, v in security_headers().items():
+            self.send_header(k, v)
+        if sid and is_new:
+            signed = sign_session_id(sid)
+            self.send_header(
+                "Set-Cookie",
+                f"{SESSION_COOKIE_NAME}={signed}; Path=/; Max-Age={SESSION_MAX_AGE_SECONDS}; HttpOnly; SameSite=Lax",
+            )
+
+    def _send_html(self, status: int, body: str, sid: str, is_new: bool) -> None:
+        encoded = body.encode("utf-8")
+        self.send_response(status)
+        self._send_common_headers("text/html; charset=utf-8", sid, is_new)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.end_headers()
+        self.wfile.write(encoded)
+
+    def _send_bytes(self, status: int, content_type: str, data: bytes, cache: str = "public, max-age=86400") -> None:
+        self.send_response(status)
+        self._send_common_headers(content_type)
+        self.send_header("Cache-Control", cache)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _send_json(self, status: int, payload: dict[str, Any], sid: str | None = None, is_new: bool = False) -> None:
+        encoded = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self._send_common_headers("application/json; charset=utf-8", sid, is_new)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.end_headers()
+        self.wfile.write(encoded)
+
+    def _read_json_body(self) -> dict[str, Any]:
+        length_str = self.headers.get("Content-Length", "0")
+        try:
+            length = int(length_str)
+        except ValueError:
+            raise ValidationError({"body": "Invalid Content-Length header."})
+        if length <= 0 or length > MAX_JSON_BODY_BYTES:
+            raise ValidationError({"body": "Request payload size out of bounds."})
+        raw = self.rfile.read(length)
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise ValidationError({"body": "Malformed JSON payload."})
+        if not isinstance(data, dict):
+            raise ValidationError({"body": "JSON payload must be an object."})
+        return data
+
+    def _check_rate_limit(self, sid: str) -> bool:
+        client_ip = self.client_address[0] if self.client_address else "local"
+        allowed, retry_after = self.rate_limiter.allow(f"{client_ip}:{sid}")
+        if not allowed:
+            self.send_response(429)
+            self._send_common_headers("application/json; charset=utf-8")
+            self.send_header("Retry-After", str(retry_after))
+            body = json.dumps({"error": "Rate limit exceeded. Please retry shortly."}).encode("utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return False
+        return True
+
+    def _require_csrf(self, sid: str) -> bool:
+        token = self.headers.get("X-CSRF-Token")
+        if not verify_csrf_token(sid, token):
+            self._send_json(403, {"error": "Invalid or missing CSRF token."}, sid, False)
+            return False
+        return True
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+        sid, is_new = self._resolve_session()
+        csrf = generate_csrf_token(sid)
+
+        # Static assets & SEO files
+        if path == "/favicon.svg":
+            self._send_bytes(200, "image/svg+xml", FAVICON_SVG.encode("utf-8"))
+            return
+        if path == "/favicon-32x32.png" or path == "/favicon.ico":
+            self._send_bytes(200, "image/png", get_favicon_32_png())
+            return
+        if path == "/apple-touch-icon.png":
+            self._send_bytes(200, "image/png", get_apple_touch_png())
+            return
+        if path == "/og-image.png":
+            self._send_bytes(200, "image/png", get_og_image_png())
+            return
+        if path == "/robots.txt":
+            txt = "User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: /sitemap.xml\n"
+            self._send_bytes(200, "text/plain; charset=utf-8", txt.encode("utf-8"), cache="public, max-age=3600")
+            return
+        if path == "/sitemap.xml":
+            xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+                "  <url><loc>/</loc><priority>1.0</priority></url>\n"
+                "  <url><loc>/rates</loc><priority>0.9</priority></url>\n"
+                "  <url><loc>/privacy</loc><priority>0.5</priority></url>\n"
+                "  <url><loc>/terms</loc><priority>0.5</priority></url>\n"
+                "</urlset>\n"
+            )
+            self._send_bytes(200, "application/xml; charset=utf-8", xml.encode("utf-8"), cache="public, max-age=3600")
+            return
+
+        if path.startswith("/static/"):
+            rel = path[len("/static/") :]
+            target = (STATIC_DIR / rel).resolve()
+            if not str(target).startswith(str(STATIC_DIR.resolve())) or not target.is_file():
+                self._send_html(404, render_404_page(csrf, path), sid, is_new)
+                return
+            ctype, _ = mimetypes.guess_type(str(target))
+            self._send_bytes(200, ctype or "application/octet-stream", target.read_bytes(), cache="public, max-age=3600")
+            return
+
+        # HTML Pages
+        if path == "/":
+            self._send_html(200, render_home_page(csrf), sid, is_new)
+            return
+        if path == "/rates":
+            self._send_html(200, render_rates_page(csrf), sid, is_new)
+            return
+        if path == "/privacy":
+            self._send_html(200, render_privacy_page(csrf), sid, is_new)
+            return
+        if path == "/terms":
+            self._send_html(200, render_terms_page(csrf), sid, is_new)
+            return
+        if path == "/thank-you":
+            qs = parse_qs(parsed.query)
+            reason = qs.get("reason", ["feedback"])[0]
+            self._send_html(200, render_thank_you_page(csrf, reason), sid, is_new)
+            return
+
+        # API GET Endpoints
+        if path == "/api/health":
+            self._send_json(200, {"status": "ok", "service": "VaultStep"}, sid, is_new)
+            return
+        if path == "/api/session":
+            session_row = ensure_session(sid, self.db_path)
+            self._send_json(
+                200,
+                {
+                    "csrf_token": csrf,
+                    "consent_analytics": bool(session_row["consent_analytics"]),
+                    "preferences": get_preferences(sid, self.db_path),
+                    "history": get_session_history(sid, limit=8, db_path=self.db_path),
+                    "alerts": get_rate_alerts(sid, db_path=self.db_path),
+                    "feedback_history": get_session_feedback(sid, limit=8, db_path=self.db_path),
+                    "global_feedback_stats": get_global_feedback_stats(self.db_path),
+                },
+                sid,
+                is_new,
+            )
+            return
+        if path == "/api/rates":
+            qs = parse_qs(parsed.query)
+            tier = qs.get("tier", [None])[0]
+            self._send_json(200, {"rates": get_all_rates(tier=tier, db_path=self.db_path)}, sid, is_new)
+            return
+
+        # Custom 404 for unknown routes
+        self._send_html(404, render_404_page(csrf, path), sid, is_new)
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+        sid, is_new = self._resolve_session()
+
+        if not self._check_rate_limit(sid):
+            return
+        if not self._require_csrf(sid):
+            return
+
+        try:
+            data = self._read_json_body() if path != "/api/session/reset" else {}
+        except ValidationError as exc:
+            self._send_json(400, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
+            return
+
+        if path == "/api/plan/lump-sum":
+            try:
+                clean = validate_lump_sum_payload(data)
+            except ValidationError as exc:
+                self._send_json(422, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
+                return
+            prefs = get_preferences(sid, self.db_path)
+            strategy = plan_lump_sum_strategy(clean, prefs, db_path=self.db_path)
+            strategy["narrative"] = generate_strategy_narrative(strategy, prefs)
+            _, strategy_id = save_plan_interaction(
+                sid, "lump_sum", "", clean, clean["policy_stance"], strategy, db_path=self.db_path
+            )
+            strategy["strategy_id"] = strategy_id
+            self._send_json(200, {"strategy": strategy, "preferences": prefs}, sid, is_new)
+            return
+
+        if path == "/api/plan/monthly-goals":
+            try:
+                clean = validate_monthly_goals_payload(data)
+            except ValidationError as exc:
+                self._send_json(422, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
+                return
+            prefs = get_preferences(sid, self.db_path)
+            strategy = plan_monthly_goals_strategy(clean, prefs, db_path=self.db_path)
+            strategy["narrative"] = generate_strategy_narrative(strategy, prefs)
+            _, strategy_id = save_plan_interaction(
+                sid, "monthly_goals", "", clean, clean["policy_stance"], strategy, db_path=self.db_path
+            )
+            strategy["strategy_id"] = strategy_id
+            self._send_json(200, {"strategy": strategy, "preferences": prefs}, sid, is_new)
+            return
+
+        if path == "/api/plan/natural":
+            prompt = sanitize_text(data.get("prompt", ""), max_len=350)
+            if len(prompt) < 6:
+                self._send_json(
+                    422,
+                    {"error": "Enter a short financial goal (at least 6 characters).", "field_errors": {"prompt": "Prompt too short."}},
+                    sid,
+                    is_new,
+                )
+                return
+            parsed_goal = parse_natural_language_goal(prompt)
+            prefs = get_preferences(sid, self.db_path)
+            if parsed_goal["mode"] == "monthly_goals":
+                clean = validate_monthly_goals_payload(parsed_goal["payload"])
+                strategy = plan_monthly_goals_strategy(clean, prefs, db_path=self.db_path)
+            else:
+                clean = validate_lump_sum_payload(parsed_goal["payload"])
+                strategy = plan_lump_sum_strategy(clean, prefs, db_path=self.db_path)
+            strategy["narrative"] = generate_strategy_narrative(strategy, prefs)
+            _, strategy_id = save_plan_interaction(
+                sid, parsed_goal["mode"], prompt, clean, clean["policy_stance"], strategy, db_path=self.db_path
+            )
+            strategy["strategy_id"] = strategy_id
+            self._send_json(
+                200,
+                {"parsed_mode": parsed_goal["mode"], "parsed_input": clean, "strategy": strategy, "preferences": prefs},
+                sid,
+                is_new,
+            )
+            return
+
+        if path == "/api/alerts":
+            bank_id = sanitize_text(data.get("bank_id", ""), max_len=30).lower()
+            direction = sanitize_text(data.get("direction", "ABOVE_OR_EQUAL"), max_len=30)
+            try:
+                target_rate = round(float(data.get("target_rate", 0)), 2)
+            except (TypeError, ValueError):
+                target_rate = -1.0
+            valid_banks = {r["bank_id"]: r["bank_name"] for r in get_all_rates(db_path=self.db_path)}
+            if bank_id not in valid_banks or direction not in ("ABOVE_OR_EQUAL", "BELOW_OR_EQUAL") or not (3.0 <= target_rate <= 12.0):
+                self._send_json(
+                    422,
+                    {"error": "Provide a valid bank, direction, and target rate (3%–12%)."},
+                    sid,
+                    is_new,
+                )
+                return
+            alert_id = save_rate_alert(sid, bank_id, valid_banks[bank_id], direction, target_rate, db_path=self.db_path)
+            self._send_json(201, {"alert_id": alert_id, "alerts": get_rate_alerts(sid, db_path=self.db_path)}, sid, is_new)
+            return
+
+        if path == "/api/rates/simulate":
+            bank_id = sanitize_text(data.get("bank_id", ""), max_len=30).lower()
+            try:
+                delta_bps = int(data.get("delta_bps", 0))
+            except (TypeError, ValueError):
+                delta_bps = 0
+            if delta_bps < -200 or delta_bps > 200 or delta_bps == 0:
+                self._send_json(422, {"error": "delta_bps must be non-zero between -200 and +200."}, sid, is_new)
+                return
+            try:
+                result = simulate_rate_change(bank_id, delta_bps, db_path=self.db_path)
+            except ValueError as exc:
+                self._send_json(404, {"error": str(exc)}, sid, is_new)
+                return
+            self._send_json(200, {"simulation": result, "alerts": get_rate_alerts(sid, db_path=self.db_path)}, sid, is_new)
+            return
+
+        if path == "/api/feedback":
+            rating = sanitize_text(data.get("rating", ""), max_len=20)
+            widget_area = sanitize_text(data.get("widget_area", "strategy_card"), max_len=40)
+            reason_tag = sanitize_text(data.get("reason_tag", ""), max_len=50)
+            comment = sanitize_text(data.get("comment", ""), max_len=300)
+            strategy_id = data.get("strategy_id")
+            if rating not in ("helpful", "adjust"):
+                self._send_json(422, {"error": "Rating must be 'helpful' or 'adjust'."}, sid, is_new)
+                return
+            try:
+                strat_id_int = int(strategy_id) if strategy_id is not None else None
+            except (TypeError, ValueError):
+                strat_id_int = None
+
+            fb_id = save_feedback(sid, strat_id_int, widget_area, rating, reason_tag, comment, db_path=self.db_path)
+            learning = apply_feedback_learning(sid, rating, reason_tag, comment, db_path=self.db_path)
+            self._send_json(
+                201,
+                {
+                    "feedback_id": fb_id,
+                    "learning": learning,
+                    "global_feedback_stats": get_global_feedback_stats(self.db_path),
+                },
+                sid,
+                is_new,
+            )
+            return
+
+        if path == "/api/consent":
+            consent = bool(data.get("consent_analytics", False))
+            set_analytics_consent(sid, consent, db_path=self.db_path)
+            self._send_json(200, {"consent_analytics": consent}, sid, is_new)
+            return
+
+        if path == "/api/analytics":
+            event_name = sanitize_text(data.get("event_name", ""), max_len=50)
+            page_path = sanitize_text(data.get("page_path", "/"), max_len=80)
+            recorded = log_analytics_event(sid, event_name, page_path, db_path=self.db_path)
+            self._send_json(200, {"recorded": recorded}, sid, is_new)
+            return
+
+        if path == "/api/session/reset":
+            reset_session_data(sid, db_path=self.db_path)
+            self._send_json(200, {"reset": True}, sid, is_new)
+            return
+
+        self._send_json(404, {"error": "API endpoint not found."}, sid, is_new)
+
+
+def create_server(
+    host: str = "127.0.0.1",
+    port: int = 8080,
+    db_path: Path = DB_PATH,
+    quiet: bool = False,
+) -> ThreadingHTTPServer:
+    init_db(db_path)
+    seed_rates_if_empty(db_path)
+    server = ThreadingHTTPServer((host, port), VaultStepHandler)
+    server.db_path = db_path  # type: ignore[attr-defined]
+    server.rate_limiter = SlidingWindowRateLimiter(max_requests=120, window_seconds=60)  # type: ignore[attr-defined]
+    server.quiet = quiet  # type: ignore[attr-defined]
+    return server

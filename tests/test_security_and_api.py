@@ -1,0 +1,194 @@
+"""Integration & security tests for HTTP endpoints, 20-point launch checklist, CSRF, and DPDP consent."""
+
+from __future__ import annotations
+
+import io
+import json
+import tempfile
+import unittest
+from http import cookies
+from pathlib import Path
+from types import SimpleNamespace
+
+from app.db import init_db
+from app.rates_policy import seed_rates_if_empty
+from app.security import SlidingWindowRateLimiter
+from app.server import VaultStepHandler
+
+
+class _InMemoryHandler(VaultStepHandler):
+    """Test harness invoking VaultStepHandler directly over BytesIO without TCP sockets."""
+
+    def __init__(self, raw_request: bytes, server_obj: SimpleNamespace) -> None:
+        self.rfile = io.BytesIO(raw_request)
+        self.wfile = io.BytesIO()
+        self.raw_requestline = self.rfile.readline()
+        self.error_code = None
+        self.error_message = None
+        self.client_address = ("127.0.0.1", 50000)
+        self.server = server_obj
+        self.request_version = "HTTP/1.1"
+        self.close_connection = True
+        self.parse_request()
+        method = self.command
+        if method == "GET":
+            self.do_GET()
+        elif method == "POST":
+            self.do_POST()
+
+
+def _parse_raw_http_response(raw: bytes) -> tuple[int, dict[str, str], list[str], bytes]:
+    head, _, body = raw.partition(b"\r\n\r\n")
+    lines = head.decode("utf-8", errors="replace").split("\r\n")
+    status = int(lines[0].split(" ", 2)[1])
+    headers: dict[str, str] = {}
+    set_cookies: list[str] = []
+    for line in lines[1:]:
+        k, _, v = line.partition(":")
+        key = k.strip()
+        val = v.strip()
+        if key.lower() == "set-cookie":
+            set_cookies.append(val)
+        headers[key] = val
+    return status, headers, set_cookies, body
+
+
+class TestSecurityAndAPI(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmp.name) / "api_test.db"
+        init_db(self.db_path)
+        seed_rates_if_empty(self.db_path)
+        self.server_obj = SimpleNamespace(
+            db_path=self.db_path,
+            rate_limiter=SlidingWindowRateLimiter(max_requests=120, window_seconds=60),
+            quiet=True,
+        )
+        self.cookies: dict[str, str] = {}
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def _cookie_header(self) -> str:
+        if not self.cookies:
+            return ""
+        return "Cookie: " + "; ".join(f"{k}={v}" for k, v in self.cookies.items()) + "\r\n"
+
+    def _store_cookies(self, set_cookies: list[str]) -> None:
+        for sc in set_cookies:
+            jar = cookies.SimpleCookie()
+            jar.load(sc)
+            for k, m in jar.items():
+                self.cookies[k] = m.value
+
+    def _get(self, path: str) -> tuple[int, dict[str, str], bytes]:
+        raw = f"GET {path} HTTP/1.1\r\nHost: localhost\r\n{self._cookie_header()}\r\n".encode("utf-8")
+        h = _InMemoryHandler(raw, self.server_obj)
+        status, headers, sc, body = _parse_raw_http_response(h.wfile.getvalue())
+        self._store_cookies(sc)
+        return status, headers, body
+
+    def _post_json(self, path: str, payload: dict, csrf_token: str | None = None) -> tuple[int, dict]:
+        body_bytes = json.dumps(payload).encode("utf-8")
+        csrf_hdr = f"X-CSRF-Token: {csrf_token}\r\n" if csrf_token is not None else ""
+        raw = (
+            f"POST {path} HTTP/1.1\r\n"
+            f"Host: localhost\r\n"
+            f"Content-Type: application/json\r\n"
+            f"Content-Length: {len(body_bytes)}\r\n"
+            f"{csrf_hdr}"
+            f"{self._cookie_header()}\r\n"
+        ).encode("utf-8") + body_bytes
+        h = _InMemoryHandler(raw, self.server_obj)
+        status, _, sc, body = _parse_raw_http_response(h.wfile.getvalue())
+        self._store_cookies(sc)
+        return status, json.loads(body.decode("utf-8"))
+
+    def test_20_point_launch_routes_and_security_headers(self) -> None:
+        pages = ["/", "/rates", "/privacy", "/terms", "/thank-you"]
+        titles = set()
+        for p in pages:
+            status, headers, body = self._get(p)
+            self.assertEqual(status, 200, f"Expected 200 for {p}")
+            html = body.decode("utf-8")
+            self.assertIn('<meta name="description"', html)
+            self.assertIn('property="og:image"', html)
+            self.assertEqual(headers.get("X-Frame-Options"), "DENY")
+            self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertIn("default-src 'self'", headers.get("Content-Security-Policy", ""))
+            start = html.index("<title>") + 7
+            end = html.index("</title>")
+            titles.add(html[start:end])
+        self.assertEqual(len(titles), len(pages), "Every page must have a unique <title>")
+
+        # Custom 404
+        status_404, _, body_404 = self._get("/nonexistent-route-xyz")
+        self.assertEqual(status_404, 404)
+        self.assertIn("Page Not Found", body_404.decode("utf-8"))
+
+        # SEO + compressed PNG/SVG + CSS/JS static assets
+        for asset, prefix in [
+            ("/robots.txt", b"User-agent:"),
+            ("/sitemap.xml", b"<?xml"),
+            ("/favicon.svg", b"<svg"),
+            ("/favicon-32x32.png", b"\x89PNG"),
+            ("/apple-touch-icon.png", b"\x89PNG"),
+            ("/og-image.png", b"\x89PNG"),
+            ("/static/styles.css", b":root"),
+            ("/static/app.js", b"/* VaultStep"),
+        ]:
+            st, _, data = self._get(asset)
+            self.assertEqual(st, 200, f"Asset {asset} failed")
+            self.assertTrue(data.startswith(prefix), f"Asset {asset} invalid format")
+
+    def test_csrf_validation_and_planner_end_to_end(self) -> None:
+        status, _, sess_bytes = self._get("/api/session")
+        self.assertEqual(status, 200)
+        csrf = json.loads(sess_bytes.decode("utf-8"))["csrf_token"]
+
+        # POST without CSRF must fail with 403
+        bad_status, _ = self._post_json(
+            "/api/plan/natural", {"prompt": "I have 10 lakh"}, csrf_token=None
+        )
+        self.assertEqual(bad_status, 403)
+
+        # Invalid numeric bounds must return 422 with field_errors
+        val_status, val_body = self._post_json(
+            "/api/plan/lump-sum", {"corpus_inr": -100, "allowed_bank_tiers": ["PSU"]}, csrf_token=csrf
+        )
+        self.assertEqual(val_status, 422)
+        self.assertIn("corpus_inr", val_body["field_errors"])
+
+        # Valid Mode B goal plan
+        ok_status, ok_body = self._post_json(
+            "/api/plan/natural",
+            {"prompt": "I can save 35000 per month to buy jewellery every 3 years worth 5 lakh and travel every 1 year budget 1.2 lakh"},
+            csrf_token=csrf,
+        )
+        self.assertEqual(ok_status, 200)
+        strategy_id = ok_body["strategy"]["strategy_id"]
+
+        # Submit feedback & verify learning
+        fb_status, fb_body = self._post_json(
+            "/api/feedback",
+            {"strategy_id": strategy_id, "rating": "adjust", "reason_tag": "prefer_psu", "comment": "Only PSU"},
+            csrf_token=csrf,
+        )
+        self.assertEqual(fb_status, 201)
+        self.assertEqual(fb_body["learning"]["updated_preferences"]["preferred_bank_tiers"], ["PSU", "PRIVATE"])
+
+        # DPDP Analytics gating before & after consent
+        _, a1 = self._post_json("/api/analytics", {"event_name": "test_ev", "page_path": "/"}, csrf_token=csrf)
+        self.assertFalse(a1["recorded"])
+        self._post_json("/api/consent", {"consent_analytics": True}, csrf_token=csrf)
+        _, a2 = self._post_json("/api/analytics", {"event_name": "test_ev", "page_path": "/"}, csrf_token=csrf)
+        self.assertTrue(a2["recorded"])
+
+        # DPDP Session reset clears history
+        self._post_json("/api/session/reset", {}, csrf_token=csrf)
+        _, _, sess_after = self._get("/api/session")
+        self.assertEqual(len(json.loads(sess_after.decode("utf-8"))["history"]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

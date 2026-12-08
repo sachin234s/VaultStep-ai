@@ -1,0 +1,386 @@
+"""SQLite persistence layer with parameterized queries."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+from app.config import DB_PATH
+
+
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@contextmanager
+def get_connection(db_path: Path = DB_PATH) -> Iterator[sqlite3.Connection]:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path), timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init_db(db_path: Path = DB_PATH) -> None:
+    with get_connection(db_path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS sessions (
+                session_id TEXT PRIMARY KEY,
+                created_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                consent_analytics INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS learned_preferences (
+                session_id TEXT PRIMARY KEY,
+                preferred_bank_tiers TEXT NOT NULL,
+                liquidity_weight REAL NOT NULL DEFAULT 0.5,
+                safety_first INTEGER NOT NULL DEFAULT 1,
+                split_rd_preference INTEGER NOT NULL DEFAULT 1,
+                notes_summary TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS planner_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                prompt_text TEXT NOT NULL DEFAULT '',
+                input_payload TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS strategy_responses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                request_id INTEGER NOT NULL,
+                session_id TEXT NOT NULL,
+                policy_stance TEXT NOT NULL,
+                strategy_payload TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (request_id) REFERENCES planner_requests(id) ON DELETE CASCADE,
+                FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS user_feedback (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                strategy_id INTEGER,
+                widget_area TEXT NOT NULL,
+                rating TEXT NOT NULL,
+                reason_tag TEXT NOT NULL DEFAULT '',
+                comment TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS rate_snapshots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                bank_id TEXT NOT NULL,
+                bank_name TEXT NOT NULL,
+                tier TEXT NOT NULL,
+                tenure_label TEXT NOT NULL,
+                tenure_months INTEGER NOT NULL,
+                fd_rate REAL NOT NULL,
+                senior_fd_rate REAL NOT NULL,
+                rd_rate REAL NOT NULL,
+                senior_rd_rate REAL NOT NULL,
+                is_special_tenure INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL,
+                UNIQUE(bank_id, tenure_months, tenure_label)
+            );
+
+            CREATE TABLE IF NOT EXISTS rate_alerts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                bank_id TEXT NOT NULL,
+                bank_name TEXT NOT NULL,
+                direction TEXT NOT NULL,
+                target_rate REAL NOT NULL,
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                triggered_message TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                triggered_at TEXT,
+                FOREIGN KEY (session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS analytics_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                event_name TEXT NOT NULL,
+                page_path TEXT NOT NULL,
+                meta_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL
+            );
+            """
+        )
+
+
+def ensure_session(session_id: str, db_path: Path = DB_PATH) -> dict[str, Any]:
+    now = utc_now_iso()
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM sessions WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        if row is None:
+            conn.execute(
+                "INSERT INTO sessions (session_id, created_at, last_seen_at, consent_analytics) VALUES (?, ?, ?, 0)",
+                (session_id, now, now),
+            )
+            conn.execute(
+                """
+                INSERT INTO learned_preferences
+                (session_id, preferred_bank_tiers, liquidity_weight, safety_first, split_rd_preference, notes_summary, updated_at)
+                VALUES (?, ?, 0.5, 1, 1, ?, ?)
+                """,
+                (session_id, json.dumps(["PSU", "PRIVATE", "SFB"]), "Default balanced Indian saver profile", now),
+            )
+            row = conn.execute(
+                "SELECT * FROM sessions WHERE session_id = ?", (session_id,)
+            ).fetchone()
+        else:
+            conn.execute(
+                "UPDATE sessions SET last_seen_at = ? WHERE session_id = ?", (now, session_id)
+            )
+        return dict(row)
+
+
+def set_analytics_consent(session_id: str, consent: bool, db_path: Path = DB_PATH) -> None:
+    with get_connection(db_path) as conn:
+        conn.execute(
+            "UPDATE sessions SET consent_analytics = ? WHERE session_id = ?",
+            (1 if consent else 0, session_id),
+        )
+
+
+def get_preferences(session_id: str, db_path: Path = DB_PATH) -> dict[str, Any]:
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM learned_preferences WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        if not row:
+            return {
+                "preferred_bank_tiers": ["PSU", "PRIVATE", "SFB"],
+                "liquidity_weight": 0.5,
+                "safety_first": True,
+                "split_rd_preference": True,
+                "notes_summary": "Default balanced Indian saver profile",
+            }
+        data = dict(row)
+        data["preferred_bank_tiers"] = json.loads(data["preferred_bank_tiers"])
+        data["safety_first"] = bool(data["safety_first"])
+        data["split_rd_preference"] = bool(data["split_rd_preference"])
+        return data
+
+
+def update_preferences(session_id: str, prefs: dict[str, Any], db_path: Path = DB_PATH) -> None:
+    now = utc_now_iso()
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            UPDATE learned_preferences
+            SET preferred_bank_tiers = ?, liquidity_weight = ?, safety_first = ?,
+                split_rd_preference = ?, notes_summary = ?, updated_at = ?
+            WHERE session_id = ?
+            """,
+            (
+                json.dumps(prefs["preferred_bank_tiers"]),
+                float(prefs["liquidity_weight"]),
+                1 if prefs["safety_first"] else 0,
+                1 if prefs["split_rd_preference"] else 0,
+                prefs["notes_summary"],
+                now,
+                session_id,
+            ),
+        )
+
+
+def save_plan_interaction(
+    session_id: str,
+    mode: str,
+    prompt_text: str,
+    input_payload: dict[str, Any],
+    policy_stance: str,
+    strategy_payload: dict[str, Any],
+    db_path: Path = DB_PATH,
+) -> tuple[int, int]:
+    now = utc_now_iso()
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO planner_requests (session_id, mode, prompt_text, input_payload, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (session_id, mode, prompt_text, json.dumps(input_payload), now),
+        )
+        request_id = int(cur.lastrowid)
+        cur2 = conn.execute(
+            """
+            INSERT INTO strategy_responses (request_id, session_id, policy_stance, strategy_payload, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (request_id, session_id, policy_stance, json.dumps(strategy_payload), now),
+        )
+        strategy_id = int(cur2.lastrowid)
+        return request_id, strategy_id
+
+
+def get_session_history(session_id: str, limit: int = 10, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT r.id AS request_id, r.mode, r.prompt_text, r.input_payload, r.created_at,
+                   s.id AS strategy_id, s.policy_stance, s.strategy_payload
+            FROM planner_requests r
+            JOIN strategy_responses s ON s.request_id = r.id
+            WHERE r.session_id = ?
+            ORDER BY r.id DESC
+            LIMIT ?
+            """,
+            (session_id, limit),
+        ).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            item["input_payload"] = json.loads(item["input_payload"])
+            item["strategy_payload"] = json.loads(item["strategy_payload"])
+            items.append(item)
+        return items
+
+
+def save_feedback(
+    session_id: str,
+    strategy_id: int | None,
+    widget_area: str,
+    rating: str,
+    reason_tag: str,
+    comment: str,
+    db_path: Path = DB_PATH,
+) -> int:
+    now = utc_now_iso()
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO user_feedback (session_id, strategy_id, widget_area, rating, reason_tag, comment, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (session_id, strategy_id, widget_area, rating, reason_tag, comment, now),
+        )
+        return int(cur.lastrowid)
+
+
+def get_session_feedback(session_id: str, limit: int = 10, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, strategy_id, widget_area, rating, reason_tag, comment, created_at
+            FROM user_feedback
+            WHERE session_id = ?
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (session_id, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_global_feedback_stats(db_path: Path = DB_PATH) -> dict[str, Any]:
+    with get_connection(db_path) as conn:
+        total = conn.execute("SELECT COUNT(*) AS c FROM user_feedback").fetchone()["c"]
+        helpful = conn.execute(
+            "SELECT COUNT(*) AS c FROM user_feedback WHERE rating = 'helpful'"
+        ).fetchone()["c"]
+        tags = conn.execute(
+            """
+            SELECT reason_tag, COUNT(*) AS cnt
+            FROM user_feedback
+            WHERE reason_tag != ''
+            GROUP BY reason_tag
+            ORDER BY cnt DESC
+            LIMIT 5
+            """
+        ).fetchall()
+        return {
+            "total_feedback": total,
+            "helpful_count": helpful,
+            "top_adjustment_tags": [dict(t) for t in tags],
+        }
+
+
+def save_rate_alert(
+    session_id: str,
+    bank_id: str,
+    bank_name: str,
+    direction: str,
+    target_rate: float,
+    db_path: Path = DB_PATH,
+) -> int:
+    now = utc_now_iso()
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO rate_alerts (session_id, bank_id, bank_name, direction, target_rate, status, created_at)
+            VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?)
+            """,
+            (session_id, bank_id, bank_name, direction, target_rate, now),
+        )
+        return int(cur.lastrowid)
+
+
+def get_rate_alerts(session_id: str, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, bank_id, bank_name, direction, target_rate, status, triggered_message, created_at, triggered_at
+            FROM rate_alerts
+            WHERE session_id = ?
+            ORDER BY id DESC
+            """,
+            (session_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def log_analytics_event(
+    session_id: str,
+    event_name: str,
+    page_path: str,
+    meta: dict[str, Any] | None = None,
+    db_path: Path = DB_PATH,
+) -> bool:
+    """Record analytics only when the user consented."""
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT consent_analytics FROM sessions WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        if not row or not row["consent_analytics"]:
+            return False
+        conn.execute(
+            """
+            INSERT INTO analytics_events (session_id, event_name, page_path, meta_json, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (session_id, event_name, page_path, json.dumps(meta or {}), utc_now_iso()),
+        )
+        return True
+
+
+def reset_session_data(session_id: str, db_path: Path = DB_PATH) -> None:
+    """DPDP Act 2023 user data erasure for current session."""
+    with get_connection(db_path) as conn:
+        conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
+    ensure_session(session_id, db_path)

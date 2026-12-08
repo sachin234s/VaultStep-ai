@@ -1,0 +1,160 @@
+# VaultStep — Indian Bank FD & RD AI Investment Planner
+## Product, Security & Technical Architecture Specification (POC v1.0)
+
+---
+
+## 1. Executive Summary & Value Proposition
+
+**VaultStep** is a real-time, India-first **Fixed Deposit (FD) and Recurring Deposit (RD) Strategy Planner**. Unlike conventional rate-comparison tables or single-deposit calculators, it translates a user's **cashflow reality**—either a lump-sum corpus or monthly savings with annual salary step-ups—into a concrete, multi-bank, tax-aware, and DICGC-insured deposit strategy.
+
+### Why It Differentiates from Existing Indian Platforms
+| Capability | Typical Calculators / Aggregators | **VaultStep** |
+| :--- | :--- | :--- |
+| Rate Comparison | Static bank tables | Tracked PSU / Private / SFB slabs with **rate-change alerts** |
+| Strategy Synthesis | Single FD or single RD calculation | **Hybrid FD + RD + Monthly Payout Ladder** solved deterministically |
+| Multi-Goal Sinking Funds | Not supported | Allocates monthly savings + **annual increment %** across recurring goals (e.g., annual Travel + 3-year Jewellery) |
+| Indian Policy & Tax | Pre-tax headline yield only | Models **RBI Repo Rate cycle**, **Income Tax slab**, **Section 194A TDS** (`₹50k` regular / `₹1L` senior citizen), and **DICGC ₹5L per-bank cap** |
+| Session & Feedback Learning | Stateless | Persists user session history, captures per-widget feedback, and adapts future strategy rankings & explanations |
+
+---
+
+## 2. Indian User Perspective & Domain Rules
+
+1. **Indian Numbering System (`en-IN`):** All monetary inputs and outputs render in `₹` using Lakhs and Crores formatting (`₹10,00,000`), alongside human-readable labels (`₹10.00 L`).
+2. **Bank Tier Risk Preference:** Users can filter or weight across:
+   - **PSU Banks** (SBI, Bank of Baroda, PNB, Canara Bank)
+   - **Large Private Banks** (HDFC, ICICI, Axis, Kotak Mahindra)
+   - **Small Finance Banks (SFBs)** (Ujjivan, Equitas, Suryoday, Jana) — higher yield, strictly capped at `<= ₹5,00,000` total principal + accrued interest per bank for **DICGC** deposit insurance safety.
+3. **Senior Citizen Advantage (Age 60+):** Automatically applies senior citizen `+0.50%` (or bank-specific) rate uplift and the `₹1,00,000` Section 194A TDS threshold (vs. `₹50,000` for non-senior bank depositors; `₹10,000` for NBFCs).
+4. **RBI Monetary Policy & Macro Stance:**
+   - **Dovish / Rate-Cut Expected:** Recommends locking longer-tenure FDs/RDs (2–5 years) immediately before banks cut slab rates.
+   - **Neutral / Hold:** Balances liquidity ladders (1Y / 2Y / 3Y) with special high-yield tenures (e.g., 400-day / 444-day).
+   - **Hawkish / Rate-Hike Expected:** Recommends shorter tenures (6M–1Y) to re-price upward at renewal.
+5. **Goal Inflation Guardrail:** Allows users to apply goal-specific inflation (default e.g. `6.5%` for Travel, `8.5%` for Jewellery/Gold) so future targets are not underfunded.
+
+---
+
+## 3. Deterministic Financial Math Engine (Zero LLM Hallucination)
+
+> **Architectural Rule:** The AI/NLP layer **never** calculates interest, payouts, taxes, or maturity values. It parses intent and explains results; all `₹` numbers come strictly from `engine/math_engine.py`.
+
+### 3.1 Fixed Deposit (Cumulative — Quarterly Compounding)
+Standard Indian scheduled banks compound FD interest quarterly:
+$$A = P \left(1 + \frac{r}{4}\right)^{4 \cdot t}$$
+where $P$ is principal, $r$ is annual nominal rate (decimal), and $t$ is tenure in years.
+
+### 3.2 Fixed Deposit (Non-Cumulative — Monthly Income Payout)
+For regular monthly income, banks pay discounted monthly interest (simple/discounted equivalent of quarterly compounding):
+$$r_{\text{monthly\_eff}} = \left(1 + \frac{r}{4}\right)^{1/3} - 1, \quad \text{Monthly Gross Payout} = P \cdot r_{\text{monthly\_eff}}$$
+- **Post-Tax Monthly Payout:** $\text{Gross} \times (1 - \tau)$, where $\tau$ is the user's effective marginal tax rate (including 4% Health & Education Cess if applicable).
+- **Expectation Feasibility Check:** If `User Expected Monthly Income > Max Achievable Monthly Interest` on the given corpus without principal drawdown, the solver explicitly flags the yield ceiling and suggests:
+  1. Splitting into a **Core Monthly-Payout FD** + **Bridge Ladder / Principal-Drawdown Schedule**, or
+  2. Adjusting monthly expectation to realistic net yield.
+
+### 3.3 Recurring Deposit (Indian Quarterly Compounding Convention)
+Each monthly installment $M$ is compounded quarterly over its remaining months $m_k \in \{1, 2, \dots, N\}$:
+$$A_{\text{RD}} = \sum_{k=1}^{N} M \left(1 + \frac{r}{4}\right)^{4 \cdot \frac{k}{12}}$$
+- **Reverse RD Solver:** Given a post-tax target $T_{\text{net}}$ in $N$ months, binary/closed-form inversion computes the exact monthly installment $M$ such that:
+  $$M \cdot N + \text{Interest}(M, r, N) \cdot (1 - \tau) = T_{\text{net}}$$
+
+### 3.4 Multi-Goal Step-Up ("Increment Strategy") Solver
+Given `monthly_savings`, `annual_step_up_pct`, and $G$ recurring goals $\{(name_i, cost_i, cadence\_years_i, inflation_i)\}$:
+1. For each goal $i$ over a 5-year (60-month) planning horizon, compute inflation-adjusted target at each occurrence $y = c_i, 2c_i, \dots$:
+   $$T_{i,y} = \text{cost}_i \cdot (1 + \text{inf}_i)^y$$
+2. Solve required monthly RD contribution $M_i$ using the best policy-aligned bank RD rate for tenure $c_i$ years (accounting for tax slab $\tau$).
+3. Compare $\sum M_i$ against Year-1 `monthly_savings` and stepped-up Year-$t$ savings $S_t = S_1 (1 + g)^{t-1}$:
+   - **If Feasible ($\sum M_i \le S_1$):** Allocate surplus $(S_t - \sum M_i)$ to a **Wealth-Builder FD/RD Sweep Ladder** and recommend **Split-RDs** when any single RD installment is large (for partial emergency liquidity without breaking the full goal).
+   - **If Deficit ($\sum M_i > S_1$):** Compute exact Year-1 shortfall and generate ranked **Increment Rescue Options** (deferring first multi-year goal using annual step-ups, trimming Year-1 recurring budget, or extending tenure).
+
+---
+
+## 4. System Architecture & Data Model
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│                    Browser / Mobile PWA Frontend                        │
+│  • Dual-Mode Planner (Lump-Sum + Monthly Step-Up Multi-Goal)            │
+│  • Rate Matrix & Alert Simulator  • Session History & Feedback Loop     │
+│  • 20-Point Launch Readiness (404, Meta, OG, Robots, Sitemap, DPDP)     │
+└───────────────────────────────┬─────────────────────────────────────────┘
+                                │ HTTPS / Same-Origin Fetch + CSRF Token
+┌───────────────────────────────▼─────────────────────────────────────────┐
+│             Python HTTP API Server (Security Middleware)                │
+│  • Signed HttpOnly Session Cookie (HMAC-SHA256) + CSRF Guard            │
+│  • Sliding-Window Rate Limiter  • Strict Schema/Bounds Validator        │
+│  • Security Headers (CSP, X-Frame-Options: DENY, nosniff, Referrer)     │
+└──────┬──────────────────────┬───────────────────────┬───────────────────┘
+       │                      │                       │
+┌──────▼──────────┐  ┌────────▼───────────┐  ┌────────▼──────────────────┐
+│ Deterministic   │  │ NLP, Policy &      │  │ SQLite Persistence Store  │
+│ Math & Strategy │  │ Feedback Learner   │  │ • sessions                │
+│ Solver          │  │ • Goal text parser │  │ • planner_requests        │
+│ • FD / RD math  │  │ • RBI/Tax advisor  │  │ • strategy_responses      │
+│ • TDS & DICGC   │  │ • Per-user pref    │  │ • rate_snapshots & alerts │
+│ • Step-up goals │  │   adaptation       │  │ • user_feedback & events  │
+└─────────────────┘  └────────────────────┘  └───────────────────────────┘
+```
+
+### Core SQLite Tables
+1. `sessions` — `session_id` (UUID), `created_at`, `last_seen_at`, `consent_analytics`
+2. `learned_preferences` — `session_id`, `preferred_bank_tiers` (JSON), `liquidity_weight`, `safety_first`, `split_rd_preference`, `updated_at`
+3. `planner_requests` — `id`, `session_id`, `mode` (`lump_sum` / `monthly_goals` / `natural_language`), `input_payload` (JSON), `created_at`
+4. `strategy_responses` — `id`, `request_id`, `session_id`, `strategy_payload` (JSON), `policy_stance`, `created_at`
+5. `user_feedback` — `id`, `session_id`, `strategy_id`, `widget_area`, `rating` (`helpful` / `adjust`), `reason_tag`, `comment`, `created_at`
+6. `rate_snapshots` — `bank_id`, `bank_name`, `tier`, `tenure_label`, `tenure_months`, `fd_rate`, `senior_fd_rate`, `rd_rate`, `senior_rd_rate`, `updated_at`
+7. `rate_alerts` — `id`, `session_id`, `bank_id`, `target_rate`, `direction`, `channel`, `status`, `triggered_message`, `created_at`
+8. `analytics_events` — `id`, `session_id`, `event_name`, `page_path`, `meta_json`, `created_at` (stored only when user accepts analytics in cookie banner)
+
+---
+
+## 5. Security, Privacy (DPDP Act 2023) & Regulatory Compliance
+
+1. **Zero-Trust Input Validation:** Strict type, range, and enum checks on all numeric fields (`amount` bounded `₹1,000`–`₹10,00,00,000`, `tax_slab` in `{0, 5, 10, 15, 20, 30}`, `step_up` `0%`–`50%`), string length caps, and HTML escaping (`html.escape`) on any echoed text to eliminate XSS.
+2. **Session & CSRF Protection:**
+   - Cryptographically random `session_id` signed with server-side HMAC-SHA256 secret stored in `HttpOnly; SameSite=Lax; Path=/` cookie.
+   - `X-CSRF-Token` derived via HMAC binding to session, enforced on every `POST` route.
+3. **SQL Injection Prevention:** 100% parameterized `sqlite3` queries (`?` placeholders); WAL mode enabled for safe concurrency.
+4. **HTTP Security Headers:**
+   - `Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'`
+   - `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: geolocation=(), camera=(), microphone=()`
+5. **Rate Limiting:** Per-session/IP sliding-window throttling (e.g., 60 API calls/min) returning HTTP `429 Too Many Requests`.
+6. **India DPDP Act 2023 Alignment:**
+   - No Aadhaar, PAN, phone number, or bank account credentials collected in the POC.
+   - Explicit cookie/analytics consent banner before recording `analytics_events`.
+   - User-accessible session clear / data reset endpoint (`POST /api/session/reset`).
+7. **Regulatory Boundary (RBI / SEBI):** Positioned clearly as an **educational calculation simulator & public rate tracker**, not a SEBI Registered Investment Adviser or deposit-taking intermediary.
+
+---
+
+## 6. 20-Point Launch Readiness & Safety Checklist
+
+Every item from the pre-launch web checklist is implemented as a real artifact/route in the POC:
+1. **Custom 404 page** (`/any-missing-path` returns HTTP 404 with branded navigation)
+2. **Meta title per page** (unique `<title>` across `/`, `/rates`, `/privacy`, `/terms`, `/thank-you`, `/404`)
+3. **Meta description per page** (unique `<meta name="description">` per route)
+4. **CTA above the fold** (primary "Build My FD/RD Plan" & quick scenario chips visible immediately)
+5. **Favicon set** (`/favicon.svg`, `/favicon-32x32.png`, `/apple-touch-icon.png`)
+6. **Robots.txt file** (`/robots.txt`)
+7. **Sitemap.xml** (`/sitemap.xml`)
+8. **Open Graph image** (`/og-image.png` + `og:title`, `og:description`, `og:image`, `twitter:card`)
+9. **Alt text on every image** (all `<img>` badges, icons, and OG/brand marks include descriptive `alt`)
+10. **Mobile breakpoints** (`360px`, `480px`, `768px`, `1024px` responsive CSS grid)
+11. **Sticky mobile CTA** (bottom sticky action bar on viewports `<= 768px`)
+12. **Loading states** (skeleton/spinner states & disabled submit guards during API calls)
+13. **Form error states** (inline field-level + summary error banners for invalid amounts/goals)
+14. **Thank you page** (`/thank-you` after alert subscription or detailed feedback submission)
+15. **Privacy policy page** (`/privacy` aligned with India's DPDP Act 2023)
+16. **Terms and conditions** (`/terms` including DICGC & educational non-advisory disclosures)
+17. **Cookie banner** (interactive Consent / Essential-Only banner persisted cleanly)
+18. **Analytics installed** (privacy-safe first-party `/api/analytics` + session usage metrics)
+19. **Real contact address** (transparent contact details in footer & `/terms`, `/privacy`)
+20. **Compressed images** (compact zlib-compressed PNG assets & lightweight inline SVGs)
+
+---
+
+## 7. Google Play Store MVP Roadmap (Post-POC)
+
+1. **Android Packaging:** Ship the mobile-responsive web app as a **Trusted Web Activity (TWA)** or **Flutter/React Native** client consuming the versioned FastAPI/REST backend.
+2. **Data Pipeline Upgrade:** Replace seeded circular rates with a verified bank-circular ingestion pipeline + `"Last Verified"` audit log + FCM push notifications for rate hikes/cuts.
+3. **Play Store Compliance:** Complete Google Play **Financial Features Declaration** (informational/calculator app vs. lending/investment execution) and **Data Safety** disclosure matching DPDP Act 2023.
+4. **Phase 2 (Optional Regulated Integrations):** Integrate **RBI Account Aggregator (AA)** (via licensed FIU/TSP partner) to read existing user FDs/RDs with consent, and partner with RBI-regulated FD marketplaces for optional execution.
