@@ -304,6 +304,121 @@ class TestSecurityAndAPI(unittest.TestCase):
         _, _, anon_sc, _ = _parse_raw_http_response(h_anon.wfile.getvalue())
         self.assertTrue(any("HttpOnly" in c and "SameSite=Lax" in c for c in anon_sc))
 
+    def test_pagination_and_vercel_wsgi_adapter(self) -> None:
+        import io
+        import app.server as srv_mod
+        from api.index import _parse_http_response, _wsgi_to_raw_request, VaultStepHandler
+        from app.security import SlidingWindowRateLimiter
+
+        # 1. /api/rates pagination across 72 seeded rows (6 pages of 12)
+        st1, _, r1_bytes = self._get("/api/rates?page=1&page_size=12")
+        self.assertEqual(st1, 200)
+        r1 = json.loads(r1_bytes.decode("utf-8"))
+        self.assertEqual(len(r1["rates"]), 12)
+        self.assertEqual(r1["pagination"]["total"], 72)
+        self.assertEqual(r1["pagination"]["total_pages"], 6)
+        self.assertFalse(r1["pagination"]["has_prev"])
+        self.assertTrue(r1["pagination"]["has_next"])
+
+        st6, _, r6_bytes = self._get("/api/rates?page=6&page_size=12")
+        self.assertEqual(st6, 200)
+        r6 = json.loads(r6_bytes.decode("utf-8"))
+        self.assertEqual(len(r6["rates"]), 12)
+        self.assertTrue(r6["pagination"]["has_prev"])
+        self.assertFalse(r6["pagination"]["has_next"])
+
+        # 2. /api/portfolio pagination keeps full KPIs across pages
+        _, _, s_raw = self._get("/api/session")
+        csrf = json.loads(s_raw.decode("utf-8"))["csrf_token"]
+        self._post_json("/api/portfolio/sample", {}, csrf_token=csrf)
+        st_p2, _, p2_bytes = self._get("/api/portfolio?page=2&page_size=2")
+        self.assertEqual(st_p2, 200)
+        p2 = json.loads(p2_bytes.decode("utf-8"))["portfolio"]
+        self.assertEqual(len(p2["deposits"]), 1)
+        self.assertEqual(p2["summary"]["total_deposits"], 3)
+        self.assertEqual(p2["pagination"]["page"], 2)
+        self.assertEqual(p2["pagination"]["total_pages"], 2)
+
+        # 3. /api/notifications, /api/admin/users, /api/superadmin/dashboard pagination
+        self._post_json(
+            "/api/auth/register",
+            {
+                "username": "pg_super",
+                "display_name": "Pager Super",
+                "role": "SUPERADMIN",
+                "email": "pg@example.com",
+                "phone": "9876543210",
+                "notify_channel": "ALL",
+                "password": "Pager1234",
+            },
+            csrf_token=csrf,
+        )
+        # Sample deposits already triggered 2*3=6 outbox notifications; verify page 2 of size 4 has 2 rows
+        st_n2, _, n2_bytes = self._get("/api/notifications?page=2&page_size=4")
+        self.assertEqual(st_n2, 200)
+        n2 = json.loads(n2_bytes.decode("utf-8"))
+        self.assertEqual(len(n2["notifications"]), 2)
+        self.assertEqual(n2["pagination"]["total_pages"], 2)
+
+        # Register 2nd user & verify admin/superadmin pagination (page_size=1, page=2)
+        self.cookies.clear()
+        _, _, s2_raw = self._get("/api/session")
+        csrf2 = json.loads(s2_raw.decode("utf-8"))["csrf_token"]
+        self._post_json(
+            "/api/auth/register",
+            {"username": "pg_user2", "role": "USER", "password": "Pager1234"},
+            csrf_token=csrf2,
+        )
+        self.cookies.clear()
+        _, _, s3_raw = self._get("/api/session")
+        csrf3 = json.loads(s3_raw.decode("utf-8"))["csrf_token"]
+        self._post_json("/api/auth/login", {"username": "pg_super", "password": "Pager1234"}, csrf_token=csrf3)
+
+        st_au, _, au_bytes = self._get("/api/admin/users?page=2&page_size=1")
+        self.assertEqual(st_au, 200)
+        au = json.loads(au_bytes.decode("utf-8"))
+        self.assertEqual(len(au["users"]), 1)
+        self.assertEqual(au["pagination"]["total"], 2)
+        self.assertEqual(au["pagination"]["total_pages"], 2)
+
+        st_sd, _, sd_bytes = self._get("/api/superadmin/dashboard?user_page=2&recent_page=2&page_size=1")
+        self.assertEqual(st_sd, 200)
+        sd = json.loads(sd_bytes.decode("utf-8"))
+        self.assertEqual(len(sd["per_user_activity"]), 1)
+        self.assertEqual(sd["user_pagination"]["page"], 2)
+        self.assertEqual(sd["user_pagination"]["total_pages"], 2)
+        self.assertEqual(len(sd["recent_activities"]), 1)
+        self.assertEqual(sd["recent_pagination"]["page"], 2)
+
+        # 4. Vercel WSGI adapter smoke test (HTTP + HTTPS X-Forwarded-Proto headers)
+        from api.index import _WSGIHandler
+
+        state = SimpleNamespace(
+            db_path=self.db_path,
+            rate_limiter=SlidingWindowRateLimiter(max_requests=120, window_seconds=60),
+            auth_rate_limiter=SlidingWindowRateLimiter(max_requests=8, window_seconds=60),
+            quiet=True,
+        )
+        raw_req = _wsgi_to_raw_request(
+            {
+                "REQUEST_METHOD": "GET",
+                "PATH_INFO": "/api/rates",
+                "QUERY_STRING": "page=1&page_size=5",
+                "HTTP_X_FORWARDED_PROTO": "https",
+                "HTTP_X_FORWARDED_FOR": "203.0.113.42",
+                "REMOTE_ADDR": "10.0.0.1",
+                "wsgi.input": io.BytesIO(b""),
+            }
+        )
+        w_handler = _WSGIHandler(raw_req, "10.0.0.1", state)
+        status, headers, body = _parse_http_response(w_handler.wfile.getvalue())
+        self.assertTrue(status.startswith("200"))
+        hdr_dict = {k.lower(): v for k, v in headers}
+        self.assertIn("strict-transport-security", hdr_dict)
+        self.assertIn("Secure", hdr_dict.get("set-cookie", ""))
+        self.assertEqual(len(json.loads(body.decode("utf-8"))["rates"]), 5)
+        self.assertIsNotNone(srv_mod)
+
 
 if __name__ == "__main__":
     unittest.main()

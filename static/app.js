@@ -30,6 +30,27 @@
     return (n < 0 ? "-₹" : "₹") + Math.abs(n).toLocaleString("en-IN");
   }
 
+  function renderPager(el, pg, onPage) {
+    if (!el) return;
+    if (!pg || !pg.total) {
+      el.classList.add("hidden");
+      el.innerHTML = "";
+      return;
+    }
+    el.classList.remove("hidden");
+    el.innerHTML = `
+      <span class="muted">${esc(t("pager_page"))} ${pg.page} ${esc(t("pager_of"))} ${pg.total_pages} (${pg.total} ${esc(t("pager_total"))})</span>
+      <div class="pager-controls">
+        <button type="button" class="btn btn-secondary btn-sm pager-prev" ${pg.has_prev ? "" : "disabled"}>${esc(t("pager_prev"))}</button>
+        <button type="button" class="btn btn-secondary btn-sm pager-next" ${pg.has_next ? "" : "disabled"}>${esc(t("pager_next"))}</button>
+      </div>
+    `;
+    const prevBtn = el.querySelector(".pager-prev");
+    const nextBtn = el.querySelector(".pager-next");
+    if (prevBtn && pg.has_prev) prevBtn.addEventListener("click", () => onPage(pg.page - 1));
+    if (nextBtn && pg.has_next) nextBtn.addEventListener("click", () => onPage(pg.page + 1));
+  }
+
   async function apiFetch(url, options = {}) {
     const headers = Object.assign(
       { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
@@ -136,10 +157,16 @@
     const tierFilter = document.getElementById("tier-filter");
     const simForm = document.getElementById("simulate-rate-form");
     const simStatus = document.getElementById("sim-status");
+    const ratesPager = document.getElementById("rates-pager");
+    let currRatesPage = 1;
+    let lastRatesData = null;
 
-    async function loadRates(tier = "") {
-      const query = tier ? `?tier=${encodeURIComponent(tier)}` : "";
-      const data = await apiFetch(`/api/rates${query}`, { method: "GET" });
+    async function loadRates(tier = "", page = 1) {
+      currRatesPage = page;
+      const params = new URLSearchParams({ page: String(page), page_size: "12" });
+      if (tier) params.set("tier", tier);
+      const data = await apiFetch(`/api/rates?${params.toString()}`, { method: "GET" });
+      lastRatesData = data;
       const tbody = ratesTable.querySelector("tbody");
       tbody.innerHTML = data.rates
         .map(
@@ -154,9 +181,15 @@
           </tr>`
         )
         .join("");
+      renderPager(ratesPager, data.pagination, (p) => loadRates(tierFilter ? tierFilter.value : "", p));
     }
 
-    loadRates();
+    loadRates("", 1);
+    window.addEventListener("vs:lang-changed", () => {
+      if (lastRatesData && lastRatesData.pagination) {
+        renderPager(ratesPager, lastRatesData.pagination, (p) => loadRates(tierFilter ? tierFilter.value : "", p));
+      }
+    });
     apiFetch("/api/session", { method: "GET" }).then((sess) => {
       const adminBox = document.getElementById("admin-rate-box");
       if (adminBox && sess.current_user && isAdminRole(sess.current_user.role)) {
@@ -165,7 +198,7 @@
     }).catch(() => {});
 
     if (tierFilter) {
-      tierFilter.addEventListener("change", () => loadRates(tierFilter.value));
+      tierFilter.addEventListener("change", () => loadRates(tierFilter.value, 1));
     }
     if (simForm) {
       simForm.addEventListener("submit", async (e) => {
@@ -182,7 +215,7 @@
         const s = res.simulation || res.published;
         simStatus.classList.remove("hidden");
         simStatus.innerHTML = `<strong>${isAdmin ? "Official Admin Rate Update Published:" : "Market Simulation Applied:"}</strong> ${esc(s.bank_name)} adjusted by ${s.delta_bps > 0 ? "+" : ""}${s.delta_bps} bps (peak FD now ${Number(s.new_peak_fd_rate).toFixed(2)}%). <strong>${s.alerts_triggered}</strong> alert(s) triggered.`;
-        await loadRates(tierFilter ? tierFilter.value : "");
+        await loadRates(tierFilter ? tierFilter.value : "", currRatesPage);
       });
     }
     return;
@@ -196,7 +229,9 @@
     const portDicgc = document.getElementById("portfolio-dicgc-box");
     const portAlerts = document.getElementById("portfolio-alerts-banner");
     const portPolicy = document.getElementById("port-policy-select");
+    const portPager = document.getElementById("portfolio-pager");
     const startInput = document.getElementById("dep_start");
+    let currPortPage = 1;
     const matInput = document.getElementById("dep_maturity");
     if (startInput && !startInput.value) startInput.value = new Date().toISOString().slice(0, 10);
     if (matInput && !matInput.value) {
@@ -271,18 +306,26 @@
 
       portList.querySelectorAll(".btn-del-dep").forEach((btn) => {
         btn.addEventListener("click", async () => {
-          const res = await apiFetch("/api/portfolio/delete", {
+          await apiFetch("/api/portfolio/delete", {
             method: "POST",
             body: JSON.stringify({ deposit_id: Number(btn.dataset.depId) }),
           });
-          renderPortfolio(res.portfolio);
+          await loadPortfolio(currPortPage);
         });
       });
+      renderPager(portPager, portfolio.pagination, (p) => loadPortfolio(p));
     }
 
-    async function loadPortfolio() {
+    async function loadPortfolio(page = currPortPage) {
+      currPortPage = page;
       const pol = portPolicy ? portPolicy.value : "RATE_CUT_EXPECTED";
-      const res = await apiFetch(`/api/portfolio?policy=${encodeURIComponent(pol)}&lang=${encodeURIComponent(i18n.getLang())}`, { method: "GET" });
+      const params = new URLSearchParams({
+        policy: pol,
+        lang: i18n.getLang(),
+        page: String(page),
+        page_size: "6",
+      });
+      const res = await apiFetch(`/api/portfolio?${params.toString()}`, { method: "GET" });
       renderPortfolio(res.portfolio);
     }
 
@@ -292,7 +335,7 @@
       errBox.classList.add("hidden");
       portfolioForm.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
       try {
-        const res = await apiFetch("/api/portfolio", {
+        await apiFetch("/api/portfolio", {
           method: "POST",
           body: JSON.stringify({
             holder_name: document.getElementById("dep_holder_name").value,
@@ -307,7 +350,7 @@
             notes: document.getElementById("dep_notes").value,
           }),
         });
-        renderPortfolio(res.portfolio);
+        await loadPortfolio(1);
       } catch (err) {
         errBox.textContent = err.message || "Check deposit fields.";
         errBox.classList.remove("hidden");
@@ -321,12 +364,12 @@
     });
 
     document.getElementById("btn-load-sample-portfolio").addEventListener("click", async () => {
-      const res = await apiFetch("/api/portfolio/sample", { method: "POST", body: "{}" });
-      renderPortfolio(res.portfolio);
+      await apiFetch("/api/portfolio/sample", { method: "POST", body: "{}" });
+      await loadPortfolio(1);
     });
-    if (portPolicy) portPolicy.addEventListener("change", loadPortfolio);
-    window.addEventListener("vs:lang-changed", loadPortfolio);
-    loadPortfolio();
+    if (portPolicy) portPolicy.addEventListener("change", () => loadPortfolio(currPortPage));
+    window.addEventListener("vs:lang-changed", () => loadPortfolio(currPortPage));
+    loadPortfolio(1);
     return;
   }
 
@@ -347,13 +390,21 @@
     const notifyForm = document.getElementById("notify-settings-form");
     const notifyStatus = document.getElementById("notify-save-status");
     const notifyOutboxTbody = document.querySelector("#notify-outbox-table tbody");
+    const notifyOutboxPager = document.getElementById("notify-outbox-pager");
+    const superUsersPager = document.getElementById("superadmin-users-pager");
+    const superRecentPager = document.getElementById("superadmin-recent-pager");
+    const adminUsersPager = document.getElementById("admin-users-pager");
     const regRoleSel = document.getElementById("reg_role");
     const adminCodeBox = document.getElementById("reg_admin_code_box");
     const bootstrapHint = document.getElementById("reg_bootstrap_hint");
     let hasAdmin = false;
     let activeActorRole = null;
+    let currOutboxPage = 1;
+    let currSuperUsersPage = 1;
+    let currSuperRecentPage = 1;
+    let currAdminPage = 1;
 
-    function renderNotificationOutbox(items) {
+    function renderNotificationOutbox(items, pagination) {
       if (!notifyOutboxTbody) return;
       notifyOutboxTbody.innerHTML = (items && items.length)
         ? items
@@ -376,12 +427,24 @@
             })
             .join("")
         : '<tr><td colspan="6" class="muted">No Email / WhatsApp / SMS alerts dispatched yet. Configure your contact above and click Send Test Alert or add an upcoming deposit.</td></tr>';
+      renderPager(notifyOutboxPager, pagination, (p) => loadNotificationOutbox(p));
     }
 
-    async function loadSuperAdminDashboard() {
+    async function loadNotificationOutbox(page = 1) {
+      currOutboxPage = page;
+      const res = await apiFetch(`/api/notifications?page=${page}&page_size=8`, { method: "GET" });
+      renderNotificationOutbox(res.notifications || [], res.pagination);
+    }
+
+    async function loadSuperAdminDashboard(uPage = currSuperUsersPage, rPage = currSuperRecentPage) {
       if (!superPanel) return;
+      currSuperUsersPage = uPage;
+      currSuperRecentPage = rPage;
       try {
-        const dash = await apiFetch("/api/superadmin/dashboard", { method: "GET" });
+        const dash = await apiFetch(
+          `/api/superadmin/dashboard?user_page=${uPage}&recent_page=${rPage}&page_size=8`,
+          { method: "GET" }
+        );
         const s = dash.summary;
         superPanel.classList.remove("hidden");
         if (superDashSub) {
@@ -412,6 +475,7 @@
                 )
                 .join("")
             : '<tr><td colspan="8" class="muted">No registered user activity yet.</td></tr>';
+          renderPager(superUsersPager, dash.user_pagination, (p) => loadSuperAdminDashboard(p, currSuperRecentPage));
         }
         if (superRecentTbody) {
           superRecentTbody.innerHTML = dash.recent_activities.length
@@ -426,6 +490,7 @@
                 )
                 .join("")
             : '<tr><td colspan="4" class="muted">No recent platform activity recorded yet.</td></tr>';
+          renderPager(superRecentPager, dash.recent_pagination, (p) => loadSuperAdminDashboard(currSuperUsersPage, p));
         }
       } catch (_) {
         superPanel.classList.add("hidden");
@@ -434,7 +499,7 @@
 
     const btnRefreshSuper = document.getElementById("btn-refresh-superadmin");
     if (btnRefreshSuper) {
-      btnRefreshSuper.addEventListener("click", loadSuperAdminDashboard);
+      btnRefreshSuper.addEventListener("click", () => loadSuperAdminDashboard(1, 1));
     }
 
     function syncAdminRegistrationUI() {
@@ -472,7 +537,7 @@
     function renderAdminUsers(data, currentUserId) {
       if (!adminPanel || !adminTbody) return;
       if (adminSummary) {
-        adminSummary.textContent = `Registered users: ${data.users.length} • Guest sessions: ${data.guest_sessions_total} (${data.dormant_guest_sessions} dormant)`;
+        adminSummary.textContent = `Registered users: ${data.total_users != null ? data.total_users : data.users.length} • Guest sessions: ${data.guest_sessions_total} (${data.dormant_guest_sessions} dormant)`;
       }
       if (adminInviteHint) {
         if (data.admin_invite_code) {
@@ -545,12 +610,14 @@
           }
         });
       });
+      renderPager(adminUsersPager, data.pagination, (p) => loadAdminUsers(currentUserId, p));
     }
 
-    async function loadAdminUsers(currentUserId) {
+    async function loadAdminUsers(currentUserId, page = currAdminPage) {
       if (!adminPanel) return;
+      currAdminPage = page;
       try {
-        const data = await apiFetch("/api/admin/users", { method: "GET" });
+        const data = await apiFetch(`/api/admin/users?page=${page}&page_size=10`, { method: "GET" });
         adminPanel.classList.remove("hidden");
         renderAdminUsers(data, currentUserId);
       } catch (_) {
@@ -605,7 +672,7 @@
           if (pEmail) pEmail.value = u.email || "";
           if (pPhone) pPhone.value = u.phone || "";
           if (pChan) pChan.value = u.notify_channel || "IN_APP";
-          renderNotificationOutbox(sess.notifications || []);
+          renderNotificationOutbox(sess.notifications || [], sess.notifications_pagination);
         }
         if (u.role === "SUPERADMIN") {
           await loadSuperAdminDashboard();
@@ -713,7 +780,7 @@
             notifyStatus.textContent = `Notification settings saved (${res.user.notify_channel}).`;
             notifyStatus.classList.remove("hidden");
           }
-          renderNotificationOutbox(res.notifications || []);
+          await loadNotificationOutbox(1);
         } catch (err) {
           if (notifyStatus) {
             notifyStatus.textContent = err.message || "Could not save notification settings.";
@@ -733,7 +800,7 @@
             notifyStatus.textContent = `Dispatched ${res.sent.length} notification(s) via configured channel(s).`;
             notifyStatus.classList.remove("hidden");
           }
-          renderNotificationOutbox(res.notifications || []);
+          await loadNotificationOutbox(1);
         } catch (err) {
           if (notifyStatus) {
             notifyStatus.textContent = err.message || "Test notification failed.";

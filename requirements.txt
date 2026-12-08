@@ -1,0 +1,2 @@
+# VaultStep requires zero external Python packages (Python 3.13 standard library only).
+# This file ensures Vercel and CI pipelines detect Python runtime cleanly.

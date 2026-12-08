@@ -83,7 +83,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=10" />
+  <link rel="stylesheet" href="/static/styles.css?v=11" />
 </head>
 <body data-page="{escape_html(path)}">
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -179,8 +179,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
     </div>
   </div>
 
-  <script src="/static/i18n.js?v=9" defer></script>
-  <script src="/static/app.js?v=11" defer></script>
+  <script src="/static/i18n.js?v=10" defer></script>
+  <script src="/static/app.js?v=12" defer></script>
 </body>
 </html>"""
 
@@ -604,6 +604,7 @@ def render_rates_page(csrf_token: str) -> str:
           </tbody>
         </table>
       </div>
+      <div id="rates-pager" class="pager-bar hidden"></div>
     </section>
     """
     return _layout("/rates", csrf_token, body)
@@ -695,6 +696,7 @@ def render_portfolio_page(csrf_token: str) -> str:
         <div id="portfolio-list" class="split-cards">
           <p class="muted">Loading your deposits...</p>
         </div>
+        <div id="portfolio-pager" class="pager-bar hidden"></div>
       </div>
     </section>
     """
@@ -841,6 +843,7 @@ def render_account_page(csrf_token: str) -> str:
           <tbody></tbody>
         </table>
       </div>
+      <div id="notify-outbox-pager" class="pager-bar hidden"></div>
     </section>
 
     <section id="superadmin-dashboard-panel" class="card hidden">
@@ -870,6 +873,7 @@ def render_account_page(csrf_token: str) -> str:
           <tbody></tbody>
         </table>
       </div>
+      <div id="superadmin-users-pager" class="pager-bar hidden"></div>
       <h3 class="superadmin-sub-heading" data-i18n="super_recent_h">Recent Platform Activity</h3>
       <div class="table-wrap">
         <table class="data-table" id="superadmin-recent-table">
@@ -884,6 +888,7 @@ def render_account_page(csrf_token: str) -> str:
           <tbody></tbody>
         </table>
       </div>
+      <div id="superadmin-recent-pager" class="pager-bar hidden"></div>
     </section>
 
     <section id="admin-users-panel" class="card hidden">
@@ -911,6 +916,7 @@ def render_account_page(csrf_token: str) -> str:
           <tbody></tbody>
         </table>
       </div>
+      <div id="admin-users-pager" class="pager-bar hidden"></div>
     </section>
     """
     return _layout("/account", csrf_token, body)

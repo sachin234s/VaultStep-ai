@@ -668,6 +668,23 @@ def log_notification_outbox(
         return int(cur.lastrowid) if cur.rowcount > 0 else None
 
 
+def paginate_list(items: list[Any], page: int = 1, page_size: int = 12) -> tuple[list[Any], dict[str, Any]]:
+    """Slice any ordered list consistently and return standard pagination metadata."""
+    total = len(items)
+    size = max(1, min(100, int(page_size)))
+    total_pages = max(1, (total + size - 1) // size)
+    curr = max(1, min(total_pages, int(page)))
+    start = (curr - 1) * size
+    return items[start : start + size], {
+        "page": curr,
+        "page_size": size,
+        "total": total,
+        "total_pages": total_pages,
+        "has_prev": curr > 1,
+        "has_next": curr < total_pages,
+    }
+
+
 def list_user_notifications(owner_key: str, limit: int = 25, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
     with get_connection(db_path) as conn:
         rows = conn.execute(
@@ -681,6 +698,39 @@ def list_user_notifications(owner_key: str, limit: int = 25, db_path: Path = DB_
             (owner_key, limit),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def list_user_notifications_paginated(
+    owner_key: str, page: int = 1, page_size: int = 8, db_path: Path = DB_PATH
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        total = int(
+            conn.execute(
+                "SELECT COUNT(*) AS c FROM notification_outbox WHERE owner_key = ?", (owner_key,)
+            ).fetchone()["c"]
+        )
+        size = max(1, min(50, int(page_size)))
+        total_pages = max(1, (total + size - 1) // size)
+        curr = max(1, min(total_pages, int(page)))
+        offset = (curr - 1) * size
+        rows = conn.execute(
+            """
+            SELECT id, channel, recipient, event_type, subject, message_body, delivery_status, provider_note, created_at
+            FROM notification_outbox
+            WHERE owner_key = ?
+            ORDER BY id DESC
+            LIMIT ? OFFSET ?
+            """,
+            (owner_key, size, offset),
+        ).fetchall()
+        return [dict(r) for r in rows], {
+            "page": curr,
+            "page_size": size,
+            "total": total,
+            "total_pages": total_pages,
+            "has_prev": curr > 1,
+            "has_next": curr < total_pages,
+        }
 
 
 def attach_user_to_session(session_id: str, user_id: int, db_path: Path = DB_PATH) -> str:
@@ -882,7 +932,9 @@ def delete_user_deposit(owner_key: str, deposit_id: int, db_path: Path = DB_PATH
         return cur.rowcount > 0
 
 
-def admin_list_users(dormant_days: int = 30, db_path: Path = DB_PATH) -> dict[str, Any]:
+def admin_list_users(
+    dormant_days: int = 30, page: int = 1, page_size: int = 10, db_path: Path = DB_PATH
+) -> dict[str, Any]:
     cutoff = (datetime.now(timezone.utc) - timedelta(days=dormant_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     with get_connection(db_path) as conn:
         rows = conn.execute(
@@ -917,8 +969,11 @@ def admin_list_users(dormant_days: int = 30, db_path: Path = DB_PATH) -> dict[st
             last_seen = u["last_seen_at"]
             u["is_dormant"] = (last_seen is None) or (last_seen < cutoff)
             users.append(u)
+        paged_users, pagination = paginate_list(users, page=page, page_size=page_size)
         return {
-            "users": users,
+            "users": paged_users,
+            "total_users": len(users),
+            "pagination": pagination,
             "guest_sessions_total": guest_total,
             "dormant_guest_sessions": dormant_guests,
         }
@@ -958,7 +1013,13 @@ def admin_purge_dormant(active_session_id: str, dormant_days: int = 30, db_path:
         return {"purged_guest_sessions": cur_guests.rowcount}
 
 
-def superadmin_activity_dashboard(dormant_days: int = 30, db_path: Path = DB_PATH) -> dict[str, Any]:
+def superadmin_activity_dashboard(
+    dormant_days: int = 30,
+    user_page: int = 1,
+    recent_page: int = 1,
+    page_size: int = 8,
+    db_path: Path = DB_PATH,
+) -> dict[str, Any]:
     """Return platform-wide metrics, per-user activity breakdown, and recent activity feed."""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=dormant_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     with get_connection(db_path) as conn:
@@ -1033,7 +1094,7 @@ def superadmin_activity_dashboard(dormant_days: int = 30, db_path: Path = DB_PAT
 
         recent: list[dict[str, Any]] = []
         for row in conn.execute(
-            "SELECT owner_key, mode, prompt_text, created_at FROM planner_requests ORDER BY id DESC LIMIT 10"
+            "SELECT owner_key, mode, prompt_text, created_at FROM planner_requests ORDER BY id DESC LIMIT 25"
         ).fetchall():
             actor = user_lookup.get(row["owner_key"], "Guest Session")
             detail = f"Mode: {row['mode']}" + (f" · \"{row['prompt_text'][:48]}\"" if row["prompt_text"] else "")
@@ -1041,7 +1102,7 @@ def superadmin_activity_dashboard(dormant_days: int = 30, db_path: Path = DB_PAT
                 {"timestamp": row["created_at"], "actor": actor, "action": "Planner Run", "detail": detail}
             )
         for row in conn.execute(
-            "SELECT owner_key, bank_name, deposit_type, principal_or_monthly_inr, created_at FROM user_deposits ORDER BY id DESC LIMIT 8"
+            "SELECT owner_key, bank_name, deposit_type, principal_or_monthly_inr, created_at FROM user_deposits ORDER BY id DESC LIMIT 20"
         ).fetchall():
             actor = user_lookup.get(row["owner_key"], "Guest Session")
             recent.append(
@@ -1053,7 +1114,7 @@ def superadmin_activity_dashboard(dormant_days: int = 30, db_path: Path = DB_PAT
                 }
             )
         for row in conn.execute(
-            "SELECT owner_key, bank_name, direction, target_rate, status, created_at FROM rate_alerts ORDER BY id DESC LIMIT 6"
+            "SELECT owner_key, bank_name, direction, target_rate, status, created_at FROM rate_alerts ORDER BY id DESC LIMIT 15"
         ).fetchall():
             actor = user_lookup.get(row["owner_key"], "Guest Session")
             recent.append(
@@ -1065,6 +1126,8 @@ def superadmin_activity_dashboard(dormant_days: int = 30, db_path: Path = DB_PAT
                 }
             )
         recent.sort(key=lambda r: r["timestamp"] or "", reverse=True)
+        paged_users, user_pagination = paginate_list(per_user, page=user_page, page_size=page_size)
+        paged_recent, recent_pagination = paginate_list(recent, page=recent_page, page_size=page_size)
 
         return {
             "summary": {
@@ -1083,6 +1146,8 @@ def superadmin_activity_dashboard(dormant_days: int = 30, db_path: Path = DB_PAT
                 "total_feedback": int(fb_agg["total"] or 0),
                 "helpful_feedback": int(fb_agg["helpful_cnt"] or 0),
             },
-            "per_user_activity": per_user,
-            "recent_activities": recent[:18],
+            "per_user_activity": paged_users,
+            "user_pagination": user_pagination,
+            "recent_activities": paged_recent,
+            "recent_pagination": recent_pagination,
         }

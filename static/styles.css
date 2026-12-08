@@ -620,3 +620,19 @@ input:focus, select:focus, textarea:focus { outline: 2px solid #10b981; border-c
   overflow-wrap: anywhere;
   vertical-align: top;
 }
+.pager-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 0.84rem;
+}
+.pager-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}

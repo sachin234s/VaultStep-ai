@@ -76,14 +76,14 @@ All `POST` requests require:
 
 ### Portfolio, Rates & Alerts
 - `POST /api/account/notifications` — Updates signed-in user's `email`, `phone` (`+91` normalized), and `notify_channel` (`IN_APP`/`EMAIL`/`WHATSAPP`/`SMS`/`ALL`).
-- `GET /api/notifications` / `POST /api/notifications/test` — Lists dispatched Email/WhatsApp/SMS `notification_outbox` log and sends a test alert on demand.
-- `GET /api/portfolio?policy=...&lang=...` — Returns enriched deposits, `URGENT_5_DAY`/`NOTICE_1_MONTH` alerts, DICGC warnings, reinvestment playbooks, and auto-syncs maturity notifications for signed-in users.
+- `GET /api/notifications?page=1&page_size=8` / `POST /api/notifications/test` — Returns paginated Email/WhatsApp/SMS `notification_outbox` log (`pagination`) and sends a test alert on demand.
+- `GET /api/portfolio?policy=...&lang=...&page=1&page_size=6` — Evaluates KPIs & maturity/DICGC alerts across all user deposits, returns paginated `deposits` + `pagination`, and auto-syncs maturity notifications.
 - `POST /api/portfolio` / `POST /api/portfolio/sample` / `POST /api/portfolio/delete` — CRUD scoped strictly to `owner_key` (`user:<id>` or `sess:<sid>`).
-- `GET /api/rates?tier=...` — Lists tracked FD/RD slabs.
+- `GET /api/rates?tier=...&page=1&page_size=12` — Lists paginated FD/RD slabs + `pagination` metadata.
 - `POST /api/rates/simulate` — Simulates `delta_bps` (`-200..+200`) and evaluates `ACTIVE` rate alerts.
 - `POST /api/admin/rates/update` — **RBAC Protected (`ADMIN`/`SUPERADMIN`, `403` otherwise)** official rate publisher.
-- `GET /api/admin/users` — **RBAC Protected (`ADMIN`/`SUPERADMIN`)** lists registered users, deposit counts, dormant session counts, and the active `admin_invite_code`.
-- `GET /api/superadmin/dashboard` — **RBAC Protected (`SUPERADMIN` only, `403` otherwise)** returns aggregate platform KPIs, per-user activity breakdown (deposits, plans, alerts, feedback), and recent activity feed.
+- `GET /api/admin/users?page=1&page_size=10` — **RBAC Protected (`ADMIN`/`SUPERADMIN`)** lists paginated registered users, deposit counts, dormant session counts, and the active `admin_invite_code`.
+- `GET /api/superadmin/dashboard?user_page=1&recent_page=1&page_size=8` — **RBAC Protected (`SUPERADMIN` only, `403` otherwise)** returns aggregate platform KPIs, paginated per-user activity breakdown (`user_pagination`), and paginated recent activity feed (`recent_pagination`).
 - `POST /api/admin/users/role` / `delete` / `purge-dormant` — **RBAC Protected (`ADMIN`/`SUPERADMIN`)** update user roles (only `SUPERADMIN` can assign/modify `SUPERADMIN`), remove dormant/unwanted accounts (with self/superadmin guards), and purge dormant guest sessions.
 - `POST /api/alerts` — Creates `ABOVE_OR_EQUAL` / `BELOW_OR_EQUAL` rate alert.
 
@@ -126,3 +126,16 @@ All `POST` requests require:
 - **Add a New Bank / Slab:** Append the bank metadata to `SUPPORTED_BANKS` and slabs to `SEED_RATES` in [app/rates_policy.py](../app/rates_policy.py); `VALID_BANK_IDS` in [app/security.py](../app/security.py) and bank checkboxes/dropdowns in [app/pages.py](../app/pages.py) derive automatically from `SUPPORTED_BANKS`.
 - **Add a New Language:** Add a translation block in `DIC` in [static/i18n.js](../static/i18n.js), update `VALID_LANGUAGES` in [app/security.py](../app/security.py), and add localized branches in [app/i18n.py](../app/i18n.py) and [app/portfolio.py](../app/portfolio.py).
 - **Testing HTTP Routes Without Sockets:** Use `_InMemoryHandler` in [tests/test_security_and_api.py](../tests/test_security_and_api.py) so integration tests run fast inside restricted sandboxes without binding TCP ports.
+
+---
+
+## 6. Vercel Deployment & GitHub Actions CI/CD
+
+VaultStep runs identically on Vercel via the WSGI entrypoint [api/index.py](../api/index.py) + [vercel.json](../vercel.json):
+- **Required Vercel Environment Variables (Production):**
+  - `VAULTSTEP_SESSION_SECRET` — **Set a fixed 32+ char random secret** so HMAC-signed cookies & CSRF tokens verify cleanly across all serverless instances.
+  - `VAULTSTEP_ADMIN_CODE` — Set a strong private admin invite secret (do not keep default POC code in production).
+  - Optional notification gateways: `VAULTSTEP_SMTP_HOST`, `VAULTSTEP_WHATSAPP_WEBHOOK_URL`, `VAULTSTEP_SMS_WEBHOOK_URL`.
+- **GitHub Repository Secrets (for `.github/workflows/ci-cd.yml`):**
+  - `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` (when omitted, CI still runs tests, CSP checks, and WSGI smoke tests cleanly and skips the deploy step).
+- **Important Serverless Storage Note:** On Vercel (`VERCEL=1`), SQLite writes automatically to `/tmp/vaultstep_data/vaultstep.db` (since `/var/task` is read-only), and HTTPS proxies receive `; Secure` cookies, HSTS headers, and `X-Forwarded-For` IP rate-limiting. Because Vercel `/tmp` is ephemeral per instance, use it for demos/previews and connect an external persistent DB (Postgres / Turso) before multi-instance production launch.

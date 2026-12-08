@@ -16,7 +16,8 @@ A zero-dependency, security-hardened Python 3.13 + SQLite + responsive HTML/CSS/
 - **Multi-Channel Alert Delivery (`Email` / `WhatsApp` / `SMS`):** Optionally capture Email and Mobile (`+91`) during registration (or update on `/account`), select `EMAIL`, `WHATSAPP`, `SMS`, `ALL`, or `IN_APP`, automatically dispatch deduplicated 5-day / 1-month maturity reminders & triggered bank rate alerts (via live SMTP/webhook env vars or local POC Outbox + one-click WhatsApp/Email links).
 - **Optional Specific Bank Picker & Expandable Booking Steps:** Filter across 12 supported Indian banks — **PSU** (`SBI`, `Bank of Baroda`, `PNB`, `Canara Bank`), **Private** (`HDFC Bank`, `ICICI Bank`, `Axis Bank`, `Kotak Mahindra Bank`), and **Small Finance Banks** (`Ujjivan SFB`, `Equitas SFB`, `Jana SFB`, `Suryoday SFB`) — and expand step-by-step NetBanking/App booking instructions (`<details>`) on any deposit card.
 - **Multilingual UI (`English | हिन्दी | ಕನ್ನಡ`):** Switch between English, Hindi, and Kannada in the header; both UI copy and generated walkthroughs/reinvestment guides adapt immediately.
-- **Rate Tracker & Alerts (`/rates`):** PSU, Private, and Small Finance Bank FD/RD slabs + rate-shift simulator/publisher (`+25/-25 bps`) triggering session alerts.
+- **Rate Tracker, Alerts & Pagination (`/rates`, `/portfolio`, `/account`):** PSU, Private, and Small Finance Bank FD/RD slabs + rate-shift simulator/publisher (`+25/-25 bps`), with server + UI pagination across Bank Rates, Deposits Portfolio, Notification Outbox, Admin Users, and SuperAdmin Activity tables.
+- **Vercel Serverless & GitHub Actions CI/CD Ready:** Includes [`api/index.py`](api/index.py) WSGI adapter, [`vercel.json`](vercel.json), zero-dep [`requirements.txt`](requirements.txt), and [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) with automated test/CSP checks & Vercel production deployment.
 - **Full 20-Point Launch & Security Checklist:** Custom 404, per-page meta & Open Graph tags, compressed PNG/SVG favicons & OG image, `robots.txt`, `sitemap.xml`, DPDP Act 2023 privacy policy & cookie consent, HMAC-signed `HttpOnly` sessions, CSRF tokens, rate limiting, and parameterized SQLite queries.
 
 ---
@@ -43,6 +44,8 @@ python3 -m unittest discover -s tests -v
 
 ## Project Structure
 - [main.py](main.py) — CLI entrypoint starting the local server (`127.0.0.1:8080`)
+- [api/index.py](api/index.py), [vercel.json](vercel.json), [requirements.txt](requirements.txt) — Vercel Python Serverless WSGI adapter & deployment routing config
+- [.github/workflows/ci-cd.yml](.github/workflows/ci-cd.yml) — GitHub Actions CI/CD (syntax, 18+ unit/security tests, CSP/WSGI smoke test, and Vercel deploy)
 - [app/server.py](app/server.py) — HTTP routing, RBAC, static/SEO serving, security middleware, and API handlers
 - [app/math_engine.py](app/math_engine.py) — Deterministic FD/RD compounding, reverse RD solver, TDS/DICGC checks, and Mode A/B solvers
 - [app/portfolio.py](app/portfolio.py) — Existing FD/RD portfolio enrichment, 5-day/1-month maturity alerts, and AI reinvestment planner

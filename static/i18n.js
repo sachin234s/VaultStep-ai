@@ -217,6 +217,11 @@
       port_est_mat: "Est. Maturity",
       port_ai_reinvest: "AI Reinvestment Strategy:",
       port_btn_remove: "Remove",
+      pager_prev: "← Prev",
+      pager_next: "Next →",
+      pager_page: "Page",
+      pager_of: "of",
+      pager_total: "total",
     },
     hi: {
       brand_sub: "भारतीय बैंक FD और RD AI प्लानर",
@@ -431,6 +436,11 @@
       port_est_mat: "अनुमानित परिपक्वता",
       port_ai_reinvest: "AI पुनर्निवेश रणनीति:",
       port_btn_remove: "हटाएँ",
+      pager_prev: "← पिछला",
+      pager_next: "अगला →",
+      pager_page: "पृष्ठ",
+      pager_of: "/",
+      pager_total: "कुल",
     },
     kn: {
       brand_sub: "ಭಾರತೀಯ ಬ್ಯಾಂಕ್ FD ಮತ್ತು RD AI ಪ್ಲಾನರ್",
@@ -645,6 +655,11 @@
       port_est_mat: "ಅಂದಾಜು ಮೆಚ್ಯೂರಿಟಿ",
       port_ai_reinvest: "AI ಮರುಹೂಡಿಕೆ ತಂತ್ರ:",
       port_btn_remove: "ತೆಗೆದುಹಾಕಿ",
+      pager_prev: "← ಹಿಂದಿನ",
+      pager_next: "ಮುಂದಿನ →",
+      pager_page: "ಪುಟ",
+      pager_of: "/",
+      pager_total: "ಒಟ್ಟು",
     },
   };
 

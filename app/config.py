@@ -7,7 +7,8 @@ import secrets
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data"
+IS_VERCEL = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"))
+DATA_DIR = Path("/tmp/vaultstep_data") if IS_VERCEL else (BASE_DIR / "data")
 STATIC_DIR = BASE_DIR / "static"
 
 DB_PATH = Path(os.environ.get("VAULTSTEP_DB_PATH", str(DATA_DIR / "vaultstep.db")))

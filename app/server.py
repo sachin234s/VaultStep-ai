@@ -20,7 +20,7 @@ from app.assets import (
     get_favicon_32_png,
     get_og_image_png,
 )
-from app.config import ADMIN_INVITE_CODE, DB_PATH, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS, STATIC_DIR
+from app.config import ADMIN_INVITE_CODE, DB_PATH, IS_VERCEL, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS, STATIC_DIR
 from app.db import (
     add_user_deposit,
     admin_delete_user,
@@ -42,8 +42,9 @@ from app.db import (
     get_user_by_username,
     init_db,
     list_user_deposits,
-    list_user_notifications,
+    list_user_notifications_paginated,
     log_analytics_event,
+    paginate_list,
     reset_session_data,
     resolve_owner_key,
     save_feedback,
@@ -121,6 +122,27 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return
         super().log_message(format, *args)
 
+    def _client_ip(self) -> str:
+        xff = (self.headers.get("X-Forwarded-For") or "").split(",", 1)[0].strip()
+        xri = (self.headers.get("X-Real-IP") or "").strip()
+        if xff:
+            return xff[:64]
+        if xri:
+            return xri[:64]
+        return self.client_address[0] if self.client_address else "local"
+
+    def _is_https(self) -> bool:
+        proto = (self.headers.get("X-Forwarded-Proto") or "").split(",", 1)[0].strip().lower()
+        return proto == "https" or IS_VERCEL
+
+    @staticmethod
+    def _parse_int_arg(qs: dict[str, list[str]], key: str, default: int, lo: int, hi: int) -> int:
+        try:
+            val = int(qs.get(key, [str(default)])[0])
+        except (TypeError, ValueError):
+            return default
+        return max(lo, min(hi, val))
+
     def _resolve_session(self) -> tuple[str, bool]:
         raw_cookie = self.headers.get("Cookie", "")
         jar = cookies.SimpleCookie()
@@ -141,11 +163,14 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         for k, v in security_headers().items():
             self.send_header(k, v)
+        if self._is_https():
+            self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         if sid and is_new:
             signed = sign_session_id(sid)
+            sec_flag = "; Secure" if self._is_https() else ""
             self.send_header(
                 "Set-Cookie",
-                f"{SESSION_COOKIE_NAME}={signed}; Path=/; Max-Age={SESSION_MAX_AGE_SECONDS}; HttpOnly; SameSite=Lax",
+                f"{SESSION_COOKIE_NAME}={signed}; Path=/; Max-Age={SESSION_MAX_AGE_SECONDS}; HttpOnly; SameSite=Lax{sec_flag}",
             )
 
     def _send_html(self, status: int, body: str, sid: str, is_new: bool) -> None:
@@ -195,7 +220,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         return data
 
     def _check_rate_limit(self, sid: str) -> bool:
-        client_ip = self.client_address[0] if self.client_address else "local"
+        client_ip = self._client_ip()
         allowed, retry_after = self.rate_limiter.allow(f"{client_ip}:{sid}")
         if not allowed:
             self.send_response(429)
@@ -298,6 +323,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             deposits = list_user_deposits(owner_key, self.db_path)
             portfolio_info = enrich_portfolio(deposits, db_path=self.db_path)
             sync_maturity_notifications_for_owner(owner_key, portfolio_info["maturity_alerts"], db_path=self.db_path)
+            notifs, notif_pg = list_user_notifications_paginated(owner_key, page=1, page_size=8, db_path=self.db_path)
             self._send_json(
                 200,
                 {
@@ -310,7 +336,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                     "alerts": get_rate_alerts(sid, db_path=self.db_path),
                     "maturity_alerts": portfolio_info["maturity_alerts"],
                     "portfolio_summary": portfolio_info["summary"],
-                    "notifications": list_user_notifications(owner_key, limit=25, db_path=self.db_path),
+                    "notifications": notifs,
+                    "notifications_pagination": notif_pg,
                     "feedback_history": get_session_feedback(sid, limit=8, db_path=self.db_path),
                     "global_feedback_stats": get_global_feedback_stats(self.db_path),
                 },
@@ -322,32 +349,45 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             qs = parse_qs(parsed.query)
             policy = qs.get("policy", ["RATE_CUT_EXPECTED"])[0]
             lang = qs.get("lang", ["en"])[0]
+            page = self._parse_int_arg(qs, "page", 1, 1, 500)
+            page_size = self._parse_int_arg(qs, "page_size", 6, 1, 50)
             owner_key, _ = resolve_owner_key(sid, self.db_path)
             deposits = list_user_deposits(owner_key, self.db_path)
             enriched = enrich_portfolio(deposits, policy_stance=policy, lang=lang, db_path=self.db_path)
             sync_maturity_notifications_for_owner(owner_key, enriched["maturity_alerts"], db_path=self.db_path)
+            paged_deps, pg_meta = paginate_list(enriched["deposits"], page=page, page_size=page_size)
+            enriched["deposits"] = paged_deps
+            enriched["pagination"] = pg_meta
             self._send_json(200, {"portfolio": enriched}, sid, is_new)
             return
         if path == "/api/notifications":
+            qs = parse_qs(parsed.query)
+            page = self._parse_int_arg(qs, "page", 1, 1, 500)
+            page_size = self._parse_int_arg(qs, "page_size", 8, 1, 50)
             owner_key, _ = resolve_owner_key(sid, self.db_path)
-            self._send_json(
-                200,
-                {"notifications": list_user_notifications(owner_key, limit=25, db_path=self.db_path)},
-                sid,
-                is_new,
+            items, pg_meta = list_user_notifications_paginated(
+                owner_key, page=page, page_size=page_size, db_path=self.db_path
             )
+            self._send_json(200, {"notifications": items, "pagination": pg_meta}, sid, is_new)
             return
         if path == "/api/rates":
             qs = parse_qs(parsed.query)
             tier = qs.get("tier", [None])[0]
-            self._send_json(200, {"rates": get_all_rates(tier=tier, db_path=self.db_path)}, sid, is_new)
+            page = self._parse_int_arg(qs, "page", 1, 1, 500)
+            page_size = self._parse_int_arg(qs, "page_size", 12, 1, 100)
+            all_rates = get_all_rates(tier=tier, db_path=self.db_path)
+            paged_rates, pg_meta = paginate_list(all_rates, page=page, page_size=page_size)
+            self._send_json(200, {"rates": paged_rates, "pagination": pg_meta}, sid, is_new)
             return
         if path == "/api/admin/users":
             _, current_user = resolve_owner_key(sid, self.db_path)
             if not current_user or not is_admin_role(current_user["role"]):
                 self._send_json(403, {"error": "Admin role required."}, sid, is_new)
                 return
-            payload = admin_list_users(db_path=self.db_path)
+            qs = parse_qs(parsed.query)
+            page = self._parse_int_arg(qs, "page", 1, 1, 500)
+            page_size = self._parse_int_arg(qs, "page_size", 10, 1, 50)
+            payload = admin_list_users(page=page, page_size=page_size, db_path=self.db_path)
             payload["admin_invite_code"] = ADMIN_INVITE_CODE
             self._send_json(200, payload, sid, is_new)
             return
@@ -356,7 +396,14 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             if not current_user or current_user["role"] != "SUPERADMIN":
                 self._send_json(403, {"error": "SuperAdmin role required."}, sid, is_new)
                 return
-            self._send_json(200, superadmin_activity_dashboard(db_path=self.db_path), sid, is_new)
+            qs = parse_qs(parsed.query)
+            user_page = self._parse_int_arg(qs, "user_page", 1, 1, 500)
+            recent_page = self._parse_int_arg(qs, "recent_page", 1, 1, 500)
+            page_size = self._parse_int_arg(qs, "page_size", 8, 1, 50)
+            dash = superadmin_activity_dashboard(
+                user_page=user_page, recent_page=recent_page, page_size=page_size, db_path=self.db_path
+            )
+            self._send_json(200, dash, sid, is_new)
             return
 
         # Custom 404 for unknown routes
@@ -534,7 +581,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/auth/register":
-            client_ip = self.client_address[0] if self.client_address else "local"
+            client_ip = self._client_ip()
             ok_auth, retry_after = self.auth_rate_limiter.allow(f"auth-reg:{client_ip}")
             if not ok_auth:
                 self._send_json(429, {"error": f"Too many auth attempts. Retry in {retry_after}s."}, sid, is_new)
@@ -572,7 +619,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/auth/login":
-            client_ip = self.client_address[0] if self.client_address else "local"
+            client_ip = self._client_ip()
             try:
                 clean = validate_login_payload(data)
             except ValidationError as exc:
@@ -615,9 +662,10 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             )
             portfolio_info = enrich_portfolio(list_user_deposits(owner_key, self.db_path), db_path=self.db_path)
             sync_maturity_notifications_for_owner(owner_key, portfolio_info["maturity_alerts"], db_path=self.db_path)
+            items, pg_meta = list_user_notifications_paginated(owner_key, page=1, page_size=8, db_path=self.db_path)
             self._send_json(
                 200,
-                {"user": updated_user, "notifications": list_user_notifications(owner_key, limit=25, db_path=self.db_path)},
+                {"user": updated_user, "notifications": items, "pagination": pg_meta},
                 sid,
                 is_new,
             )
@@ -642,9 +690,10 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 )
                 return
             sent = send_test_notification_for_user(current_user, db_path=self.db_path)
+            items, pg_meta = list_user_notifications_paginated(owner_key, page=1, page_size=8, db_path=self.db_path)
             self._send_json(
                 201,
-                {"sent": sent, "notifications": list_user_notifications(owner_key, limit=25, db_path=self.db_path)},
+                {"sent": sent, "notifications": items, "pagination": pg_meta},
                 sid,
                 is_new,
             )

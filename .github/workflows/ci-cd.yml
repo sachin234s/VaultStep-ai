@@ -1,0 +1,79 @@
+name: VaultStep CI/CD (Test, Security Audit & Vercel Deploy)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  ci:
+    name: Test, CSP & WSGI Smoke Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Compile Python modules (syntax check)
+        run: python3 -m compileall -q app api main.py tests
+
+      - name: Run full test suite (math, NLP, portfolio, RBAC, notifications, pagination, security, i18n)
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Verify CSP & WSGI entrypoint smoke test
+        env:
+          VAULTSTEP_DB_PATH: /tmp/ci_wsgi_smoke.db
+        run: |
+          python3 - <<'PY'
+          import io, json
+          from pathlib import Path
+          pages = Path("app/pages.py").read_text(encoding="utf-8")
+          for bad in ("onclick=", "onload=", "style=\""):
+              assert bad not in pages, f"Strict CSP violation found in app/pages.py: {bad}"
+
+          from api.index import app
+          captured = {}
+          def start_response(status, headers):
+              captured["status"] = status
+              captured["headers"] = headers
+
+          body = b"".join(app({
+              "REQUEST_METHOD": "GET",
+              "PATH_INFO": "/api/health",
+              "QUERY_STRING": "",
+              "REMOTE_ADDR": "127.0.0.1",
+              "wsgi.input": io.BytesIO(b""),
+          }, start_response))
+          assert captured["status"].startswith("200"), captured
+          assert json.loads(body.decode("utf-8"))["status"] == "ok"
+          print("CI CSP & Vercel WSGI smoke checks passed.")
+          PY
+
+  deploy-vercel:
+    name: Deploy Production to Vercel
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy with Vercel CLI (when secrets are configured)
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            echo "Skipping Vercel deploy: configure VERCEL_TOKEN, VERCEL_ORG_ID, and VERCEL_PROJECT_ID in GitHub Repository Secrets."
+            exit 0
+          fi
+          npm install --global vercel@latest
+          vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+          vercel build --prod --token="$VERCEL_TOKEN"
+          vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN"
