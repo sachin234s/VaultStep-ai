@@ -208,26 +208,26 @@
     function renderPortfolio(portfolio) {
       const s = portfolio.summary;
       portKpis.innerHTML = `
-        <div class="kpi"><span>Tracked Deposits</span><strong>${s.total_deposits}</strong></div>
-        <div class="kpi"><span>Urgent (≤5 Days) / 1-Mo</span><strong>${s.urgent_5_day_count} urgent • ${s.notice_1_month_count} soon</strong></div>
-        <div class="kpi"><span>Est. Maturity Total</span><strong>${formatINR(s.total_estimated_maturity_inr)}</strong></div>
+        <div class="kpi"><span>${esc(t("port_kpi_tracked"))}</span><strong>${s.total_deposits}</strong></div>
+        <div class="kpi"><span>${esc(t("port_kpi_alerts"))}</span><strong>${s.urgent_5_day_count} / ${s.notice_1_month_count}</strong></div>
+        <div class="kpi"><span>${esc(t("port_kpi_mat_total"))}</span><strong>${formatINR(s.total_estimated_maturity_inr)}</strong></div>
       `;
 
       if (portfolio.maturity_alerts && portfolio.maturity_alerts.length) {
         portAlerts.classList.remove("hidden");
-        portAlerts.innerHTML = `🔔 <strong>Maturity Action Alerts:</strong><br/>` + portfolio.maturity_alerts.map((a) => `• ${esc(a.message)}`).join("<br/>");
+        portAlerts.innerHTML = `🔔 <strong>${esc(t("port_alert_h"))}</strong><br/>` + portfolio.maturity_alerts.map((a) => `• ${esc(a.message)}`).join("<br/>");
       } else {
         portAlerts.classList.add("hidden");
       }
 
       if (portfolio.dicgc_warnings && portfolio.dicgc_warnings.length) {
-        portDicgc.innerHTML = `<div class="banner-warn"><strong>DICGC ₹5L Overlap Alert:</strong> ${portfolio.dicgc_warnings.map((w) => esc(w)).join(" | ")}</div>`;
+        portDicgc.innerHTML = `<div class="banner-warn"><strong>DICGC ₹5L:</strong> ${portfolio.dicgc_warnings.map((w) => esc(w)).join(" | ")}</div>`;
       } else {
-        portDicgc.innerHTML = s.total_deposits > 0 ? `<div class="banner-ok">All holders &amp; banks are safely within ₹5,00,000 DICGC insurance limits.</div>` : "";
+        portDicgc.innerHTML = s.total_deposits > 0 ? `<div class="banner-ok">${esc(t("port_dicgc_ok"))}</div>` : "";
       }
 
       if (!portfolio.deposits.length) {
-        portList.innerHTML = `<p class="muted">No existing FDs/RDs added yet. Add one on the left or click "Load Sample Family Deposits" above to preview 5-day &amp; 1-month alerts.</p>`;
+        portList.innerHTML = `<p class="muted">${esc(t("port_empty"))}</p>`;
         return;
       }
 
@@ -252,18 +252,18 @@
               </div>
               <div class="split-card-metrics">
                 <strong>${formatINR(d.estimated_maturity_inr)}</strong><br/>
-                <span class="muted">Est. Maturity</span>
+                <span class="muted">${esc(t("port_est_mat"))}</span>
               </div>
             </div>
             <div class="reinvest-summary">
-              <strong>AI Reinvestment Strategy:</strong> ${esc(re.summary)}
+              <strong>${esc(t("port_ai_reinvest"))}</strong> ${esc(re.summary)}
             </div>
             <details class="exec-details">
               <summary>${esc(t("expand_steps"))}</summary>
               <ul class="exec-steps-list">${re.steps.map((st) => `<li>${esc(st)}</li>`).join("")}</ul>
             </details>
             <div class="dep-actions">
-              <button type="button" class="btn btn-secondary btn-sm btn-del-dep" data-dep-id="${d.id}">Remove</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-del-dep" data-dep-id="${d.id}">${esc(t("port_btn_remove"))}</button>
             </div>
           </div>`;
         })

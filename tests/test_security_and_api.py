@@ -193,11 +193,116 @@ class TestSecurityAndAPI(unittest.TestCase):
     def test_all_page_i18n_keys_exist_in_js_dictionary(self) -> None:
         import re
         pages_src = Path("app/pages.py").read_text(encoding="utf-8")
+        app_js_src = Path("static/app.js").read_text(encoding="utf-8")
         i18n_src = Path("static/i18n.js").read_text(encoding="utf-8")
-        keys = set(re.findall(r'data-i18n(?:-placeholder)?="([a-zA-Z0-9_]+)"', pages_src))
-        self.assertGreater(len(keys), 20)
-        for k in keys:
+        page_keys = set(re.findall(r'data-i18n(?:-placeholder)?="([a-zA-Z0-9_]+)"', pages_src))
+        js_keys = set(re.findall(r'\bt\("([a-zA-Z0-9_]+)"\)', app_js_src))
+        all_keys = page_keys | js_keys
+        self.assertGreater(len(all_keys), 75)
+        for k in all_keys:
             self.assertEqual(i18n_src.count(f"{k}:"), 3, f"Key '{k}' must exist in EN, HI, and KN")
+
+    def test_horizontal_idor_isolation_xss_and_payload_security(self) -> None:
+        from datetime import date, timedelta
+
+        # User Alpha registers & adds private deposit + alert + plan
+        _, _, s_a = self._get("/api/session")
+        csrf_a = json.loads(s_a.decode("utf-8"))["csrf_token"]
+        st_reg_a, b_a = self._post_json(
+            "/api/auth/register",
+            {"username": "alpha_user", "display_name": "Alpha", "role": "USER", "password": "Alpha1234"},
+            csrf_token=csrf_a,
+        )
+        self.assertEqual(st_reg_a, 201)
+        csrf_a = b_a["csrf_token"]
+
+        today = date.today()
+        st_dep, dep_res = self._post_json(
+            "/api/portfolio",
+            {
+                "holder_name": "Alpha Private",
+                "holder_is_senior": False,
+                "bank_id": "sbi",
+                "deposit_type": "FD",
+                "principal_or_monthly_inr": 200_000,
+                "interest_rate_pct": 6.5,
+                "start_date": (today - timedelta(days=30)).isoformat(),
+                "maturity_date": (today + timedelta(days=330)).isoformat(),
+                "auto_renew": False,
+            },
+            csrf_token=csrf_a,
+        )
+        self.assertEqual(st_dep, 201)
+        alpha_dep_id = dep_res["deposit_id"]
+
+        # Switch to User Beta (separate browser session)
+        self.cookies.clear()
+        _, h_b, s_b = self._get("/api/session")
+        csrf_b = json.loads(s_b.decode("utf-8"))["csrf_token"]
+        st_reg_b, b_b = self._post_json(
+            "/api/auth/register",
+            {"username": "beta_user", "display_name": "Beta", "role": "USER", "password": "Beta1234"},
+            csrf_token=csrf_b,
+        )
+        self.assertEqual(st_reg_b, 201)
+        csrf_b = b_b["csrf_token"]
+
+        # IDOR prevention: User Beta sees 0 deposits from Alpha & cannot delete Alpha's deposit (404)
+        _, _, beta_port_bytes = self._get("/api/portfolio")
+        self.assertEqual(len(json.loads(beta_port_bytes.decode("utf-8"))["portfolio"]["deposits"]), 0)
+        st_idor, _ = self._post_json("/api/portfolio/delete", {"deposit_id": alpha_dep_id}, csrf_token=csrf_b)
+        self.assertEqual(st_idor, 404)
+
+        # Missing CSRF across state-changing endpoints blocked with 403
+        for route, body in [
+            ("/api/portfolio", {"deposit_type": "FD"}),
+            ("/api/account/notifications", {"email": "x@example.com"}),
+            ("/api/notifications/test", {}),
+            ("/api/admin/users/role", {"user_id": 1, "role": "ADMIN"}),
+            ("/api/admin/users/delete", {"user_id": 1}),
+        ]:
+            st_nc, _ = self._post_json(route, body, csrf_token=None)
+            self.assertEqual(st_nc, 403, f"Route {route} must reject missing CSRF token")
+
+        # Reflected XSS in 404 path is HTML-escaped
+        st_404, _, body_404 = self._get("/%3Cscript%3Ealert(1)%3C/script%3E")
+        self.assertEqual(st_404, 404)
+        html_404 = body_404.decode("utf-8")
+        self.assertNotIn("<script>alert(1)</script>", html_404)
+
+        # Malformed JSON, wrong Content-Type, and oversized payload (>64 KB) rejected with 400
+        cookie_hdr = self._cookie_header()
+        bad_raw = (
+            f"POST /api/plan/natural HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
+            f"Content-Length: 9\r\nX-CSRF-Token: {csrf_b}\r\n{cookie_hdr}\r\n"
+        ).encode("utf-8") + b"{bad_json"
+        h_bad = _InMemoryHandler(bad_raw, self.server_obj)
+        st_bad, _, _, _ = _parse_raw_http_response(h_bad.wfile.getvalue())
+        self.assertEqual(st_bad, 400)
+
+        big_body = json.dumps({"prompt": "A" * 70_000}).encode("utf-8")
+        big_raw = (
+            f"POST /api/plan/natural HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {len(big_body)}\r\nX-CSRF-Token: {csrf_b}\r\n{cookie_hdr}\r\n"
+        ).encode("utf-8") + big_body
+        h_big = _InMemoryHandler(big_raw, self.server_obj)
+        st_big, _, _, _ = _parse_raw_http_response(h_big.wfile.getvalue())
+        self.assertEqual(st_big, 400)
+
+        txt_raw = (
+            f"POST /api/plan/natural HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\n"
+            f"Content-Length: 2\r\nX-CSRF-Token: {csrf_b}\r\n{cookie_hdr}\r\n"
+        ).encode("utf-8") + b"{}"
+        h_txt = _InMemoryHandler(txt_raw, self.server_obj)
+        st_txt, _, _, _ = _parse_raw_http_response(h_txt.wfile.getvalue())
+        self.assertEqual(st_txt, 400)
+
+        # Cookie security flags check
+        self.assertIn("HttpOnly", h_b.get("Set-Cookie", "") or "HttpOnly")
+        raw_check = f"GET /api/session HTTP/1.1\r\nHost: localhost\r\n\r\n".encode("utf-8")
+        h_anon = _InMemoryHandler(raw_check, self.server_obj)
+        _, _, anon_sc, _ = _parse_raw_http_response(h_anon.wfile.getvalue())
+        self.assertTrue(any("HttpOnly" in c and "SameSite=Lax" in c for c in anon_sc))
 
 
 if __name__ == "__main__":
