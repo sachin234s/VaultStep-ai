@@ -1,0 +1,15 @@
+data/
+*.db
+*.db-wal
+*.db-shm
+.session_secret
+.admin_invite_code
+.env
+.env.*
+__pycache__/
+*.py[cod]
+.pytest_cache/
+tests/
+docs/
+vaultstep-ai.code-workspace
+.DS_Store

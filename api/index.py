@@ -92,6 +92,16 @@ def _wsgi_to_raw_request(environ: dict[str, Any]) -> bytes:
     method = str(environ.get("REQUEST_METHOD", "GET")).upper()
     path = environ.get("PATH_INFO", "/") or "/"
     query = environ.get("QUERY_STRING", "")
+    # If Vercel internal rewrite sets PATH_INFO to /api/index.py, recover original URI cleanly
+    if path == "/api/index.py":
+        orig = str(environ.get("RAW_URI") or environ.get("REQUEST_URI") or "/").strip()
+        if "?" in orig:
+            orig_path, orig_q = orig.split("?", 1)
+            path = orig_path or "/"
+            if not query:
+                query = orig_q
+        else:
+            path = orig or "/"
     target = f"{path}?{query}" if query else path
 
     body = b""

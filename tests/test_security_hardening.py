@@ -328,6 +328,17 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertIn("Sec-Fetch-Site: same-origin", raw)
         self.assertIn("Traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", raw)
 
+        # Recover original path when Vercel internal rewrite sets PATH_INFO to /api/index.py
+        rewritten = _wsgi_to_raw_request(
+            {
+                "REQUEST_METHOD": "GET",
+                "PATH_INFO": "/api/index.py",
+                "RAW_URI": "/rates?tier=PSU",
+                "HTTP_HOST": "app.vercel.app",
+            }
+        ).decode("utf-8")
+        self.assertTrue(rewritten.startswith("GET /rates?tier=PSU HTTP/1.1"))
+
 
 if __name__ == "__main__":
     unittest.main()
