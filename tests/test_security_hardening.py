@@ -328,7 +328,7 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertIn("Sec-Fetch-Site: same-origin", raw)
         self.assertIn("Traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", raw)
 
-        # Recover original path when Vercel internal rewrite sets PATH_INFO to /api/index.py
+        # Recover original path when Vercel internal rewrite passes __vs_route or RAW_URI
         rewritten = _wsgi_to_raw_request(
             {
                 "REQUEST_METHOD": "GET",
@@ -339,10 +339,46 @@ class TestSecurityHardening(unittest.TestCase):
         ).decode("utf-8")
         self.assertTrue(rewritten.startswith("GET /rates?tier=PSU HTTP/1.1"))
 
+        from api.index import app as wsgi_app
+
+        # Simulate Vercel rewrite delivering /static/styles.css via /api/index.py?__vs_route=/static/styles.css
+        css_cap = {}
+        css_body = b"".join(
+            wsgi_app(
+                {
+                    "REQUEST_METHOD": "GET",
+                    "PATH_INFO": "/api/index.py",
+                    "QUERY_STRING": "__vs_route=/static/styles.css",
+                    "HTTP_HOST": "app.vercel.app",
+                },
+                lambda st, hdrs: css_cap.update({"status": st, "headers": dict(hdrs)}),
+            )
+        )
+        self.assertEqual(css_cap["status"], "200 OK")
+        self.assertIn("text/css", css_cap["headers"].get("Content-Type", ""))
+        self.assertGreater(len(css_body), 500)
+
+        # Simulate Vercel rewrite merging query params (?tier=PSU&__vs_route=/api/rates)
+        api_cap = {}
+        api_body = b"".join(
+            wsgi_app(
+                {
+                    "REQUEST_METHOD": "GET",
+                    "PATH_INFO": "/api/index.py",
+                    "QUERY_STRING": "tier=PSU&page_size=2&__vs_route=/api/rates",
+                    "HTTP_HOST": "app.vercel.app",
+                },
+                lambda st, hdrs: api_cap.update({"status": st, "headers": dict(hdrs)}),
+            )
+        )
+        self.assertEqual(api_cap["status"], "200 OK")
+        rates_json = json.loads(api_body.decode("utf-8"))
+        self.assertEqual(len(rates_json["rates"]), 2)
+        self.assertTrue(all(r["tier"] == "PSU" for r in rates_json["rates"]))
+
         # Strict PEP 3333 WSGI validation via wsgiref.validate (exact str headers/status)
         from wsgiref.validate import validator
         import io
-        from api.index import app as wsgi_app
 
         validated = validator(wsgi_app)
         captured = {}

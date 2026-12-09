@@ -9,6 +9,7 @@ import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
+from urllib.parse import parse_qs, urlencode
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -112,8 +113,17 @@ def _wsgi_to_raw_request(environ: dict[str, Any]) -> bytes:
     method = str(environ.get("REQUEST_METHOD", "GET")).upper()
     path = environ.get("PATH_INFO", "/") or "/"
     query = environ.get("QUERY_STRING", "")
-    # If Vercel internal rewrite sets PATH_INFO to /api/index.py, recover original URI cleanly
-    if path == "/api/index.py":
+
+    # Extract explicit rewritten path injected by vercel.json (`__vs_route=/$1`)
+    if "__vs_route=" in query:
+        q_dict = parse_qs(query, keep_blank_values=True)
+        route_vals = q_dict.pop("__vs_route", None)
+        if route_vals and route_vals[0]:
+            path = route_vals[0]
+            if not path.startswith("/"):
+                path = "/" + path
+        query = urlencode(q_dict, doseq=True)
+    elif path == "/api/index.py":
         orig = str(environ.get("RAW_URI") or environ.get("REQUEST_URI") or "/").strip()
         if "?" in orig:
             orig_path, orig_q = orig.split("?", 1)
