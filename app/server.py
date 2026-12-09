@@ -329,6 +329,59 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         else:
             _LOG.debug("HTTP %s %s -> %d (%.2fms)", method, path, status, dur_ms, extra={**extra, "event": "http.asset"})
 
+    def _try_stateless_get(self, path: str) -> bool:
+        """Serve static assets, SEO files, and /api/health without touching database sessions."""
+        if path == "/favicon.svg":
+            self._send_bytes(200, "image/svg+xml", FAVICON_SVG.encode("utf-8"))
+            return True
+        if path in ("/favicon-32x32.png", "/favicon.ico"):
+            self._send_bytes(200, "image/png", get_favicon_32_png())
+            return True
+        if path == "/apple-touch-icon.png":
+            self._send_bytes(200, "image/png", get_apple_touch_png())
+            return True
+        if path == "/og-image.png":
+            self._send_bytes(200, "image/png", get_og_image_png())
+            return True
+        if path == "/robots.txt":
+            txt = "User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: /sitemap.xml\n"
+            self._send_bytes(200, "text/plain; charset=utf-8", txt.encode("utf-8"), cache="public, max-age=3600")
+            return True
+        if path == "/sitemap.xml":
+            xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+                "  <url><loc>/</loc><priority>1.0</priority></url>\n"
+                "  <url><loc>/portfolio</loc><priority>0.9</priority></url>\n"
+                "  <url><loc>/rates</loc><priority>0.9</priority></url>\n"
+                "  <url><loc>/account</loc><priority>0.7</priority></url>\n"
+                "  <url><loc>/privacy</loc><priority>0.5</priority></url>\n"
+                "  <url><loc>/terms</loc><priority>0.5</priority></url>\n"
+                "</urlset>\n"
+            )
+            self._send_bytes(200, "application/xml; charset=utf-8", xml.encode("utf-8"), cache="public, max-age=3600")
+            return True
+        if path.startswith("/static/"):
+            rel = path[len("/static/") :]
+            target = (STATIC_DIR / rel).resolve()
+            if target.is_relative_to(STATIC_DIR.resolve()) and target.is_file():
+                ctype, _ = mimetypes.guess_type(str(target))
+                self._send_bytes(200, ctype or "application/octet-stream", target.read_bytes(), cache="public, max-age=300")
+                return True
+            return False
+        if path == "/api/health":
+            self._send_json(
+                200,
+                {
+                    "status": "ok",
+                    "service": "VaultStep",
+                    "storage": "turso" if is_turso_active(self.db_path) else "sqlite",
+                    "telemetry": otel_status(),
+                },
+            )
+            return True
+        return False
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
@@ -337,9 +390,13 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         self._last_status = 200
         with quiet_logs(getattr(self.server, "quiet", False)):
             with start_span("http.request", {"method": "GET", "path": path}, trace_id=trace_id, parent_span_id=parent_span_id):
-                sid, is_new = self._resolve_session()
-                csrf = generate_csrf_token(sid)
+                sid: str | None = None
+                is_new = False
                 try:
+                    if self._try_stateless_get(path):
+                        return
+                    sid, is_new = self._resolve_session()
+                    csrf = generate_csrf_token(sid)
                     self._handle_get(parsed, path, sid, is_new, csrf)
                 except Exception:
                     self._last_status = 500

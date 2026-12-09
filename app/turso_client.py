@@ -94,12 +94,13 @@ class TursoCursor:
 class TursoConnection:
     """Drop-in sqlite3.Connection subset talking to Turso /v2/pipeline over HTTPS."""
 
-    def __init__(self, base_url: str, auth_token: str, timeout: float = 10.0) -> None:
+    def __init__(self, base_url: str, auth_token: str, timeout: float = 4.5) -> None:
         self._base_url = normalize_turso_http_url(base_url)
         self._token = auth_token
         self._timeout = timeout
         self._baton: str | None = None
         self._in_tx = False
+        self._fk_pending = False
         self._closed = False
 
     def _post_pipeline(self, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -154,12 +155,20 @@ class TursoConnection:
     def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> TursoCursor:
         stripped = sql.strip()
         upper = stripped.upper()
-        # Turso manages WAL server-side; skip PRAGMA journal_mode=WAL to save a roundtrip
+        # Turso manages WAL server-side; defer PRAGMA foreign_keys to first actual pipeline batch
         if upper.startswith("PRAGMA JOURNAL_MODE"):
+            return TursoCursor()
+        if upper.startswith("PRAGMA FOREIGN_KEYS"):
+            self._fk_pending = True
             return TursoCursor()
 
         if upper.startswith("BEGIN"):
-            self._post_pipeline([{"type": "execute", "stmt": {"sql": stripped}}])
+            reqs: list[dict[str, Any]] = []
+            if self._fk_pending:
+                reqs.append({"type": "execute", "stmt": {"sql": "PRAGMA foreign_keys=ON"}})
+                self._fk_pending = False
+            reqs.append({"type": "execute", "stmt": {"sql": stripped}})
+            self._post_pipeline(reqs)
             self._in_tx = True
             return TursoCursor()
 
@@ -175,8 +184,10 @@ class TursoConnection:
                 self._in_tx = False
             return TursoCursor()
 
-        # Start explicit transaction on first write if not already inside BEGIN
-        reqs: list[dict[str, Any]] = []
+        reqs = []
+        if self._fk_pending:
+            reqs.append({"type": "execute", "stmt": {"sql": "PRAGMA foreign_keys=ON"}})
+            self._fk_pending = False
         is_write = upper.startswith(("INSERT", "UPDATE", "DELETE", "CREATE", "ALTER", "DROP"))
         if is_write and not self._in_tx:
             reqs.append({"type": "execute", "stmt": {"sql": "BEGIN"}})
@@ -194,7 +205,12 @@ class TursoConnection:
         statements = [s.strip() for s in script.split(";") if s.strip()]
         if not statements:
             return
-        reqs = [{"type": "execute", "stmt": {"sql": stmt}} for stmt in statements]
+        reqs: list[dict[str, Any]] = []
+        if self._fk_pending:
+            reqs.append({"type": "execute", "stmt": {"sql": "PRAGMA foreign_keys=ON"}})
+            self._fk_pending = False
+        for stmt in statements:
+            reqs.append({"type": "execute", "stmt": {"sql": stmt}})
         self._post_pipeline(reqs)
 
     def executemany(self, sql: str, seq_of_params: list[tuple[Any, ...]] | list[list[Any]]) -> TursoCursor:
@@ -202,6 +218,9 @@ class TursoConnection:
         if not rows_list:
             return TursoCursor()
         reqs: list[dict[str, Any]] = []
+        if self._fk_pending:
+            reqs.append({"type": "execute", "stmt": {"sql": "PRAGMA foreign_keys=ON"}})
+            self._fk_pending = False
         if not self._in_tx:
             reqs.append({"type": "execute", "stmt": {"sql": "BEGIN"}})
             self._in_tx = True
@@ -214,6 +233,26 @@ class TursoConnection:
             )
         results = self._post_pipeline(reqs)
         return self._parse_execute_result(results[-1])
+
+    def commit_and_close(self) -> None:
+        """Commit open transaction (if any) and close stream baton in a single HTTP request."""
+        if self._closed:
+            return
+        reqs: list[dict[str, Any]] = []
+        if self._in_tx:
+            reqs.append({"type": "execute", "stmt": {"sql": "COMMIT"}})
+            self._in_tx = False
+        if self._baton:
+            reqs.append({"type": "close"})
+        self._closed = True
+        if reqs:
+            try:
+                self._post_pipeline(reqs)
+            except sqlite3.Error:
+                if not reqs or reqs[0].get("stmt", {}).get("sql") == "COMMIT":
+                    raise
+            finally:
+                self._baton = None
 
     def commit(self) -> None:
         if self._in_tx:

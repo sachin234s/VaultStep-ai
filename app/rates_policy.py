@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
-from app.config import DB_PATH, DICGC_INSURANCE_CAP_INR, TDS_THRESHOLD_REGULAR_INR, TDS_THRESHOLD_SENIOR_INR
-from app.db import get_connection, utc_now_iso
+from app.config import DB_PATH, DICGC_INSURANCE_CAP_INR, TDS_THRESHOLD_REGULAR_INR, TDS_THRESHOLD_SENIOR_INR, TURSO_URL
+from app.db import get_connection, is_turso_active, utc_now_iso
+
+_SEEDED_TARGETS: set[tuple[str, bool, str]] = set()
 
 SUPPORTED_BANKS: tuple[dict[str, str], ...] = (
     {"bank_id": "sbi", "bank_name": "State Bank of India (SBI)", "short_name": "SBI", "tier": "PSU"},
@@ -132,10 +135,16 @@ POLICY_PROFILES: dict[str, dict[str, str]] = {
 
 
 def seed_rates_if_empty(db_path: Path = DB_PATH) -> None:
+    use_turso = is_turso_active(db_path)
+    turso_url = (os.environ.get("VAULTSTEP_TURSO_URL", "").strip() or TURSO_URL) if use_turso else ""
+    cache_key = (str(db_path), use_turso, turso_url)
+    if cache_key in _SEEDED_TARGETS and (use_turso or db_path.exists()):
+        return
     now = utc_now_iso()
     with get_connection(db_path) as conn:
         count = conn.execute("SELECT COUNT(*) AS c FROM rate_snapshots").fetchone()["c"]
         if count >= len(SEED_RATES):
+            _SEEDED_TARGETS.add(cache_key)
             return
         rows_to_insert = [
             (
@@ -162,6 +171,7 @@ def seed_rates_if_empty(db_path: Path = DB_PATH) -> None:
             """,
             rows_to_insert,
         )
+        _SEEDED_TARGETS.add(cache_key)
 
 
 def get_all_rates(tier: str | None = None, db_path: Path = DB_PATH) -> list[dict[str, Any]]:

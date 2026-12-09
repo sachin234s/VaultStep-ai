@@ -35,12 +35,11 @@ def get_connection(db_path: Path = DB_PATH) -> Iterator[Any]:
         try:
             conn.execute("PRAGMA foreign_keys=ON;")
             yield conn
-            conn.commit()
+            conn.commit_and_close()
         except Exception:
             conn.rollback()
-            raise
-        finally:
             conn.close()
+            raise
         return
 
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -58,8 +57,38 @@ def get_connection(db_path: Path = DB_PATH) -> Iterator[Any]:
         conn.close()
 
 
+_INITIALIZED_TARGETS: set[tuple[str, bool, str]] = set()
+
+
 def init_db(db_path: Path = DB_PATH) -> None:
+    use_turso = is_turso_active(db_path)
+    turso_url = (os.environ.get("VAULTSTEP_TURSO_URL", "").strip() or TURSO_URL) if use_turso else ""
+    cache_key = (str(db_path), use_turso, turso_url)
+    if cache_key in _INITIALIZED_TARGETS and (use_turso or db_path.exists()):
+        return
+
     with get_connection(db_path) as conn:
+        # Single fast probe checks whether all modern tables & columns already exist
+        schema_rows = conn.execute(
+            """
+            SELECT name, sql FROM sqlite_master
+            WHERE type='table' AND name IN (
+                'users', 'sessions', 'rate_alerts', 'user_deposits',
+                'notification_outbox', 'rate_snapshots', 'learned_preferences'
+            )
+            """
+        ).fetchall()
+        schema_map = {str(r["name"]): str(r["sql"] or "") for r in schema_rows}
+        already_modern = (
+            len(schema_map) == 7
+            and "notify_channel" in schema_map.get("users", "")
+            and "user_id" in schema_map.get("sessions", "")
+            and "owner_key" in schema_map.get("rate_alerts", "")
+        )
+        if already_modern:
+            _INITIALIZED_TARGETS.add(cache_key)
+            return
+
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS users (
@@ -202,38 +231,47 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 notes TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             );
+
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_notify_dedupe ON notification_outbox(owner_key, dedupe_key) WHERE dedupe_key != '';
+            CREATE INDEX IF NOT EXISTS idx_notify_owner ON notification_outbox(owner_key);
+            CREATE INDEX IF NOT EXISTS idx_learned_preferences_owner_key ON learned_preferences(owner_key);
+            CREATE INDEX IF NOT EXISTS idx_planner_requests_owner_key ON planner_requests(owner_key);
+            CREATE INDEX IF NOT EXISTS idx_strategy_responses_owner_key ON strategy_responses(owner_key);
+            CREATE INDEX IF NOT EXISTS idx_user_feedback_owner_key ON user_feedback(owner_key);
+            CREATE INDEX IF NOT EXISTS idx_rate_alerts_owner_key ON rate_alerts(owner_key);
             """
         )
-        ucols = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
-        if "email" not in ucols:
-            conn.execute("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT '';")
-        if "phone" not in ucols:
-            conn.execute("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT '';")
-        if "notify_channel" not in ucols:
-            conn.execute("ALTER TABLE users ADD COLUMN notify_channel TEXT NOT NULL DEFAULT 'IN_APP';")
-        conn.execute(
-            "CREATE UNIQUE INDEX IF NOT EXISTS idx_notify_dedupe ON notification_outbox(owner_key, dedupe_key) WHERE dedupe_key != '';"
-        )
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_notify_owner ON notification_outbox(owner_key);")
+        # Only inspect legacy schemas when `users` or `rate_alerts` pre-existed without modern columns
+        if "users" in schema_map and "notify_channel" not in schema_map["users"]:
+            ucols = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+            if "email" not in ucols:
+                conn.execute("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT '';")
+            if "phone" not in ucols:
+                conn.execute("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT '';")
+            if "notify_channel" not in ucols:
+                conn.execute("ALTER TABLE users ADD COLUMN notify_channel TEXT NOT NULL DEFAULT 'IN_APP';")
 
-        cols = [r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()]
-        if "user_id" not in cols:
-            conn.execute("ALTER TABLE sessions ADD COLUMN user_id INTEGER;")
-        for tbl in ("learned_preferences", "planner_requests", "strategy_responses", "user_feedback", "rate_alerts"):
-            tcols = [r["name"] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()]
-            if "owner_key" not in tcols:
-                conn.execute(f"ALTER TABLE {tbl} ADD COLUMN owner_key TEXT NOT NULL DEFAULT '';")
-            conn.execute(
-                f"""
-                UPDATE {tbl}
-                SET owner_key = COALESCE(
-                    (SELECT 'user:' || s.user_id FROM sessions s WHERE s.session_id = {tbl}.session_id AND s.user_id IS NOT NULL),
-                    'sess:' || session_id
+        if "sessions" in schema_map and "user_id" not in schema_map["sessions"]:
+            cols = [r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()]
+            if "user_id" not in cols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN user_id INTEGER;")
+
+        if "rate_alerts" in schema_map and "owner_key" not in schema_map["rate_alerts"]:
+            for tbl in ("learned_preferences", "planner_requests", "strategy_responses", "user_feedback", "rate_alerts"):
+                tcols = [r["name"] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()]
+                if "owner_key" not in tcols:
+                    conn.execute(f"ALTER TABLE {tbl} ADD COLUMN owner_key TEXT NOT NULL DEFAULT '';")
+                conn.execute(
+                    f"""
+                    UPDATE {tbl}
+                    SET owner_key = COALESCE(
+                        (SELECT 'user:' || s.user_id FROM sessions s WHERE s.session_id = {tbl}.session_id AND s.user_id IS NOT NULL),
+                        'sess:' || session_id
+                    )
+                    WHERE owner_key = ''
+                    """
                 )
-                WHERE owner_key = ''
-                """
-            )
-            conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{tbl}_owner_key ON {tbl}(owner_key);")
+        _INITIALIZED_TARGETS.add(cache_key)
 
 
 def _owner_key_in_conn(conn: sqlite3.Connection, session_id: str) -> str:
@@ -262,10 +300,14 @@ def ensure_session(session_id: str, db_path: Path = DB_PATH) -> dict[str, Any]:
                 """,
                 (session_id, f"sess:{session_id}", json.dumps(["PSU", "PRIVATE", "SFB"]), "Default balanced Indian saver profile", now),
             )
-            row = conn.execute(
-                "SELECT * FROM sessions WHERE session_id = ?", (session_id,)
-            ).fetchone()
-        else:
+            return {
+                "session_id": session_id,
+                "user_id": None,
+                "created_at": now,
+                "last_seen_at": now,
+                "consent_analytics": 0,
+            }
+        if str(row["last_seen_at"] or "")[:16] != now[:16]:
             conn.execute(
                 "UPDATE sessions SET last_seen_at = ? WHERE session_id = ?", (now, session_id)
             )

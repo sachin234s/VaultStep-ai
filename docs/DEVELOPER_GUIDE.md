@@ -187,4 +187,17 @@ VaultStep uses Python stdlib `logging` + W3C `traceparent` correlation with zero
 ### Enabling Full OpenTelemetry OTLP Export (Optional)
 Out of the box, VaultStep implements W3C Trace Context (`trace_id`, `span_id`, `X-Trace-Id`, `traceparent`) without external pip dependencies so Vercel cold starts stay fast. To export spans to Grafana Tempo, Honeycomb, Datadog, or Jaeger:
 1. Add `opentelemetry-api`, `opentelemetry-sdk`, and `opentelemetry-exporter-otlp-proto-http` to `requirements.txt`.
-2. Set `VAULTSTEP_OTEL_ENABLED=true` and `OTEL_EXPORTER_OTLP_ENDPOINT=https://<your-collector>/v1/traces`.
+2. Set `VAULTSTEP_OTEL_ENABLED=true`, `OTEL_SERVICE_NAME=vaultstep-ai`, `OTEL_EXPORTER_OTLP_ENDPOINT=https://<your-collector>/v1/traces`, and collector auth headers via `OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic%20...` (Grafana Cloud) or `x-honeycomb-team=<api-key>`.
+
+---
+
+## 8. Live Email (SMTP), WhatsApp & SMS Notification Setup
+
+When notification gateway variables are omitted, VaultStep records all triggered alerts safely in the in-app **Notification Outbox** (`LOGGED_POC`). To enable live delivery:
+- **Email (SMTP Relay — e.g. Gmail App Password, Brevo, or Resend):**
+  - `VAULTSTEP_SMTP_HOST` (e.g. `smtp.gmail.com` or `smtp.resend.com`), `VAULTSTEP_SMTP_PORT=587`, `VAULTSTEP_SMTP_USER`, `VAULTSTEP_SMTP_PASS` (use an App Password, never your primary password), `VAULTSTEP_SMTP_FROM`.
+- **WhatsApp & SMS Webhooks (`VAULTSTEP_WHATSAPP_WEBHOOK_URL`, `VAULTSTEP_SMS_WEBHOOK_URL`):**
+  - VaultStep sends JSON `POST` requests (with optional `Authorization: Bearer <token>`):
+    - WhatsApp: `{"channel": "whatsapp", "to": "+919876543210", "subject": "...", "message": "..."}`
+    - SMS: `{"channel": "sms", "to": "+919876543210", "message": "<subject>: <body>"}` (capped at 320 chars)
+  - Connect Twilio/Interakt/MSG91/Gupshup via a lightweight HTTP relay (such as a Cloudflare Worker, Pipedream, or Make webhook) that maps that JSON payload to your provider's API.

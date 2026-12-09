@@ -302,6 +302,32 @@ class TestSecurityHardening(unittest.TestCase):
         parsed = json.loads(_JsonLogFormatter().format(cm.records[-1]))
         self.assertIn("+05:30", parsed["ts_ist"])
 
+    def test_stateless_health_and_static_skip_db_and_wsgi_forwards_headers(self) -> None:
+        from unittest.mock import patch
+        from api.index import _wsgi_to_raw_request
+
+        # /api/health & /static/* must never call ensure_session
+        with patch("app.server.ensure_session", side_effect=AssertionError("DB session hit unexpectedly!")):
+            st_h, _, _ = self._req("GET", "/api/health")
+            self.assertEqual(st_h, 200)
+            st_css, _, _ = self._req("GET", "/static/styles.css")
+            self.assertEqual(st_css, 200)
+
+        raw = _wsgi_to_raw_request(
+            {
+                "REQUEST_METHOD": "POST",
+                "PATH_INFO": "/api/consent",
+                "HTTP_HOST": "app.vercel.app",
+                "HTTP_ORIGIN": "https://app.vercel.app",
+                "HTTP_SEC_FETCH_SITE": "same-origin",
+                "HTTP_X_FORWARDED_HOST": "app.vercel.app",
+                "HTTP_TRACEPARENT": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+            }
+        ).decode("utf-8")
+        self.assertIn("Origin: https://app.vercel.app", raw)
+        self.assertIn("Sec-Fetch-Site: same-origin", raw)
+        self.assertIn("Traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", raw)
+
 
 if __name__ == "__main__":
     unittest.main()

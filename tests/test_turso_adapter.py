@@ -130,8 +130,12 @@ class TestTursoAdapter(unittest.TestCase):
             ):
                 init_db(DB_PATH)
                 seed_rates_if_empty(DB_PATH)
+                cold_start_http_calls = len(sim.calls)
+                self.assertLessEqual(cold_start_http_calls, 8)
                 rates = get_all_rates(db_path=DB_PATH)
                 self.assertEqual(len(rates), 72)
+                # Warm cache skips redundant seed_rates check
+                self.assertEqual(len(sim.calls), cold_start_http_calls + 2)
 
                 self.assertEqual(count_admin_users(db_path=DB_PATH), 0)
                 u1, err = create_user_with_bootstrap(

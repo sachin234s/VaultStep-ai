@@ -116,9 +116,14 @@ def _wsgi_to_raw_request(environ: dict[str, Any]) -> bytes:
     for env_key, hdr_name in (
         ("HTTP_COOKIE", "Cookie"),
         ("HTTP_X_CSRF_TOKEN", "X-CSRF-Token"),
+        ("HTTP_ORIGIN", "Origin"),
+        ("HTTP_SEC_FETCH_SITE", "Sec-Fetch-Site"),
+        ("HTTP_X_FORWARDED_HOST", "X-Forwarded-Host"),
         ("HTTP_X_FORWARDED_FOR", "X-Forwarded-For"),
         ("HTTP_X_REAL_IP", "X-Real-IP"),
         ("HTTP_X_FORWARDED_PROTO", "X-Forwarded-Proto"),
+        ("HTTP_TRACEPARENT", "Traceparent"),
+        ("HTTP_USER_AGENT", "User-Agent"),
         ("HTTP_ACCEPT", "Accept"),
     ):
         val = environ.get(env_key)

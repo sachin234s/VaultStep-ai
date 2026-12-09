@@ -89,7 +89,9 @@ def _get_optional_otel_tracer() -> Any:
                 )
                 from opentelemetry.sdk.trace.export import BatchSpanProcessor  # type: ignore[import-not-found]
 
-                provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint)))
+                # Let OTLPSpanExporter natively pick up OTEL_EXPORTER_OTLP_HEADERS / auth headers too
+                exporter_endpoint = endpoint if endpoint.rstrip("/").endswith("/v1/traces") else f"{endpoint.rstrip('/')}/v1/traces"
+                provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=exporter_endpoint)))
             except Exception:
                 pass
         trace.set_tracer_provider(provider)
