@@ -29,6 +29,9 @@ from app.db import (
     list_user_notifications,
     log_notification_outbox,
 )
+from app.telemetry import get_logger
+
+_LOG = get_logger("notifications")
 
 
 def expand_delivery_targets(notify_channel: str, email: str, phone: str) -> list[tuple[str, str]]:
@@ -69,6 +72,7 @@ def _send_email_smtp(recipient: str, subject: str, body: str) -> tuple[str, str]
             server.send_message(msg)
         return "SENT_LIVE", f"Dispatched via SMTP ({SMTP_HOST})."
     except Exception as exc:
+        _LOG.warning("SMTP dispatch failed (%s): %s", SMTP_HOST, str(exc)[:160], extra={"event": "notify.smtp_failed"})
         return "FAILED", f"SMTP error: {str(exc)[:160]}"
 
 
@@ -84,6 +88,7 @@ def _post_webhook(url: str, token: str, payload: dict[str, Any], label: str, env
         with urllib.request.urlopen(req, timeout=8) as resp:
             return "SENT_LIVE", f"Delivered via {label} webhook (HTTP {resp.status})."
     except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        _LOG.warning("%s webhook dispatch failed: %s", label, str(exc)[:160], extra={"event": "notify.webhook_failed"})
         return "FAILED", f"{label} webhook error: {str(exc)[:160]}"
 
 

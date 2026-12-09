@@ -143,3 +143,44 @@ VaultStep runs identically on Vercel via the WSGI entrypoint [api/index.py](../a
 - **GitHub Repository Secrets (for `.github/workflows/ci-cd.yml`):**
   - `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` (when omitted, CI still runs tests, CSP checks, and WSGI smoke tests cleanly and skips the deploy step).
 - **Local vs Serverless Storage:** Locally (`127.0.0.1:8080`), VaultStep uses persistent `data/vaultstep.db`. On Vercel (`VERCEL=1`), set `VAULTSTEP_TURSO_URL` + `VAULTSTEP_TURSO_TOKEN` for durable cloud persistence (`GET /api/health` reports `"storage": "turso"`). Without Turso env vars on Vercel, `/tmp/vaultstep_data/vaultstep.db` is used cleanly for ephemeral preview demos.
+
+---
+
+## 7. Server-Side Debugging, Log Levels & OpenTelemetry (`app/telemetry.py`)
+
+VaultStep uses Python stdlib `logging` + W3C `traceparent` correlation with zero required external packages, plus an optional OpenTelemetry SDK hook.
+
+### Log Level & Format Environment Variables
+| Variable | Default | Options | Purpose |
+| :--- | :--- | :--- | :--- |
+| `VAULTSTEP_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | Controls verbosity across `vaultstep.*` loggers |
+| `VAULTSTEP_LOG_FORMAT` | `text` locally / `json` on Vercel | `text`, `json` | Single-line JSON on `stderr` for log aggregators vs human-readable console lines |
+| `VAULTSTEP_OTEL_ENABLED` | `false` | `true`, `false` | Enables optional native `opentelemetry-sdk` span creation when installed |
+| `OTEL_SERVICE_NAME` | `vaultstep-ai` | any string | Service identifier attached to OTLP resources |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | *(unset)* | URL | Optional HTTP OTLP collector endpoint (requires `opentelemetry-exporter-otlp-proto-http`) |
+
+### Viewing & Debugging Logs Locally
+1. Run with `DEBUG` logs (including per-request span timing and asset traces):
+   ```bash
+   VAULTSTEP_LOG_LEVEL=DEBUG python3 main.py
+   ```
+2. Run with structured single-line JSON logs locally to preview production output:
+   ```bash
+   VAULTSTEP_LOG_LEVEL=DEBUG VAULTSTEP_LOG_FORMAT=json python3 main.py
+   ```
+3. Every response includes `X-Trace-Id` and `traceparent` headers. Copy `X-Trace-Id` from browser DevTools Network tab (or pass `-H "traceparent: 00-<32hex>-<16hex>-01"` with `curl`) to filter exact matching log lines cleanly.
+
+### Viewing & Debugging Logs on Vercel
+1. Open **Vercel Dashboard -> Project -> Logs** (or run `vercel logs <deployment-url>` via Vercel CLI).
+2. In Vercel Project Settings -> Environment Variables, set `VAULTSTEP_LOG_LEVEL=DEBUG` temporarily when diagnosing issues (`VAULTSTEP_LOG_FORMAT` automatically defaults to `json` when `VERCEL=1`), then redeploy or switch back to `INFO`.
+3. Call `GET /api/health` to verify storage (`"sqlite"` vs `"turso"`) and telemetry state (`log_level`, `log_format`, `w3c_trace_context`, `otel_sdk_installed`, `otel_enabled`).
+4. Notice what is Logged at Each Level:
+   - `DEBUG`: `span=http.request duration_ms=...`, asset requests (`/favicon*`, `/styles.css`, `/app.js`)
+   - `INFO`: Startup / cold-start banner, API/HTML access summaries, auth events (`auth.register`, `auth.login`, `auth.logout` with role only — never PII or secrets)
+   - `WARNING`: `401`/`403`/`422`/`429` responses, CSRF rejections, rate-limit trips, SMTP/webhook delivery failures
+   - `ERROR`: Unhandled `500` server exceptions with traceback
+
+### Enabling Full OpenTelemetry OTLP Export (Optional)
+Out of the box, VaultStep implements W3C Trace Context (`trace_id`, `span_id`, `X-Trace-Id`, `traceparent`) without external pip dependencies so Vercel cold starts stay fast. To export spans to Grafana Tempo, Honeycomb, Datadog, or Jaeger:
+1. Add `opentelemetry-api`, `opentelemetry-sdk`, and `opentelemetry-exporter-otlp-proto-http` to `requirements.txt`.
+2. Set `VAULTSTEP_OTEL_ENABLED=true` and `OTEL_EXPORTER_OTLP_ENDPOINT=https://<your-collector>/v1/traces`.

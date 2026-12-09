@@ -54,5 +54,9 @@ python3 -m unittest discover -s tests -v
 - [app/rates_policy.py](app/rates_policy.py) — Seeded Indian bank FD/RD slabs, RBI policy context, and rate-shift simulator
 - [app/security.py](app/security.py) — PBKDF2 password hashing, HMAC-SHA256 signed sessions, CSRF protection, rate limiting, and field validation
 - [app/db.py](app/db.py) & [app/turso_client.py](app/turso_client.py) — Parameterized SQLite WAL persistence locally + zero-dependency Turso Hrana HTTP SQLite persistence for Vercel serverless (`VAULTSTEP_TURSO_URL` / `VAULTSTEP_TURSO_TOKEN`)
+- [app/telemetry.py](app/telemetry.py) — Structured `DEBUG`/`INFO`/`WARNING`/`ERROR` logging (`VAULTSTEP_LOG_LEVEL`, `VAULTSTEP_LOG_FORMAT`), W3C `traceparent`/`X-Trace-Id` request correlation, and optional OpenTelemetry OTLP export hook (`VAULTSTEP_OTEL_ENABLED`)
 - [app/pages.py](app/pages.py), [app/assets.py](app/assets.py), [static/styles.css](static/styles.css), [static/app.js](static/app.js) — Responsive UI & 20-point launch checklist assets
-- [tests/](tests/) — Unit, NLP/feedback, portfolio/RBAC, and HTTP/security integration tests
+- [tests/](tests/) — Unit, NLP/feedback, portfolio/RBAC, telemetry/logging, and HTTP/security integration tests
+
+### Debugging & Observability
+Run `VAULTSTEP_LOG_LEVEL=DEBUG python3 main.py` locally (or `VAULTSTEP_LOG_FORMAT=json`) to inspect trace-correlated server logs, verify telemetry status via `GET /api/health`, or view Vercel deployment logs in **Vercel Dashboard -> Logs**. See [docs/DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md) and [docs/ARCHITECTURE_AND_SPEC.md](docs/ARCHITECTURE_AND_SPEC.md) for log levels, W3C tracing, the updated 11-table ERD, and optional OpenTelemetry SDK setup.

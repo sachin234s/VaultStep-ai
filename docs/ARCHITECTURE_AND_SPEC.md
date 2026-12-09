@@ -117,92 +117,172 @@ flowchart LR
 
 ### Database Entity-Relationship Architecture
 
+VaultStep persists **11 relational SQLite / LibSQL (Turso) tables**. Ownership separates cleanly into:
+1. **Identity & Auth:** `USERS` ↔ `SESSIONS` (`sessions.user_id` FK nullable — guest traffic operates with `user_id = NULL`).
+2. **Polymorphic Owner Key (`owner_key`):** Authenticated sessions attach `owner_key = "user:<id>"`, while guest sessions use `owner_key = "sess:<session_id>"`. When a guest logs in or registers, session deposits/preferences/plans are associated cleanly with the user without losing work.
+3. **Catalog & Alerts:** `RATE_SNAPSHOTS` stores bank FD/RD rates seeded at startup; `RATE_ALERTS` tracks per-bank target thresholds; `NOTIFICATION_OUTBOX` records deduplicated maturity/rate alerts (`idx_notify_dedupe`).
+
 ```mermaid
 erDiagram
-    USERS ||--o{ SESSIONS : "authenticates"
-    SESSIONS ||--|| LEARNED_PREFERENCES : "adapts"
-    SESSIONS ||--o{ PLANNER_REQUESTS : "submits"
-    PLANNER_REQUESTS ||--|| STRATEGY_RESPONSES : "produces"
-    SESSIONS ||--o{ STRATEGY_RESPONSES : "owns"
-    SESSIONS ||--o{ USER_FEEDBACK : "logs"
-    STRATEGY_RESPONSES ||--o{ USER_FEEDBACK : "receives"
-    SESSIONS ||--o{ RATE_ALERTS : "watches"
-    USERS ||--o{ USER_DEPOSITS : "owns (owner_key=user:id)"
-    USERS ||--o{ PLANNER_REQUESTS : "owns (owner_key=user:id)"
-    USERS ||--o{ RATE_ALERTS : "owns (owner_key=user:id)"
-    USERS ||--o{ NOTIFICATION_OUTBOX : "receives"
-    SESSIONS ||--o{ USER_DEPOSITS : "owns guest (owner_key=sess:sid)"
-
     USERS {
         int id PK
         string username UK
         string display_name
         string role "USER | SENIOR | ADMIN | SUPERADMIN"
-        string email "optional"
-        string phone "optional +91"
+        string email
+        string phone
         string notify_channel "IN_APP | EMAIL | WHATSAPP | SMS | ALL"
         string password_hash "PBKDF2-HMAC-SHA256"
         string created_at
     }
+
     SESSIONS {
         string session_id PK
-        int user_id FK "nullable"
+        int user_id FK "nullable -> users.id"
         int consent_analytics
         string created_at
         string last_seen_at
     }
+
+    LEARNED_PREFERENCES {
+        string session_id PK
+        string owner_key "user:id | sess:sid"
+        string preferred_bank_tiers "JSON array"
+        float liquidity_weight
+        int safety_first
+        int split_rd_preference
+        string notes_summary
+        string updated_at
+    }
+
+    PLANNER_REQUESTS {
+        int id PK
+        string session_id FK
+        string owner_key "user:id | sess:sid"
+        string mode "lump_sum | monthly_goals | natural_language"
+        string prompt_text
+        string input_payload "JSON"
+        string created_at
+    }
+
+    STRATEGY_RESPONSES {
+        int id PK
+        int request_id FK
+        string session_id FK
+        string owner_key "user:id | sess:sid"
+        string policy_stance
+        string strategy_payload "JSON"
+        string created_at
+    }
+
+    USER_FEEDBACK {
+        int id PK
+        string session_id FK
+        string owner_key "user:id | sess:sid"
+        int strategy_id
+        string widget_area
+        string rating "helpful | adjust"
+        string reason_tag
+        string comment
+        string created_at
+    }
+
     USER_DEPOSITS {
         int id PK
         string owner_key "user:id | sess:sid"
         string holder_name
         int holder_is_senior
         string bank_id
+        string bank_name
         string deposit_type "FD | RD"
         float principal_or_monthly_inr
         float interest_rate_pct
         string start_date
         string maturity_date
         int auto_renew
+        string notes
+        string created_at
     }
+
+    NOTIFICATION_OUTBOX {
+        int id PK
+        string owner_key "user:id"
+        int user_id
+        string channel "EMAIL | WHATSAPP | SMS"
+        string recipient
+        string event_type "MATURITY_5_DAY | MATURITY_1_MONTH | RATE_ALERT | TEST"
+        string subject
+        string message_body
+        string delivery_status "SENT_LIVE | LOGGED_POC | FAILED"
+        string provider_note
+        string dedupe_key UK "unique per owner_key when non-empty"
+        string created_at
+    }
+
     RATE_SNAPSHOTS {
         int id PK
-        string bank_id
+        string bank_id UK
+        string bank_name
         string tier "PSU | PRIVATE | SFB"
-        int tenure_months
+        string tenure_label UK
+        int tenure_months UK
         float fd_rate
         float senior_fd_rate
         float rd_rate
         float senior_rd_rate
+        int is_special_tenure
+        string updated_at
     }
+
+    RATE_ALERTS {
+        int id PK
+        string session_id FK
+        string owner_key "user:id | sess:sid"
+        string bank_id
+        string bank_name
+        string direction "ABOVE | BELOW"
+        float target_rate
+        string status "ACTIVE | TRIGGERED"
+        string triggered_message
+        string created_at
+        string triggered_at
+    }
+
     ANALYTICS_EVENTS {
         int id PK
         string session_id
         string event_name
         string page_path
         string meta_json
+        string created_at
     }
-    NOTIFICATION_OUTBOX {
-        int id PK
-        string owner_key "user:id"
-        int user_id FK
-        string channel "EMAIL | WHATSAPP | SMS"
-        string recipient
-        string event_type "MATURITY_5_DAY | MATURITY_1_MONTH | RATE_ALERT | TEST"
-        string delivery_status "SENT_LIVE | LOGGED_POC | FAILED"
-        string dedupe_key
-    }
+
+    USERS |o--o{ SESSIONS : "authenticates (user_id)"
+    USERS ||--o{ USER_DEPOSITS : "owns (owner_key=user:id)"
+    USERS ||--o{ NOTIFICATION_OUTBOX : "receives (owner_key=user:id)"
+
+    SESSIONS ||--o| LEARNED_PREFERENCES : "adapts"
+    SESSIONS ||--o{ PLANNER_REQUESTS : "submits"
+    SESSIONS ||--o{ RATE_ALERTS : "configures"
+    SESSIONS ||--o{ ANALYTICS_EVENTS : "records (with consent)"
+
+    PLANNER_REQUESTS ||--|| STRATEGY_RESPONSES : "generates"
+    STRATEGY_RESPONSES |o--o{ USER_FEEDBACK : "evaluates"
+    RATE_SNAPSHOTS ||--o{ RATE_ALERTS : "matches (bank_id)"
 ```
 
-### Core SQLite Tables
+> **Diagram Note — Guest vs. Authenticated Isolation:** Rows in `USER_DEPOSITS`, `LEARNED_PREFERENCES`, `PLANNER_REQUESTS`, `STRATEGY_RESPONSES`, `USER_FEEDBACK`, and `RATE_ALERTS` store an indexed `owner_key` (`user:<id>` when signed in; `sess:<session_id>` while browsing as guest) so logged-in users keep unified data across devices/sessions without exposing guest rows to other accounts.
+
+### Core SQLite Tables (11 Total)
 1. `users` — `id`, `username` (UNIQUE), `display_name`, `role` (`USER` / `SENIOR` / `ADMIN` / `SUPERADMIN`), optional `email`, `phone` (`+91`), `notify_channel`, `password_hash` (PBKDF2-HMAC-SHA256), `created_at`
 2. `sessions` — `session_id` (UUID), `user_id` (optional FK), `created_at`, `last_seen_at`, `consent_analytics`
 3. `user_deposits` — `id`, `owner_key` (`user:<id>` or `sess:<sid>`), `holder_name`, `holder_is_senior`, `bank_id`, `bank_name`, `deposit_type` (`FD` / `RD`), `principal_or_monthly_inr`, `interest_rate_pct`, `start_date`, `maturity_date`, `auto_renew`, `notes`, `created_at`
-4. `learned_preferences` — `session_id`, `owner_key`, `preferred_bank_tiers` (JSON), `liquidity_weight`, `safety_first`, `split_rd_preference`, `updated_at`
-5. `planner_requests` — `id`, `session_id`, `owner_key`, `mode` (`lump_sum` / `monthly_goals` / `natural_language`), `input_payload` (JSON), `created_at`
+4. `learned_preferences` — `session_id`, `owner_key`, `preferred_bank_tiers` (JSON), `liquidity_weight`, `safety_first`, `split_rd_preference`, `notes_summary`, `updated_at`
+5. `planner_requests` — `id`, `session_id`, `owner_key`, `mode` (`lump_sum` / `monthly_goals` / `natural_language`), `prompt_text`, `input_payload` (JSON), `created_at`
 6. `strategy_responses` — `id`, `request_id`, `session_id`, `owner_key`, `strategy_payload` (JSON), `policy_stance`, `created_at`
 7. `user_feedback` — `id`, `session_id`, `owner_key`, `strategy_id`, `widget_area`, `rating` (`helpful` / `adjust`), `reason_tag`, `comment`, `created_at`
-8. `rate_snapshots` — `bank_id`, `bank_name`, `tier`, `tenure_label`, `tenure_months`, `fd_rate`, `senior_fd_rate`, `rd_rate`, `senior_rd_rate`, `updated_at`
-9. `rate_alerts` — `id`, `session_id`, `owner_key`, `bank_id`, `target_rate`, `direction`, `channel`, `status`, `triggered_message`, `created_at`
+8. `rate_snapshots` — `bank_id`, `bank_name`, `tier`, `tenure_label`, `tenure_months`, `fd_rate`, `senior_fd_rate`, `rd_rate`, `senior_rd_rate`, `is_special_tenure`, `updated_at`
+9. `rate_alerts` — `id`, `session_id`, `owner_key`, `bank_id`, `bank_name`, `direction`, `target_rate`, `status`, `triggered_message`, `created_at`, `triggered_at`
 10. `notification_outbox` — `id`, `owner_key`, `user_id`, `channel` (`EMAIL`/`WHATSAPP`/`SMS`), `recipient`, `event_type`, `subject`, `message_body`, `delivery_status`, `dedupe_key`, `created_at`
 11. `analytics_events` — `id`, `session_id`, `event_name`, `page_path`, `meta_json`, `created_at` (stored only when user accepts analytics in cookie banner)
 
@@ -244,6 +324,16 @@ VaultStep supports zero-friction **Guest Mode** alongside persistent authenticat
    - Explicit cookie/analytics consent banner before recording `analytics_events`.
    - User-accessible session clear / data reset endpoint (`POST /api/session/reset`).
 7. **Regulatory Boundary (RBI / SEBI):** Positioned clearly as an **educational calculation simulator & public rate tracker**, not a SEBI Registered Investment Adviser or deposit-taking intermediary.
+
+### Server-Side Observability, Logging & OpenTelemetry (`app/telemetry.py`)
+1. **Structured Levels (`VAULTSTEP_LOG_LEVEL`):** Supports `DEBUG`, `INFO` (default), `WARNING`, `ERROR`, and `CRITICAL`:
+   - `DEBUG`: Span latency metrics (`span=http.request duration_ms=...`), static asset timing, and `BaseHTTPRequestHandler` protocol traces.
+   - `INFO`: Startup / Vercel cold-start configuration, API/HTML access summaries with duration (`ms`), and role-only auth lifecycle events (`auth.register`, `auth.login`, `auth.logout`).
+   - `WARNING`: `4xx` responses (`401`/`403`/`422`/`429`), CSRF failures, rate-limit trips, failed login attempts (without usernames/secrets), and SMTP/webhook delivery errors.
+   - `ERROR`: Unhandled `500` server exceptions with full stack traces (`_LOG.exception`).
+2. **Format & Cloud Portability (`VAULTSTEP_LOG_FORMAT`):** Defaults to `text` locally and single-line `json` on Vercel (`VERCEL=1`), ready for Vercel Logs and Log Drains (Datadog, Grafana Loki, Axiom, Better Stack).
+3. **W3C Trace Context + Optional OpenTelemetry SDK:** Every request parses incoming `traceparent` (`00-<trace_id>-<span_id>-01`) or generates a cryptographic `trace_id`/`span_id`, echoes `X-Trace-Id` + `traceparent` headers on responses, and injects both IDs into every log line automatically with zero pip dependencies. When `VAULTSTEP_OTEL_ENABLED=true` and `opentelemetry-sdk` is installed, spans also export via OTLP (`OTEL_EXPORTER_OTLP_ENDPOINT`).
+4. **Zero-PII Logging Policy:** Never logs passwords, session cookies, CSRF tokens, invite codes, usernames/emails/phones, or Turso bearer tokens. `/api/health` exposes non-secret status under `"telemetry"`.
 
 ---
 

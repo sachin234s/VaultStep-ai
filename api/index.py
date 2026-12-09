@@ -16,13 +16,15 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from app.config import DB_PATH  # noqa: E402
-from app.db import init_db  # noqa: E402
+from app.db import init_db, is_turso_active  # noqa: E402
 from app.rates_policy import seed_rates_if_empty  # noqa: E402
 from app.security import SlidingWindowRateLimiter  # noqa: E402
 from app.server import MAX_JSON_BODY_BYTES, VaultStepHandler  # noqa: E402
+from app.telemetry import configure_logging, get_logger, otel_status  # noqa: E402
 
 _INIT_LOCK = threading.Lock()
 _SERVER_SINGLETON: SimpleNamespace | None = None
+_LOG = get_logger("vercel")
 
 
 def _get_server_state() -> SimpleNamespace:
@@ -30,8 +32,18 @@ def _get_server_state() -> SimpleNamespace:
     if _SERVER_SINGLETON is None:
         with _INIT_LOCK:
             if _SERVER_SINGLETON is None:
+                configure_logging()
                 init_db(DB_PATH)
                 seed_rates_if_empty(DB_PATH)
+                status = otel_status()
+                _LOG.info(
+                    "Vercel WSGI cold-start complete (storage=%s, log_level=%s, log_format=%s, otel_enabled=%s)",
+                    "turso" if is_turso_active(DB_PATH) else "sqlite",
+                    status["log_level"],
+                    status["log_format"],
+                    status["otel_enabled"],
+                    extra={"event": "vercel.cold_start"},
+                )
                 _SERVER_SINGLETON = SimpleNamespace(
                     db_path=DB_PATH,
                     rate_limiter=SlidingWindowRateLimiter(max_requests=120, window_seconds=60),

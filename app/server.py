@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import sqlite3
+import time
 import uuid
 from datetime import date, timedelta
 from http import cookies
@@ -97,7 +98,19 @@ from app.security import (
     verify_session_token,
 )
 
+from app.telemetry import (
+    configure_logging,
+    current_trace_context,
+    format_traceparent,
+    get_logger,
+    otel_status,
+    parse_traceparent,
+    quiet_logs,
+    start_span,
+)
+
 MAX_JSON_BODY_BYTES = 64 * 1024
+_LOG = get_logger("server")
 
 
 class VaultStepHandler(BaseHTTPRequestHandler):
@@ -118,10 +131,9 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         return getattr(self.server, "auth_rate_limiter")
 
     def log_message(self, format: str, *args: Any) -> None:
-        # Suppress noisy stdout access logs during tests unless needed
         if getattr(self.server, "quiet", False):
             return
-        super().log_message(format, *args)
+        _LOG.debug(format, *args)
 
     def _client_ip(self) -> str:
         xff = (self.headers.get("X-Forwarded-For") or "").split(",", 1)[0].strip()
@@ -164,6 +176,11 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         for k, v in security_headers().items():
             self.send_header(k, v)
+        trace_id, span_id = current_trace_context()
+        if trace_id != "-":
+            self.send_header("X-Trace-Id", trace_id)
+            if span_id != "-":
+                self.send_header("traceparent", format_traceparent(trace_id, span_id))
         if self._is_https():
             self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         if sid and is_new:
@@ -175,6 +192,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             )
 
     def _send_html(self, status: int, body: str, sid: str, is_new: bool) -> None:
+        self._last_status = status
         encoded = body.encode("utf-8")
         self.send_response(status)
         self._send_common_headers("text/html; charset=utf-8", sid, is_new)
@@ -184,6 +202,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         self.wfile.write(encoded)
 
     def _send_bytes(self, status: int, content_type: str, data: bytes, cache: str = "public, max-age=86400") -> None:
+        self._last_status = status
         self.send_response(status)
         self._send_common_headers(content_type)
         self.send_header("Cache-Control", cache)
@@ -192,6 +211,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _send_json(self, status: int, payload: dict[str, Any], sid: str | None = None, is_new: bool = False) -> None:
+        self._last_status = status
         encoded = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self._send_common_headers("application/json; charset=utf-8", sid, is_new)
@@ -224,6 +244,14 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         client_ip = self._client_ip()
         allowed, retry_after = self.rate_limiter.allow(f"{client_ip}:{sid}")
         if not allowed:
+            self._last_status = 429
+            _LOG.warning(
+                "Rate limit exceeded method=%s path=%s retry_after=%ds",
+                self.command,
+                urlparse(self.path).path,
+                retry_after,
+                extra={"method": self.command, "path": urlparse(self.path).path, "status": 429, "event": "rate_limit"},
+            )
             self.send_response(429)
             self._send_common_headers("application/json; charset=utf-8")
             self.send_header("Retry-After", str(retry_after))
@@ -237,15 +265,51 @@ class VaultStepHandler(BaseHTTPRequestHandler):
     def _require_csrf(self, sid: str) -> bool:
         token = self.headers.get("X-CSRF-Token")
         if not verify_csrf_token(sid, token):
+            _LOG.warning(
+                "CSRF validation failed method=%s path=%s",
+                self.command,
+                urlparse(self.path).path,
+                extra={"method": self.command, "path": urlparse(self.path).path, "status": 403, "event": "csrf_failed"},
+            )
             self._send_json(403, {"error": "Invalid or missing CSRF token."}, sid, False)
             return False
         return True
 
+    def _emit_request_log(self, method: str, path: str, started_at: float) -> None:
+        dur_ms = round((time.perf_counter() - started_at) * 1000.0, 2)
+        status = getattr(self, "_last_status", 200)
+        extra = {"method": method, "path": path, "status": status, "duration_ms": dur_ms}
+        if status >= 500:
+            return
+        if status >= 400:
+            _LOG.warning("HTTP %s %s -> %d (%.2fms)", method, path, status, dur_ms, extra={**extra, "event": "http.warn"})
+        elif method == "POST" or path.startswith("/api/") or path in {
+            "/", "/portfolio", "/rates", "/account", "/privacy", "/terms", "/thank-you"
+        }:
+            _LOG.info("HTTP %s %s -> %d (%.2fms)", method, path, status, dur_ms, extra={**extra, "event": "http.access"})
+        else:
+            _LOG.debug("HTTP %s %s -> %d (%.2fms)", method, path, status, dur_ms, extra={**extra, "event": "http.asset"})
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
-        sid, is_new = self._resolve_session()
-        csrf = generate_csrf_token(sid)
+        trace_id, parent_span_id = parse_traceparent(self.headers.get("Traceparent"))
+        t0 = time.perf_counter()
+        self._last_status = 200
+        with quiet_logs(getattr(self.server, "quiet", False)):
+            with start_span("http.request", {"method": "GET", "path": path}, trace_id=trace_id, parent_span_id=parent_span_id):
+                sid, is_new = self._resolve_session()
+                csrf = generate_csrf_token(sid)
+                try:
+                    self._handle_get(parsed, path, sid, is_new, csrf)
+                except Exception:
+                    self._last_status = 500
+                    _LOG.exception("Unhandled error on GET %s", path, extra={"method": "GET", "path": path, "status": 500, "event": "http.error"})
+                    self._send_json(500, {"error": "Internal server error."}, sid, is_new)
+                finally:
+                    self._emit_request_log("GET", path, t0)
+
+    def _handle_get(self, parsed: Any, path: str, sid: str, is_new: bool, csrf: str) -> None:
 
         # Static assets & SEO files
         if path == "/favicon.svg":
@@ -318,7 +382,12 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         if path == "/api/health":
             self._send_json(
                 200,
-                {"status": "ok", "service": "VaultStep", "storage": "turso" if is_turso_active(self.db_path) else "sqlite"},
+                {
+                    "status": "ok",
+                    "service": "VaultStep",
+                    "storage": "turso" if is_turso_active(self.db_path) else "sqlite",
+                    "telemetry": otel_status(),
+                },
                 sid,
                 is_new,
             )
@@ -418,7 +487,22 @@ class VaultStepHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
-        sid, is_new = self._resolve_session()
+        trace_id, parent_span_id = parse_traceparent(self.headers.get("Traceparent"))
+        t0 = time.perf_counter()
+        self._last_status = 200
+        with quiet_logs(getattr(self.server, "quiet", False)):
+            with start_span("http.request", {"method": "POST", "path": path}, trace_id=trace_id, parent_span_id=parent_span_id):
+                sid, is_new = self._resolve_session()
+                try:
+                    self._handle_post(path, sid, is_new)
+                except Exception:
+                    self._last_status = 500
+                    _LOG.exception("Unhandled error on POST %s", path, extra={"method": "POST", "path": path, "status": 500, "event": "http.error"})
+                    self._send_json(500, {"error": "Internal server error."}, sid, is_new)
+                finally:
+                    self._emit_request_log("POST", path, t0)
+
+    def _handle_post(self, path: str, sid: str, is_new: bool) -> None:
 
         if not self._check_rate_limit(sid):
             return
@@ -618,6 +702,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 self._send_json(422, {"error": boot_err or "Registration blocked."}, sid, is_new)
                 return
             new_sid = attach_user_to_session(sid, int(user["id"]), db_path=self.db_path)
+            _LOG.info("User registered role=%s", user["role"], extra={"event": "auth.register", "status": 201})
             owner_key = f"user:{user['id']}"
             portfolio_info = enrich_portfolio(list_user_deposits(owner_key, self.db_path), db_path=self.db_path)
             sync_maturity_notifications_for_owner(owner_key, portfolio_info["maturity_alerts"], db_path=self.db_path)
@@ -639,9 +724,11 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             user_row = get_user_by_username(clean["username"], db_path=self.db_path)
             stored_hash = user_row["password_hash"] if user_row else DUMMY_PBKDF2_HASH
             if not verify_password(clean["password"], stored_hash) or not user_row:
+                _LOG.warning("Authentication failed for login attempt", extra={"event": "auth.login_failed", "status": 401})
                 self._send_json(401, {"error": "Invalid username or password."}, sid, is_new)
                 return
             new_sid = attach_user_to_session(sid, int(user_row["id"]), db_path=self.db_path)
+            _LOG.info("User authenticated role=%s", user_row["role"], extra={"event": "auth.login", "status": 200})
             safe_user = {
                 k: user_row[k]
                 for k in ("id", "username", "display_name", "role", "email", "phone", "notify_channel", "created_at")
@@ -707,6 +794,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
 
         if path == "/api/auth/logout":
             new_guest_sid = detach_user_from_session(sid, db_path=self.db_path)
+            _LOG.info("User signed out", extra={"event": "auth.logout", "status": 200})
             self._send_json(
                 200,
                 {"logged_out": True, "csrf_token": generate_csrf_token(new_guest_sid)},
@@ -895,6 +983,7 @@ def create_server(
     db_path: Path = DB_PATH,
     quiet: bool = False,
 ) -> ThreadingHTTPServer:
+    configure_logging()
     init_db(db_path)
     seed_rates_if_empty(db_path)
     server = ThreadingHTTPServer((host, port), VaultStepHandler)

@@ -15,6 +15,13 @@ DB_PATH = Path(os.environ.get("VAULTSTEP_DB_PATH", str(DATA_DIR / "vaultstep.db"
 TURSO_URL = os.environ.get("VAULTSTEP_TURSO_URL", "").strip()
 TURSO_TOKEN = os.environ.get("VAULTSTEP_TURSO_TOKEN", "").strip()
 
+# Server-side logging & OpenTelemetry configuration
+LOG_LEVEL = os.environ.get("VAULTSTEP_LOG_LEVEL", "INFO").strip().upper()
+LOG_FORMAT = os.environ.get("VAULTSTEP_LOG_FORMAT", "json" if IS_VERCEL else "text").strip().lower()
+OTEL_ENABLED = os.environ.get("VAULTSTEP_OTEL_ENABLED", "false").strip().lower() in {"1", "true", "yes"}
+OTEL_SERVICE_NAME = os.environ.get("OTEL_SERVICE_NAME", "vaultstep-ai").strip() or "vaultstep-ai"
+OTEL_ENDPOINT = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip()
+
 
 def _load_or_create_secret() -> bytes:
     """Return a stable HMAC secret from env or local data directory."""
