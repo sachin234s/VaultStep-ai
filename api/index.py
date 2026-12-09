@@ -48,6 +48,7 @@ def _get_server_state() -> SimpleNamespace:
                     db_path=DB_PATH,
                     rate_limiter=SlidingWindowRateLimiter(max_requests=120, window_seconds=60),
                     auth_rate_limiter=SlidingWindowRateLimiter(max_requests=8, window_seconds=60),
+                    admin_rate_limiter=SlidingWindowRateLimiter(max_requests=30, window_seconds=60),
                     quiet=True,
                 )
     return _SERVER_SINGLETON

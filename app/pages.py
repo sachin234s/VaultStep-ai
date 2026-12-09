@@ -844,6 +844,17 @@ def render_account_page(csrf_token: str) -> str:
         </table>
       </div>
       <div id="notify-outbox-pager" class="pager-bar hidden"></div>
+
+      <hr/>
+      <div class="dpdp-erasure-box">
+        <h3 data-i18n="dpdp_erase_h">Right to Erasure (India DPDP Act, 2023)</h3>
+        <p class="muted" data-i18n="dpdp_erase_sub">Permanently erase your account, saved FD/RD portfolio, notification history, and planner preferences.</p>
+        <form id="self-delete-form" class="nl-row" novalidate>
+          <input id="self-delete-password" type="password" maxlength="128" required placeholder="Confirm current password" />
+          <button type="submit" class="btn btn-secondary btn-sm" data-i18n="dpdp_erase_btn">Erase My Account</button>
+        </form>
+        <div id="self-delete-status" class="form-alert hidden" role="alert"></div>
+      </div>
     </section>
 
     <section id="superadmin-dashboard-panel" class="card hidden">

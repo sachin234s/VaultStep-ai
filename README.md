@@ -58,5 +58,9 @@ python3 -m unittest discover -s tests -v
 - [app/pages.py](app/pages.py), [app/assets.py](app/assets.py), [static/styles.css](static/styles.css), [static/app.js](static/app.js) — Responsive UI & 20-point launch checklist assets
 - [tests/](tests/) — Unit, NLP/feedback, portfolio/RBAC, telemetry/logging, and HTTP/security integration tests
 
+### Security & Indian Standards Compliance
+- **OWASP ASVS Defense-in-Depth:** 310k-iteration PBKDF2-HMAC-SHA256 passwords + breached-password checks, dynamic cryptographic secrets (zero hardcoded admin codes), `Origin`/`Sec-Fetch-Site` + CSRF tokens, parameterized SQLite/Turso queries, strict CSP (`default-src 'self'`), `COOP`/`CORP`/`X-Frame-Options: DENY`, `no-store, private` API caching, bounded sliding-window rate limiting, and anti-spoof proxy IP binding (`VAULTSTEP_TRUST_PROXY`).
+- **India DPDP Act 2023 & CERT-In Alignment:** Explicit analytics consent, PAN/Aadhaar PII rejection in free-text fields, masked admin user PII, self-service account erasure (`POST /api/account/delete`), and IST (`+05:30`) + UTC synchronized zero-PII security audit logging. See [docs/ARCHITECTURE_AND_SPEC.md](docs/ARCHITECTURE_AND_SPEC.md).
+
 ### Debugging & Observability
 Run `VAULTSTEP_LOG_LEVEL=DEBUG python3 main.py` locally (or `VAULTSTEP_LOG_FORMAT=json`) to inspect trace-correlated server logs, verify telemetry status via `GET /api/health`, or view Vercel deployment logs in **Vercel Dashboard -> Logs**. See [docs/DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md) and [docs/ARCHITECTURE_AND_SPEC.md](docs/ARCHITECTURE_AND_SPEC.md) for log levels, W3C tracing, the updated 11-table ERD, and optional OpenTelemetry SDK setup.

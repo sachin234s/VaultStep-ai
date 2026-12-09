@@ -9,6 +9,10 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from app.telemetry import get_logger
+
+_LOG = get_logger("turso")
+
 
 def normalize_turso_http_url(raw_url: str) -> str:
     """Convert libsql:// or https:// Turso URL into a clean HTTPS base URL without trailing slash."""
@@ -114,9 +118,11 @@ class TursoConnection:
                 data = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             err_body = exc.read().decode("utf-8", errors="replace")
-            raise sqlite3.OperationalError(f"Turso HTTP {exc.code}: {err_body[:200]}") from exc
+            _LOG.warning("Turso pipeline HTTP error status=%s", exc.code, extra={"event": "turso.http_error", "status": exc.code})
+            raise sqlite3.OperationalError(f"Turso storage HTTP {exc.code}: {err_body[:80]}") from exc
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-            raise sqlite3.OperationalError(f"Turso connection error: {exc}") from exc
+            _LOG.warning("Turso pipeline connection failure: %s", type(exc).__name__, extra={"event": "turso.conn_error"})
+            raise sqlite3.OperationalError("Turso remote storage connection error.") from exc
 
         if data.get("base_url"):
             self._base_url = str(data["base_url"]).rstrip("/")

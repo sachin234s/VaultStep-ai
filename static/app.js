@@ -810,6 +810,31 @@
       });
     }
 
+    const selfDelForm = document.getElementById("self-delete-form");
+    const selfDelStatus = document.getElementById("self-delete-status");
+    if (selfDelForm) {
+      selfDelForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (selfDelStatus) selfDelStatus.classList.add("hidden");
+        const pwEl = document.getElementById("self-delete-password");
+        const pw = pwEl ? pwEl.value : "";
+        try {
+          const res = await apiFetch("/api/account/delete", {
+            method: "POST",
+            body: JSON.stringify({ password: pw }),
+          });
+          if (pwEl) pwEl.value = "";
+          updateCsrfToken(res.csrf_token);
+          await refreshAccountStatus();
+        } catch (err) {
+          if (selfDelStatus) {
+            selfDelStatus.textContent = err.message || "Unable to erase account.";
+            selfDelStatus.classList.remove("hidden");
+          }
+        }
+      });
+    }
+
     onAccountRefreshHook = refreshAccountStatus;
     refreshAccountStatus();
     return;

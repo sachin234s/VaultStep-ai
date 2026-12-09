@@ -36,11 +36,16 @@ jobs:
           for bad in ("onclick=", "onload=", "style=\""):
               assert bad not in pages, f"Strict CSP violation found in app/pages.py: {bad}"
 
+          for py_file in Path("app").rglob("*.py"):
+              src = py_file.read_text(encoding="utf-8")
+              assert "VAULTSTEP-ADMIN-POC" not in src, f"Hardcoded fallback admin invite found in {py_file}"
+              assert "os.system(" not in src and "shell=True" not in src, f"Unsafe shell invocation in {py_file}"
+
           from api.index import app
           captured = {}
           def start_response(status, headers):
               captured["status"] = status
-              captured["headers"] = headers
+              captured["headers"] = {k.lower(): v for k, v in headers}
 
           body = b"".join(app({
               "REQUEST_METHOD": "GET",
@@ -50,8 +55,16 @@ jobs:
               "wsgi.input": io.BytesIO(b""),
           }, start_response))
           assert captured["status"].startswith("200"), captured
+          for req_hdr in (
+              "content-security-policy",
+              "x-frame-options",
+              "x-content-type-options",
+              "cross-origin-opener-policy",
+              "cross-origin-resource-policy",
+          ):
+              assert req_hdr in captured["headers"], f"Missing security header: {req_hdr}"
           assert json.loads(body.decode("utf-8"))["status"] == "ok"
-          print("CI CSP & Vercel WSGI smoke checks passed.")
+          print("CI CSP, SAST, security headers & Vercel WSGI smoke checks passed.")
           PY
 
   deploy-vercel:

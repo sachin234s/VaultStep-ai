@@ -10,7 +10,7 @@ import re
 import secrets
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator
 
 from .config import (
@@ -118,12 +118,17 @@ class _QuietHandlerFilter(logging.Filter):
         return not _quiet_var.get()
 
 
+_IST_TZ = timezone(timedelta(hours=5, minutes=30))
+
+
 class _JsonLogFormatter(logging.Formatter):
-    """Single-line JSON log formatter ideal for Vercel Logs and log drains."""
+    """Single-line JSON log formatter ideal for Vercel Logs, CERT-In IST + UTC alignment, and log drains."""
 
     def format(self, record: logging.LogRecord) -> str:
+        now_utc = datetime.now(timezone.utc)
         payload: dict[str, Any] = {
-            "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+            "ts": now_utc.isoformat(timespec="milliseconds"),
+            "ts_ist": now_utc.astimezone(_IST_TZ).isoformat(timespec="milliseconds"),
             "level": record.levelname,
             "logger": record.name,
             "msg": record.getMessage(),

@@ -312,17 +312,18 @@ VaultStep supports zero-friction **Guest Mode** alongside persistent authenticat
 1. **Zero-Trust Input Validation:** Strict type, range, and enum checks on all numeric fields (`amount` bounded `₹1,000`–`₹10,00,00,000`, `tax_slab` in `{0, 5, 10, 15, 20, 30}`, `step_up` `0%`–`50%`), string length caps, and HTML escaping (`html.escape`) on any echoed text to eliminate XSS.
 2. **Session, Auth & CSRF Protection:**
    - Cryptographically random `session_id` signed with server-side HMAC-SHA256 secret stored in `HttpOnly; SameSite=Lax; Path=/` cookie.
-   - Optional user accounts use `PBKDF2-HMAC-SHA256` (`200,000` iterations, random 16-byte salt, timing-safe dummy check on unknown usernames), rotate `session_id` upon login/registration to prevent session fixation, support atomic first-user `SUPERADMIN`/`ADMIN` bootstrap when zero admins exist (no invite code required; subsequent `ADMIN` signups require `VAULTSTEP_ADMIN_CODE` or Admin Console promotion), and enforce RBAC (`ADMIN`/`SUPERADMIN` for `/api/admin/*`) plus per-owner deposit isolation (`owner_key`).
-   - `X-CSRF-Token` derived via HMAC binding to session, enforced on every `POST` route alongside `Content-Type: application/json` validation.
-3. **SQL Injection Prevention:** 100% parameterized `sqlite3` queries (`?` placeholders); WAL mode enabled for safe concurrency.
-4. **HTTP Security Headers:**
-   - `Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'`
-   - `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: geolocation=(), camera=(), microphone=()`
-5. **Rate Limiting:** Global sliding-window throttling (`120 req/min`) plus dedicated strict brute-force protection (`8 req/min` per IP & per username) on `/api/auth/login` and `/api/auth/register` returning HTTP `429 Too Many Requests`.
-6. **India DPDP Act 2023 Alignment:**
-   - No Aadhaar, PAN, or bank account credentials collected in the POC; optional Email & WhatsApp/SMS mobile number captured at registration are purpose-limited exclusively to maturity & rate alerts and erased upon account deletion.
+   - Optional user accounts use `PBKDF2-HMAC-SHA256` (`310,000` iterations, random 16-byte salt, downgrade guard `>=100k`, common/breached password check, timing-safe dummy verification on unknown usernames), rotate `session_id` upon login/registration to prevent session fixation, support atomic first-user `SUPERADMIN`/`ADMIN` bootstrap when zero admins exist (subsequent `ADMIN` signups require `VAULTSTEP_ADMIN_CODE` or cryptographic per-install secret, zero hardcoded fallback secrets), and enforce RBAC (`ADMIN`/`SUPERADMIN` for `/api/admin/*`) plus per-owner deposit isolation (`owner_key`).
+   - Defense-in-depth CSRF & Origin Guard: `Origin` / `Sec-Fetch-Site` same-origin enforcement + HMAC-bound `X-CSRF-Token` + `Content-Type: application/json` validation on every `POST` route.
+3. **SQL Injection & Path Traversal Prevention:** 100% parameterized `sqlite3` / Turso Hrana queries (`?` placeholders); WAL mode enabled locally; strict `Path.is_relative_to()` static asset confinement.
+4. **HTTP Security & Isolation Headers:**
+   - `Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`
+   - `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, `X-Permitted-Cross-Domain-Policies: none`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: geolocation=(), camera=(), microphone=(), payment=(), usb=()`, and `Cache-Control: no-store, no-cache, must-revalidate, private` + `Pragma: no-cache` on dynamic/API responses.
+5. **Rate Limiting & Anti-Spoof IP Binding:** Bounded sliding-window throttling (`120 req/min` global, `30 req/min` on Admin APIs, and `8 req/min` per IP & per username on `/api/auth/login` and `/api/auth/register` returning HTTP `429`), binding `X-Forwarded-For` strictly behind trusted proxies (`VERCEL=1` or `VAULTSTEP_TRUST_PROXY=true`).
+6. **India DPDP Act 2023 & CERT-In Alignment:**
+   - Strict PAN (`[A-Z]{5}\d{4}[A-Z]`) and 12-digit UIDAI Aadhaar input rejection on free-text notes/prompts/comments (`HTTP 422`); masked `email` / `phone` (`ra***@...`, `+91******3210`) in `/api/admin/users` (`Data Minimisation`).
    - Explicit cookie/analytics consent banner before recording `analytics_events`.
-   - User-accessible session clear / data reset endpoint (`POST /api/session/reset`).
+   - Self-service **Right to Erasure** (`POST /api/account/delete` with password re-verification) alongside guest data clear (`POST /api/session/reset`).
+   - CERT-In 2022 synchronized IST (`+05:30`, `ts_ist`) + UTC ISO-8601 structured audit logs (zero PII/secrets) covering auth, CSRF, Origin mismatches, rate limits, and Admin RBAC mutations.
 7. **Regulatory Boundary (RBI / SEBI):** Positioned clearly as an **educational calculation simulator & public rate tracker**, not a SEBI Registered Investment Adviser or deposit-taking intermediary.
 
 ### Server-Side Observability, Logging & OpenTelemetry (`app/telemetry.py`)

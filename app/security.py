@@ -35,6 +35,56 @@ VALID_DEPOSIT_TYPES = ("FD", "RD")
 VALID_NOTIFY_CHANNELS = ("IN_APP", "EMAIL", "WHATSAPP", "SMS", "ALL")
 
 
+_PBKDF2_ITERATIONS = 310_000
+_MIN_PBKDF2_ITERATIONS = 100_000
+_COMMON_WEAK_PASSWORDS = frozenset(
+    {
+        "password1",
+        "password123",
+        "12345678",
+        "123456789",
+        "qwerty123",
+        "abc12345",
+        "welcome1",
+        "letmein1",
+        "passw0rd",
+        "vaultstep123",
+    }
+)
+_PAN_RE = re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")
+_AADHAAR_RE = re.compile(r"(?<!\d)[2-9]\d{3}[\s-]?\d{4}[\s-]?\d{4}(?!\d)")
+
+
+def mask_email(email: str | None) -> str:
+    """Mask email local-part for DPDP Act 2023 data minimization in admin views/logs."""
+    raw = str(email or "").strip()
+    if not raw or "@" not in raw:
+        return ""
+    local, domain = raw.split("@", 1)
+    prefix = local[:2] if len(local) >= 2 else local[:1]
+    return f"{prefix}***@{domain}"
+
+
+def mask_phone(phone: str | None) -> str:
+    """Mask mobile number preserving only country prefix and last 4 digits."""
+    raw = str(phone or "").strip()
+    if not raw:
+        return ""
+    digits = re.sub(r"\D", "", raw)
+    if len(digits) <= 4:
+        return "****"
+    lead = "+91" if raw.startswith("+91") and len(digits) == 12 else ""
+    return f"{lead}******{digits[-4:]}"
+
+
+def contains_sensitive_indian_id(text: str | None) -> bool:
+    """Detect accidental PAN or 12-digit UIDAI Aadhaar patterns to block PII storage."""
+    raw = str(text or "")
+    if not raw:
+        return False
+    return bool(_PAN_RE.search(raw.upper()) or _AADHAAR_RE.search(raw))
+
+
 def is_admin_role(role: str | None) -> bool:
     """Return True if the role carries administrative privileges."""
     return str(role or "").upper() in ADMIN_ROLES
@@ -47,10 +97,10 @@ def is_valid_admin_invite(code: Any) -> bool:
 
 
 def hash_password(password: str) -> str:
-    """Hash password with PBKDF2-HMAC-SHA256 and random 16-byte salt."""
+    """Hash password with PBKDF2-HMAC-SHA256 (310k iterations) and random 16-byte salt."""
     salt = secrets.token_hex(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 200_000).hex()
-    return f"pbkdf2_sha256$200000${salt}${dk}"
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), _PBKDF2_ITERATIONS).hex()
+    return f"pbkdf2_sha256${_PBKDF2_ITERATIONS}${salt}${dk}"
 
 
 def verify_password(password: str, stored_hash: str) -> bool:
@@ -61,6 +111,8 @@ def verify_password(password: str, stored_hash: str) -> bool:
     try:
         iters = int(parts[1])
     except ValueError:
+        return False
+    if iters < _MIN_PBKDF2_ITERATIONS or iters > 2_000_000:
         return False
     salt, expected = parts[2], parts[3]
     dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iters).hex()
@@ -119,18 +171,31 @@ def verify_csrf_token(session_id: str, token: str | None) -> bool:
 
 
 class SlidingWindowRateLimiter:
-    """Thread-safe in-memory sliding-window rate limiter per client key."""
+    """Thread-safe bounded in-memory sliding-window rate limiter per client key."""
 
-    def __init__(self, max_requests: int = 90, window_seconds: int = 60):
+    def __init__(self, max_requests: int = 90, window_seconds: int = 60, max_keys: int = 10_000):
         self.max_requests = max_requests
         self.window_seconds = window_seconds
+        self.max_keys = max(100, int(max_keys))
         self._hits: dict[str, deque[float]] = defaultdict(deque)
         self._lock = Lock()
+
+    def _evict_if_full(self, cutoff: float) -> None:
+        if len(self._hits) < self.max_keys:
+            return
+        stale = [k for k, dq in self._hits.items() if not dq or dq[-1] < cutoff]
+        for k in stale:
+            del self._hits[k]
+        while len(self._hits) >= self.max_keys:
+            oldest_key = next(iter(self._hits))
+            del self._hits[oldest_key]
 
     def allow(self, key: str) -> tuple[bool, int]:
         now = time.monotonic()
         cutoff = now - self.window_seconds
         with self._lock:
+            if key not in self._hits:
+                self._evict_if_full(cutoff)
             q = self._hits[key]
             while q and q[0] < cutoff:
                 q.popleft()
@@ -142,12 +207,12 @@ class SlidingWindowRateLimiter:
 
 
 def sanitize_text(value: Any, max_len: int = 300) -> str:
-    """Strip control characters, collapse whitespace, and cap length."""
+    """Strip control & Bidi spoofing characters, collapse whitespace, and cap length."""
     if value is None:
         return ""
     if not isinstance(value, str):
         value = str(value)
-    cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", value)
+    cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]", "", value)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned[:max_len]
 
@@ -411,6 +476,8 @@ def validate_register_payload(data: dict[str, Any], allow_admin_bootstrap: bool 
         or not re.search(r"\d", password)
     ):
         errors["password"] = "Password must be 8–128 characters with at least 1 letter and 1 number."
+    elif password.lower() in _COMMON_WEAK_PASSWORDS or (username and password.lower() == username):
+        errors["password"] = "Choose a stronger password that is not a common default or equal to your username."
     role = sanitize_text(data.get("role", "USER"), max_len=20).upper()
     if role not in VALID_ROLES:
         errors["role"] = f"Role must be one of {VALID_ROLES}."
@@ -485,6 +552,8 @@ def validate_deposit_payload(data: dict[str, Any]) -> dict[str, Any]:
 
     auto_renew = bool(data.get("auto_renew", False))
     notes = sanitize_text(data.get("notes", ""), max_len=160)
+    if contains_sensitive_indian_id(notes) or contains_sensitive_indian_id(holder_name):
+        errors["notes"] = "Do not enter PAN or Aadhaar numbers in deposit notes or holder names (DPDP Act 2023)."
 
     if errors or amount is None or rate is None or start_dt is None or mat_dt is None:
         raise ValidationError(errors)
@@ -501,6 +570,26 @@ def validate_deposit_payload(data: dict[str, Any]) -> dict[str, Any]:
         "auto_renew": auto_renew,
         "notes": notes,
     }
+
+
+def is_same_origin_request(headers: Any) -> bool:
+    """Verify Fetch metadata (`Sec-Fetch-Site`) and `Origin` match `Host` when supplied."""
+    fetch_site = (headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if fetch_site == "cross-site":
+        return False
+    origin = (headers.get("Origin") or "").strip().lower()
+    if not origin:
+        return True
+    if origin == "null":
+        return False
+    host = (headers.get("X-Forwarded-Host") or headers.get("Host") or "").split(",", 1)[0].strip().lower()
+    if not host:
+        return False
+    # Strip scheme (`http://` or `https://`) and trailing path
+    if "://" not in origin:
+        return False
+    origin_host = origin.split("://", 1)[1].split("/", 1)[0]
+    return origin_host == host
 
 
 def security_headers() -> dict[str, str]:
@@ -520,5 +609,8 @@ def security_headers() -> dict[str, str]:
         "X-Content-Type-Options": "nosniff",
         "X-Frame-Options": "DENY",
         "Referrer-Policy": "strict-origin-when-cross-origin",
-        "Permissions-Policy": "geolocation=(), camera=(), microphone=(), payment=()",
+        "Permissions-Policy": "geolocation=(), camera=(), microphone=(), payment=(), usb=()",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "X-Permitted-Cross-Domain-Policies": "none",
     }

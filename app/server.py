@@ -21,7 +21,7 @@ from app.assets import (
     get_favicon_32_png,
     get_og_image_png,
 )
-from app.config import ADMIN_INVITE_CODE, DB_PATH, IS_VERCEL, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS, STATIC_DIR
+from app.config import ADMIN_INVITE_CODE, DB_PATH, IS_VERCEL, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS, STATIC_DIR, TRUST_PROXY
 from app.db import (
     add_user_deposit,
     admin_delete_user,
@@ -30,6 +30,7 @@ from app.db import (
     admin_update_user_role,
     attach_user_to_session,
     count_admin_users,
+    count_superadmins,
     create_user_with_bootstrap,
     delete_user_deposit,
     detach_user_from_session,
@@ -80,9 +81,11 @@ from app.security import (
     SlidingWindowRateLimiter,
     VALID_ROLES,
     ValidationError,
+    contains_sensitive_indian_id,
     generate_csrf_token,
     hash_password,
     is_admin_role,
+    is_same_origin_request,
     is_valid_admin_invite,
     sanitize_text,
     security_headers,
@@ -130,18 +133,25 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             self.server.auth_rate_limiter = SlidingWindowRateLimiter(max_requests=8, window_seconds=60)  # type: ignore[attr-defined]
         return getattr(self.server, "auth_rate_limiter")
 
+    @property
+    def admin_rate_limiter(self) -> SlidingWindowRateLimiter:
+        if not hasattr(self.server, "admin_rate_limiter"):
+            self.server.admin_rate_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=60)  # type: ignore[attr-defined]
+        return getattr(self.server, "admin_rate_limiter")
+
     def log_message(self, format: str, *args: Any) -> None:
         if getattr(self.server, "quiet", False):
             return
         _LOG.debug(format, *args)
 
     def _client_ip(self) -> str:
-        xff = (self.headers.get("X-Forwarded-For") or "").split(",", 1)[0].strip()
-        xri = (self.headers.get("X-Real-IP") or "").strip()
-        if xff:
-            return xff[:64]
-        if xri:
-            return xri[:64]
+        if TRUST_PROXY:
+            xff = (self.headers.get("X-Forwarded-For") or "").split(",", 1)[0].strip()
+            xri = (self.headers.get("X-Real-IP") or "").strip()
+            if xff:
+                return xff[:64]
+            if xri:
+                return xri[:64]
         return self.client_address[0] if self.client_address else "local"
 
     def _is_https(self) -> bool:
@@ -196,7 +206,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         encoded = body.encode("utf-8")
         self.send_response(status)
         self._send_common_headers("text/html; charset=utf-8", sid, is_new)
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, private")
+        self.send_header("Pragma", "no-cache")
         self.send_header("Content-Length", str(len(encoded)))
         self.end_headers()
         self.wfile.write(encoded)
@@ -215,7 +226,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         encoded = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self._send_common_headers("application/json; charset=utf-8", sid, is_new)
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, private")
+        self.send_header("Pragma", "no-cache")
         self.send_header("Content-Length", str(len(encoded)))
         self.end_headers()
         self.wfile.write(encoded)
@@ -259,6 +271,33 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            return False
+        return True
+
+    def _require_same_origin(self, sid: str) -> bool:
+        if not is_same_origin_request(self.headers):
+            _LOG.warning(
+                "Cross-origin state mutation blocked method=%s path=%s",
+                self.command,
+                urlparse(self.path).path,
+                extra={"method": self.command, "path": urlparse(self.path).path, "status": 403, "event": "origin_mismatch"},
+            )
+            self._send_json(403, {"error": "Cross-origin requests are not permitted."}, sid, False)
+            return False
+        return True
+
+    def _check_admin_rate_limit(self, sid: str) -> bool:
+        client_ip = self._client_ip()
+        allowed, retry_after = self.admin_rate_limiter.allow(f"admin:{client_ip}:{sid}")
+        if not allowed:
+            self._last_status = 429
+            _LOG.warning(
+                "Admin rate limit exceeded method=%s path=%s",
+                self.command,
+                urlparse(self.path).path,
+                extra={"method": self.command, "path": urlparse(self.path).path, "status": 429, "event": "admin_rate_limit"},
+            )
+            self._send_json(429, {"error": f"Too many admin requests. Retry in {retry_after}s."}, sid, False)
             return False
         return True
 
@@ -346,7 +385,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         if path.startswith("/static/"):
             rel = path[len("/static/") :]
             target = (STATIC_DIR / rel).resolve()
-            if not str(target).startswith(str(STATIC_DIR.resolve())) or not target.is_file():
+            if not target.is_relative_to(STATIC_DIR.resolve()) or not target.is_file():
                 self._send_html(404, render_404_page(csrf, path), sid, is_new)
                 return
             ctype, _ = mimetypes.guess_type(str(target))
@@ -374,7 +413,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return
         if path == "/thank-you":
             qs = parse_qs(parsed.query)
-            reason = qs.get("reason", ["feedback"])[0]
+            raw_reason = qs.get("reason", ["feedback"])[0]
+            reason = raw_reason if raw_reason in ("alert", "feedback") else "feedback"
             self._send_html(200, render_thank_you_page(csrf, reason), sid, is_new)
             return
 
@@ -455,6 +495,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"rates": paged_rates, "pagination": pg_meta}, sid, is_new)
             return
         if path == "/api/admin/users":
+            if not self._check_admin_rate_limit(sid):
+                return
             _, current_user = resolve_owner_key(sid, self.db_path)
             if not current_user or not is_admin_role(current_user["role"]):
                 self._send_json(403, {"error": "Admin role required."}, sid, is_new)
@@ -467,6 +509,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             self._send_json(200, payload, sid, is_new)
             return
         if path == "/api/superadmin/dashboard":
+            if not self._check_admin_rate_limit(sid):
+                return
             _, current_user = resolve_owner_key(sid, self.db_path)
             if not current_user or current_user["role"] != "SUPERADMIN":
                 self._send_json(403, {"error": "SuperAdmin role required."}, sid, is_new)
@@ -505,6 +549,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
     def _handle_post(self, path: str, sid: str, is_new: bool) -> None:
 
         if not self._check_rate_limit(sid):
+            return
+        if not self._require_same_origin(sid):
             return
         if not self._require_csrf(sid):
             return
@@ -553,6 +599,14 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 self._send_json(
                     422,
                     {"error": "Enter a short financial goal (at least 6 characters).", "field_errors": {"prompt": "Prompt too short."}},
+                    sid,
+                    is_new,
+                )
+                return
+            if contains_sensitive_indian_id(prompt):
+                self._send_json(
+                    422,
+                    {"error": "Do not enter PAN or Aadhaar numbers in financial goals (DPDP Act 2023).", "field_errors": {"prompt": "Sensitive KYC identifier rejected."}},
                     sid,
                     is_new,
                 )
@@ -630,6 +684,9 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             reason_tag = sanitize_text(data.get("reason_tag", ""), max_len=50)
             comment = sanitize_text(data.get("comment", ""), max_len=300)
             strategy_id = data.get("strategy_id")
+            if contains_sensitive_indian_id(comment):
+                self._send_json(422, {"error": "Do not enter PAN or Aadhaar numbers in comments (DPDP Act 2023)."}, sid, is_new)
+                return
             if rating not in ("helpful", "adjust"):
                 self._send_json(422, {"error": "Rating must be 'helpful' or 'adjust'."}, sid, is_new)
                 return
@@ -803,6 +860,41 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/api/account/delete":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user:
+                self._send_json(401, {"error": "Sign in to delete your account."}, sid, is_new)
+                return
+            pw = data.get("password", "")
+            user_row = get_user_by_username(current_user["username"], db_path=self.db_path)
+            stored_hash = user_row["password_hash"] if user_row else DUMMY_PBKDF2_HASH
+            if not isinstance(pw, str) or not pw or not verify_password(pw, stored_hash):
+                _LOG.warning("Account self-deletion failed password check", extra={"event": "account.delete_failed", "status": 401})
+                self._send_json(401, {"error": "Current password verification failed."}, sid, is_new)
+                return
+            if current_user["role"] == "SUPERADMIN" and count_superadmins(self.db_path) <= 1:
+                self._send_json(
+                    422,
+                    {"error": "Cannot delete the sole SUPERADMIN account while active; promote another SuperAdmin first."},
+                    sid,
+                    is_new,
+                )
+                return
+            new_guest_sid = detach_user_from_session(sid, db_path=self.db_path)
+            admin_delete_user(int(current_user["id"]), db_path=self.db_path)
+            _LOG.info(
+                "Account erased by owner role=%s",
+                current_user["role"],
+                extra={"event": "account.self_delete", "status": 200},
+            )
+            self._send_json(
+                200,
+                {"deleted": True, "csrf_token": generate_csrf_token(new_guest_sid)},
+                new_guest_sid,
+                True,
+            )
+            return
+
         if path == "/api/portfolio":
             try:
                 clean = validate_deposit_payload(data)
@@ -884,6 +976,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/admin/rates/update":
+            if not self._check_admin_rate_limit(sid):
+                return
             _, current_user = resolve_owner_key(sid, self.db_path)
             if not current_user or not is_admin_role(current_user["role"]):
                 self._send_json(403, {"error": "Admin role required to publish official rate updates."}, sid, is_new)
@@ -903,10 +997,19 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 return
             triggered_items = result.pop("triggered_alerts", [])
             dispatch_triggered_rate_alerts(triggered_items, db_path=self.db_path)
+            _LOG.info(
+                "Admin published rate update bank=%s delta_bps=%d actor_role=%s",
+                bank_id,
+                delta_bps,
+                current_user["role"],
+                extra={"event": "admin.rate_update", "status": 200},
+            )
             self._send_json(200, {"published": result, "updated_by": current_user["username"]}, sid, is_new)
             return
 
         if path == "/api/admin/users/role":
+            if not self._check_admin_rate_limit(sid):
+                return
             _, current_user = resolve_owner_key(sid, self.db_path)
             if not current_user or not is_admin_role(current_user["role"]):
                 self._send_json(403, {"error": "Admin role required."}, sid, is_new)
@@ -930,12 +1033,21 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 self._send_json(403, {"error": "Only a SUPERADMIN can assign or modify a SUPERADMIN role."}, sid, is_new)
                 return
             admin_update_user_role(target_uid, new_role, db_path=self.db_path)
+            _LOG.info(
+                "Admin updated user role target_uid=%d new_role=%s actor_role=%s",
+                target_uid,
+                new_role,
+                current_user["role"],
+                extra={"event": "admin.role_update", "status": 200},
+            )
             summary = admin_list_users(db_path=self.db_path)
             summary["admin_invite_code"] = ADMIN_INVITE_CODE
             self._send_json(200, {"updated": True, "summary": summary}, sid, is_new)
             return
 
         if path == "/api/admin/users/delete":
+            if not self._check_admin_rate_limit(sid):
+                return
             _, current_user = resolve_owner_key(sid, self.db_path)
             if not current_user or not is_admin_role(current_user["role"]):
                 self._send_json(403, {"error": "Admin role required."}, sid, is_new)
@@ -958,17 +1070,31 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 self._send_json(403, {"error": "Only a SUPERADMIN can delete another SUPERADMIN account."}, sid, is_new)
                 return
             admin_delete_user(target_uid, db_path=self.db_path)
+            _LOG.info(
+                "Admin deleted user target_uid=%d actor_role=%s",
+                target_uid,
+                current_user["role"],
+                extra={"event": "admin.delete_user", "status": 200},
+            )
             summary = admin_list_users(db_path=self.db_path)
             summary["admin_invite_code"] = ADMIN_INVITE_CODE
             self._send_json(200, {"deleted": True, "summary": summary}, sid, is_new)
             return
 
         if path == "/api/admin/users/purge-dormant":
+            if not self._check_admin_rate_limit(sid):
+                return
             _, current_user = resolve_owner_key(sid, self.db_path)
             if not current_user or not is_admin_role(current_user["role"]):
                 self._send_json(403, {"error": "Admin role required."}, sid, is_new)
                 return
             purged = admin_purge_dormant(sid, db_path=self.db_path)
+            _LOG.info(
+                "Admin purged dormant guest sessions count=%d actor_role=%s",
+                purged.get("purged_guest_sessions", 0),
+                current_user["role"],
+                extra={"event": "admin.purge_dormant", "status": 200},
+            )
             summary = admin_list_users(db_path=self.db_path)
             summary["admin_invite_code"] = ADMIN_INVITE_CODE
             self._send_json(200, {"purged": purged, "summary": summary}, sid, is_new)
@@ -990,5 +1116,6 @@ def create_server(
     server.db_path = db_path  # type: ignore[attr-defined]
     server.rate_limiter = SlidingWindowRateLimiter(max_requests=120, window_seconds=60)  # type: ignore[attr-defined]
     server.auth_rate_limiter = SlidingWindowRateLimiter(max_requests=8, window_seconds=60)  # type: ignore[attr-defined]
+    server.admin_rate_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=60)  # type: ignore[attr-defined]
     server.quiet = quiet  # type: ignore[attr-defined]
     return server

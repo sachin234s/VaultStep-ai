@@ -987,11 +987,15 @@ def admin_list_users(
             (cutoff,),
         ).fetchone()["c"]
 
+        from app.security import mask_email, mask_phone
+
         users = []
         for r in rows:
             u = dict(r)
             last_seen = u["last_seen_at"]
             u["is_dormant"] = (last_seen is None) or (last_seen < cutoff)
+            u["email"] = mask_email(u.get("email", ""))
+            u["phone"] = mask_phone(u.get("phone", ""))
             users.append(u)
         paged_users, pagination = paginate_list(users, page=page, page_size=page_size)
         return {
@@ -1007,6 +1011,12 @@ def admin_update_user_role(user_id: int, new_role: str, db_path: Path = DB_PATH)
     with get_connection(db_path) as conn:
         cur = conn.execute("UPDATE users SET role = ? WHERE id = ?", (new_role, user_id))
         return cur.rowcount > 0
+
+
+def count_superadmins(db_path: Path = DB_PATH) -> int:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT COUNT(*) AS c FROM users WHERE role = 'SUPERADMIN'").fetchone()
+        return int(row["c"]) if row else 0
 
 
 def admin_delete_user(user_id: int, db_path: Path = DB_PATH) -> bool:
