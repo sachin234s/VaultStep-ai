@@ -144,6 +144,6 @@ VaultStep works seamlessly in **Guest Mode**, or you can create an optional acco
 
 ## 10. Privacy, Security & FAQ
 
-- **What personal data does VaultStep store?** Only your session plans, feedback preferences, rate alerts, optional portfolio entries, and optional username/PBKDF2 password hash. No Aadhaar, PAN, phone number, or bank login is ever requested.
-- **How do I erase my session data?** Click **Reset Session Data** on the planner workspace (DPDP Act 2023 data erasure).
+- **What personal data does VaultStep store?** Only your session plans, feedback preferences, rate alerts, optional portfolio entries, optional username/PBKDF2 password hash (`310k` iterations), and optional Email / `+91` WhatsApp or SMS contact chosen exclusively for alerts. Aadhaar, PAN, and bank login credentials are never requested and are actively blocked if entered in free-text fields.
+- **How do I erase my data or delete my account?** Guest users can click **Reset Session Data** on `/`. Signed-in users can permanently delete their account, deposits, notification history, and preferences under **Right to Erasure (India DPDP Act, 2023)** at the bottom of `/account` after confirming their password.
 - **Is VaultStep a SEBI Investment Adviser?** No. VaultStep is an educational calculation simulator and rate tracker. Always confirm live bank slab rates and premature-withdrawal rules with your bank before booking.

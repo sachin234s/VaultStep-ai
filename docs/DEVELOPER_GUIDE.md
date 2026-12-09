@@ -26,7 +26,8 @@ python3 -m compileall -q app main.py tests
 | `VAULTSTEP_PORT` | `8080` | Bind port for HTTP server |
 | `VAULTSTEP_DB_PATH` | `data/vaultstep.db` | SQLite database file path (WAL mode) |
 | `VAULTSTEP_SESSION_SECRET` | Auto-generated in `data/.session_secret` | 32-byte HMAC-SHA256 secret for signing session cookies & CSRF tokens |
-| `VAULTSTEP_ADMIN_CODE` | `VAULTSTEP-ADMIN-POC` | Invite secret required for subsequent `ADMIN` registrations after the first `SUPERADMIN`/`ADMIN` bootstrap |
+| `VAULTSTEP_ADMIN_CODE` | Auto-generated in `data/.admin_invite_code` | Invite secret required for subsequent `ADMIN` registrations after the first `SUPERADMIN`/`ADMIN` bootstrap |
+| `VAULTSTEP_TRUST_PROXY` | `false` (`true` on `VERCEL=1`) | Controls whether `X-Forwarded-For` / `X-Real-IP` headers are trusted for rate limiting |
 | `VAULTSTEP_TURSO_URL` | *(unset -> local SQLite)* | Optional Turso database URL (`libsql://...` or `https://...`) for persistent serverless SQLite on Vercel |
 | `VAULTSTEP_TURSO_TOKEN` | *(unset -> local SQLite)* | Turso auth token paired with `VAULTSTEP_TURSO_URL` |
 | `VAULTSTEP_SMTP_HOST` | *(unset -> POC outbox)* | Optional SMTP server host for live email notifications (`_PORT`, `_USER`, `_PASS`, `_FROM`) |
@@ -39,8 +40,9 @@ python3 -m compileall -q app main.py tests
 
 | Module | Responsibility | Key Invariant |
 | :--- | :--- | :--- |
-| [main.py](../main.py) | CLI entrypoint launching `ThreadingHTTPServer` | Loads config from env |
-| [app/config.py](../app/config.py) | Tax, TDS, DICGC (`₹5,00,000`), validation bounds, HMAC secret loader | Never commit `data/.session_secret` |
+| [main.py](../main.py) | CLI entrypoint launching `ThreadingHTTPServer` | Configures structured logging & loads env |
+| [app/config.py](../app/config.py) | Tax, TDS, DICGC (`₹5,00,000`), validation bounds, HMAC & invite secret loaders | Never commit `.session_secret` or `.admin_invite_code` |
+| [app/telemetry.py](../app/telemetry.py) | Structured logging (`DEBUG`/`INFO`/`WARNING`/`ERROR`, JSON+IST), W3C `traceparent`, optional OTel | Never log PII, passwords, or tokens |
 | [app/db.py](../app/db.py) | SQLite WAL / Turso Hrana router, auto-migrations, parameterized queries, session rotation | 100% `?`-parameterized SQL |
 | [app/turso_client.py](../app/turso_client.py) | Zero-dependency Turso `/v2/pipeline` Hrana HTTP client (`sqlite3`-compatible interface) | Batched transactions & `IntegrityError` mapping |
 | [app/security.py](../app/security.py) | PBKDF2 hashing, HMAC session/CSRF tokens, sliding-window rate limiters, validators | Constant-time `hmac.compare_digest` |
