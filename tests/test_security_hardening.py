@@ -393,6 +393,21 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertEqual(len(rates_json["rates"]), 2)
         self.assertTrue(all(r["tier"] == "PSU" for r in rates_json["rates"]))
 
+        # Guard against CRLF smuggling & spoofed __vs_route parameter in WSGI rewrite wrapper
+        smuggled = _wsgi_to_raw_request(
+            {
+                "REQUEST_METHOD": "GET",
+                "PATH_INFO": "/api/index.py",
+                "QUERY_STRING": "__vs_route=/api/health%0d%0aX-Injected:1&__vs_route=/rates",
+                "HTTP_HOST": "app.vercel.app\r\nEvil: true",
+                "HTTP_ORIGIN": "https://evil.com\r\nX-Bypass: 1",
+            }
+        ).decode("utf-8")
+        self.assertNotIn("X-Injected:1\r\n", smuggled)
+        self.assertNotIn("\r\nEvil: true", smuggled)
+        self.assertNotIn("\r\nX-Bypass: 1", smuggled)
+        self.assertTrue(smuggled.startswith("GET /rates HTTP/1.1"))
+
         # Strict PEP 3333 WSGI validation via wsgiref.validate (exact str headers/status)
         from wsgiref.validate import validator
         import io

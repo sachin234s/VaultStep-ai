@@ -109,21 +109,27 @@ def _parse_http_response(raw: bytes) -> tuple[str, list[tuple[str, str]], bytes]
     return status, headers, body
 
 
+def _clean_http_token(val: Any) -> str:
+    """Strip CR, LF, and NUL bytes to neutralize HTTP request-line / header smuggling."""
+    return str(val or "").replace("\r", "").replace("\n", "").replace("\x00", "")
+
+
 def _wsgi_to_raw_request(environ: dict[str, Any]) -> bytes:
-    method = str(environ.get("REQUEST_METHOD", "GET")).upper()
-    path = environ.get("PATH_INFO", "/") or "/"
-    query = environ.get("QUERY_STRING", "")
+    raw_method = _clean_http_token(environ.get("REQUEST_METHOD", "GET")).upper()
+    method = raw_method if raw_method in ("GET", "POST", "HEAD", "PUT", "PATCH", "DELETE", "OPTIONS") else "GET"
+    path = _clean_http_token(environ.get("PATH_INFO", "/") or "/")
+    query = _clean_http_token(environ.get("QUERY_STRING", ""))
 
     # Extract explicit rewritten path injected by vercel.json (`__vs_route=/$1`)
     if "__vs_route=" in query:
         q_dict = parse_qs(query, keep_blank_values=True)
         route_vals = q_dict.pop("__vs_route", None)
-        if route_vals is not None:
-            raw_route = route_vals[0] if route_vals else ""
+        if route_vals:
+            raw_route = _clean_http_token(route_vals[-1])
             path = "/" + raw_route.lstrip("/")
         query = urlencode(q_dict, doseq=True)
     elif path == "/api/index.py":
-        orig = str(environ.get("RAW_URI") or environ.get("REQUEST_URI") or "/").strip()
+        orig = _clean_http_token(environ.get("RAW_URI") or environ.get("REQUEST_URI") or "/").strip()
         if "?" in orig:
             orig_path, orig_q = orig.split("?", 1)
             path = orig_path or "/"
@@ -131,6 +137,8 @@ def _wsgi_to_raw_request(environ: dict[str, Any]) -> bytes:
                 query = orig_q
         else:
             path = orig or "/"
+    # Prevent whitespace inside request-target path from splitting the HTTP request line
+    path = path.split()[0] if path.split() else "/"
     target = f"{path}?{query}" if query else path
 
     body = b""
@@ -144,10 +152,10 @@ def _wsgi_to_raw_request(environ: dict[str, Any]) -> bytes:
             body = stream.read(min(length, MAX_JSON_BODY_BYTES + 2048)) if stream is not None else b""
 
     lines = [f"{method} {target} HTTP/1.1"]
-    host = environ.get("HTTP_HOST") or environ.get("SERVER_NAME") or "localhost"
+    host = _clean_http_token(environ.get("HTTP_HOST") or environ.get("SERVER_NAME") or "localhost")
     lines.append(f"Host: {host}")
     if environ.get("CONTENT_TYPE"):
-        lines.append(f"Content-Type: {environ['CONTENT_TYPE']}")
+        lines.append(f"Content-Type: {_clean_http_token(environ['CONTENT_TYPE'])}")
     if body:
         lines.append(f"Content-Length: {len(body)}")
     elif method == "POST":
@@ -166,7 +174,7 @@ def _wsgi_to_raw_request(environ: dict[str, Any]) -> bytes:
         ("HTTP_USER_AGENT", "User-Agent"),
         ("HTTP_ACCEPT", "Accept"),
     ):
-        val = environ.get(env_key)
+        val = _clean_http_token(environ.get(env_key))
         if val:
             lines.append(f"{hdr_name}: {val}")
 
