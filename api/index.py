@@ -118,10 +118,9 @@ def _wsgi_to_raw_request(environ: dict[str, Any]) -> bytes:
     if "__vs_route=" in query:
         q_dict = parse_qs(query, keep_blank_values=True)
         route_vals = q_dict.pop("__vs_route", None)
-        if route_vals and route_vals[0]:
-            path = route_vals[0]
-            if not path.startswith("/"):
-                path = "/" + path
+        if route_vals is not None:
+            raw_route = route_vals[0] if route_vals else ""
+            path = "/" + raw_route.lstrip("/")
         query = urlencode(q_dict, doseq=True)
     elif path == "/api/index.py":
         orig = str(environ.get("RAW_URI") or environ.get("REQUEST_URI") or "/").strip()

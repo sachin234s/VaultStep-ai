@@ -358,6 +358,23 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertIn("text/css", css_cap["headers"].get("Content-Type", ""))
         self.assertGreater(len(css_body), 500)
 
+        # Normalize double-slash __vs_route=//static/styles.css cleanly as well
+        css_cap2 = {}
+        css_body2 = b"".join(
+            wsgi_app(
+                {
+                    "REQUEST_METHOD": "GET",
+                    "PATH_INFO": "/api/index.py",
+                    "QUERY_STRING": "__vs_route=//static/styles.css",
+                    "HTTP_HOST": "app.vercel.app",
+                },
+                lambda st, hdrs: css_cap2.update({"status": st, "headers": dict(hdrs)}),
+            )
+        )
+        self.assertEqual(css_cap2["status"], "200 OK")
+        self.assertIn("text/css", css_cap2["headers"].get("Content-Type", ""))
+        self.assertGreater(len(css_body2), 500)
+
         # Simulate Vercel rewrite merging query params (?tier=PSU&__vs_route=/api/rates)
         api_cap = {}
         api_body = b"".join(
