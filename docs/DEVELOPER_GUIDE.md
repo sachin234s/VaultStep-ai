@@ -27,6 +27,8 @@ python3 -m compileall -q app main.py tests
 | `VAULTSTEP_DB_PATH` | `data/vaultstep.db` | SQLite database file path (WAL mode) |
 | `VAULTSTEP_SESSION_SECRET` | Auto-generated in `data/.session_secret` | 32-byte HMAC-SHA256 secret for signing session cookies & CSRF tokens |
 | `VAULTSTEP_ADMIN_CODE` | `VAULTSTEP-ADMIN-POC` | Invite secret required for subsequent `ADMIN` registrations after the first `SUPERADMIN`/`ADMIN` bootstrap |
+| `VAULTSTEP_TURSO_URL` | *(unset -> local SQLite)* | Optional Turso database URL (`libsql://...` or `https://...`) for persistent serverless SQLite on Vercel |
+| `VAULTSTEP_TURSO_TOKEN` | *(unset -> local SQLite)* | Turso auth token paired with `VAULTSTEP_TURSO_URL` |
 | `VAULTSTEP_SMTP_HOST` | *(unset -> POC outbox)* | Optional SMTP server host for live email notifications (`_PORT`, `_USER`, `_PASS`, `_FROM`) |
 | `VAULTSTEP_WHATSAPP_WEBHOOK_URL` | *(unset -> POC outbox)* | Optional WhatsApp webhook URL for live WhatsApp delivery (`VAULTSTEP_WHATSAPP_TOKEN` optional Bearer token) |
 | `VAULTSTEP_SMS_WEBHOOK_URL` | *(unset -> POC outbox)* | Optional SMS webhook URL for live SMS delivery (`VAULTSTEP_SMS_TOKEN` optional Bearer token) |
@@ -39,7 +41,8 @@ python3 -m compileall -q app main.py tests
 | :--- | :--- | :--- |
 | [main.py](../main.py) | CLI entrypoint launching `ThreadingHTTPServer` | Loads config from env |
 | [app/config.py](../app/config.py) | Tax, TDS, DICGC (`₹5,00,000`), validation bounds, HMAC secret loader | Never commit `data/.session_secret` |
-| [app/db.py](../app/db.py) | SQLite WAL schema, auto-migrations, parameterized queries, session rotation | 100% `?`-parameterized SQL |
+| [app/db.py](../app/db.py) | SQLite WAL / Turso Hrana router, auto-migrations, parameterized queries, session rotation | 100% `?`-parameterized SQL |
+| [app/turso_client.py](../app/turso_client.py) | Zero-dependency Turso `/v2/pipeline` Hrana HTTP client (`sqlite3`-compatible interface) | Batched transactions & `IntegrityError` mapping |
 | [app/security.py](../app/security.py) | PBKDF2 hashing, HMAC session/CSRF tokens, sliding-window rate limiters, validators | Constant-time `hmac.compare_digest` |
 | [app/rates_policy.py](../app/rates_policy.py) | Seeded PSU/Private/SFB slabs, RBI policy profiles, rate-change simulator | Evaluates active `rate_alerts` on shifts |
 | [app/math_engine.py](../app/math_engine.py) | Deterministic FD/RD compounding, reverse RD solver, TDS/DICGC checks, Mode A/B solvers | Zero LLM math; deterministic `₹` outputs |
@@ -135,7 +138,8 @@ VaultStep runs identically on Vercel via the WSGI entrypoint [api/index.py](../a
 - **Required Vercel Environment Variables (Production):**
   - `VAULTSTEP_SESSION_SECRET` — **Set a fixed 32+ char random secret** so HMAC-signed cookies & CSRF tokens verify cleanly across all serverless instances.
   - `VAULTSTEP_ADMIN_CODE` — Set a strong private admin invite secret (do not keep default POC code in production).
+  - `VAULTSTEP_TURSO_URL` & `VAULTSTEP_TURSO_TOKEN` — Connect a free **Turso** database (`libsql://...` + auth token) for **persistent multi-instance SQLite across all Vercel cold starts** using Python's stdlib (`app/turso_client.py`).
   - Optional notification gateways: `VAULTSTEP_SMTP_HOST`, `VAULTSTEP_WHATSAPP_WEBHOOK_URL`, `VAULTSTEP_SMS_WEBHOOK_URL`.
 - **GitHub Repository Secrets (for `.github/workflows/ci-cd.yml`):**
   - `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` (when omitted, CI still runs tests, CSP checks, and WSGI smoke tests cleanly and skips the deploy step).
-- **Important Serverless Storage Note:** On Vercel (`VERCEL=1`), SQLite writes automatically to `/tmp/vaultstep_data/vaultstep.db` (since `/var/task` is read-only), and HTTPS proxies receive `; Secure` cookies, HSTS headers, and `X-Forwarded-For` IP rate-limiting. Because Vercel `/tmp` is ephemeral per instance, use it for demos/previews and connect an external persistent DB (Postgres / Turso) before multi-instance production launch.
+- **Local vs Serverless Storage:** Locally (`127.0.0.1:8080`), VaultStep uses persistent `data/vaultstep.db`. On Vercel (`VERCEL=1`), set `VAULTSTEP_TURSO_URL` + `VAULTSTEP_TURSO_TOKEN` for durable cloud persistence (`GET /api/health` reports `"storage": "turso"`). Without Turso env vars on Vercel, `/tmp/vaultstep_data/vaultstep.db` is used cleanly for ephemeral preview demos.

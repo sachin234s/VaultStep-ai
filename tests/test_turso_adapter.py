@@ -1,0 +1,170 @@
+"""Tests for zero-dependency Turso Hrana HTTP pipeline client & DB switching."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from app.config import DB_PATH
+from app.db import (
+    count_admin_users,
+    create_user_with_bootstrap,
+    get_connection,
+    init_db,
+    is_turso_active,
+)
+from app.rates_policy import get_all_rates, seed_rates_if_empty
+from app.turso_client import (
+    TursoConnection,
+    decode_hrana_cell,
+    encode_hrana_arg,
+    normalize_turso_http_url,
+)
+
+
+class _FakeHTTPResponse:
+    def __init__(self, body_dict: dict) -> None:
+        self._raw = json.dumps(body_dict).encode("utf-8")
+
+    def read(self) -> bytes:
+        return self._raw
+
+    def __enter__(self) -> _FakeHTTPResponse:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+
+class _MockHranaServer:
+    """In-process Turso Hrana /v2/pipeline simulator backed by real local sqlite3."""
+
+    def __init__(self, db_file: Path) -> None:
+        self.db_file = db_file
+        self.calls: list[dict] = []
+        self.active_conn: sqlite3.Connection | None = None
+
+    def handle_urlopen(self, req, timeout: float = 10.0):  # noqa: ARG002
+        body = json.loads(req.data.decode("utf-8"))
+        self.calls.append({"url": req.full_url, "auth": req.headers.get("Authorization"), "body": body})
+        if self.active_conn is None:
+            self.active_conn = sqlite3.connect(str(self.db_file), isolation_level=None)
+            self.active_conn.row_factory = sqlite3.Row
+
+        results = []
+        closed = False
+        for item in body.get("requests", []):
+            rtype = item["type"]
+            if rtype == "close":
+                self.active_conn.close()
+                self.active_conn = None
+                closed = True
+                results.append({"type": "ok", "response": {"type": "close"}})
+                continue
+            stmt = item["stmt"]
+            sql = stmt["sql"]
+            args = tuple(decode_hrana_cell(a) for a in stmt.get("args", []))
+            try:
+                cur = self.active_conn.execute(sql, args)
+                cols = [{"name": d[0]} for d in (cur.description or [])]
+                rows = [[encode_hrana_arg(v) for v in tuple(r)] for r in cur.fetchall()] if cur.description else []
+                results.append(
+                    {
+                        "type": "ok",
+                        "response": {
+                            "type": "execute",
+                            "result": {
+                                "cols": cols,
+                                "rows": rows,
+                                "affected_row_count": cur.rowcount if cur.rowcount >= 0 else 0,
+                                "last_insert_rowid": str(cur.lastrowid) if cur.lastrowid else None,
+                            },
+                        },
+                    }
+                )
+            except sqlite3.Error as exc:
+                results.append({"type": "error", "error": {"message": str(exc)}})
+
+        return _FakeHTTPResponse(
+            {
+                "baton": None if closed else "baton-edge-1",
+                "base_url": "https://db-edge.turso.io",
+                "results": results,
+            }
+        )
+
+
+class TestTursoAdapter(unittest.TestCase):
+    def test_url_normalization_and_arg_roundtrip(self) -> None:
+        self.assertEqual(
+            normalize_turso_http_url("libsql://vaultstep-sachin.turso.io/"),
+            "https://vaultstep-sachin.turso.io",
+        )
+        for sample in (None, True, False, 42, 7.45, "hello", b"\x01\x02"):
+            encoded = encode_hrana_arg(sample)
+            decoded = decode_hrana_cell(encoded)
+            expected = int(sample) if isinstance(sample, bool) else sample
+            self.assertEqual(decoded, expected)
+
+    def test_turso_activation_guard_isolates_custom_db_paths(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"VAULTSTEP_TURSO_URL": "libsql://demo.turso.io", "VAULTSTEP_TURSO_TOKEN": "tok-123"},
+        ):
+            self.assertTrue(is_turso_active(DB_PATH))
+            self.assertFalse(is_turso_active(Path("/tmp/some_other_test.db")))
+
+    def test_turso_pipeline_full_app_lifecycle_and_integrity_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            backend_db = Path(tmp) / "turso_remote.db"
+            sim = _MockHranaServer(backend_db)
+
+            with patch("urllib.request.urlopen", side_effect=sim.handle_urlopen), patch.dict(
+                os.environ,
+                {"VAULTSTEP_TURSO_URL": "libsql://vaultstep-test.turso.io", "VAULTSTEP_TURSO_TOKEN": "tok-secret"},
+            ):
+                init_db(DB_PATH)
+                seed_rates_if_empty(DB_PATH)
+                rates = get_all_rates(db_path=DB_PATH)
+                self.assertEqual(len(rates), 72)
+
+                self.assertEqual(count_admin_users(db_path=DB_PATH), 0)
+                u1, err = create_user_with_bootstrap(
+                    "turso_admin",
+                    "Turso Admin",
+                    "SUPERADMIN",
+                    "hash",
+                    invite_ok=False,
+                    email="turso@example.com",
+                    phone="+919876543210",
+                    notify_channel="ALL",
+                    db_path=DB_PATH,
+                )
+                self.assertIsNone(err)
+                self.assertEqual(u1["username"], "turso_admin")
+                self.assertEqual(u1["notify_channel"], "ALL")
+
+                # Duplicate username raises real sqlite3.IntegrityError through Hrana mapping
+                with self.assertRaises(sqlite3.IntegrityError):
+                    create_user_with_bootstrap(
+                        "turso_admin", "Dup", "USER", "hash", invite_ok=False, db_path=DB_PATH
+                    )
+
+                # Verify baton & auth headers used across calls
+                self.assertTrue(any(c["auth"] == "Bearer tok-secret" for c in sim.calls))
+                self.assertTrue(any(c["body"].get("baton") == "baton-edge-1" for c in sim.calls))
+
+                # Positional row access check on TursoRow
+                with get_connection(DB_PATH) as conn:
+                    row = conn.execute("SELECT username, role FROM users WHERE id = ?", (u1["id"],)).fetchone()
+                    self.assertEqual(row[0], "turso_admin")
+                    self.assertEqual(row["role"], "SUPERADMIN")
+
+
+if __name__ == "__main__":
+    unittest.main()

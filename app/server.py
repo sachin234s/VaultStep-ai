@@ -41,6 +41,7 @@ from app.db import (
     get_user_by_id,
     get_user_by_username,
     init_db,
+    is_turso_active,
     list_user_deposits,
     list_user_notifications_paginated,
     log_analytics_event,
@@ -315,7 +316,12 @@ class VaultStepHandler(BaseHTTPRequestHandler):
 
         # API GET Endpoints
         if path == "/api/health":
-            self._send_json(200, {"status": "ok", "service": "VaultStep"}, sid, is_new)
+            self._send_json(
+                200,
+                {"status": "ok", "service": "VaultStep", "storage": "turso" if is_turso_active(self.db_path) else "sqlite"},
+                sid,
+                is_new,
+            )
             return
         if path == "/api/session":
             session_row = ensure_session(sid, self.db_path)

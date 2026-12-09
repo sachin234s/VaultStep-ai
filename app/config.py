@@ -12,6 +12,8 @@ DATA_DIR = Path("/tmp/vaultstep_data") if IS_VERCEL else (BASE_DIR / "data")
 STATIC_DIR = BASE_DIR / "static"
 
 DB_PATH = Path(os.environ.get("VAULTSTEP_DB_PATH", str(DATA_DIR / "vaultstep.db")))
+TURSO_URL = os.environ.get("VAULTSTEP_TURSO_URL", "").strip()
+TURSO_TOKEN = os.environ.get("VAULTSTEP_TURSO_TOKEN", "").strip()
 
 
 def _load_or_create_secret() -> bytes:

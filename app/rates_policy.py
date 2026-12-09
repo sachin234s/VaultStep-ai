@@ -137,28 +137,31 @@ def seed_rates_if_empty(db_path: Path = DB_PATH) -> None:
         count = conn.execute("SELECT COUNT(*) AS c FROM rate_snapshots").fetchone()["c"]
         if count >= len(SEED_RATES):
             return
-        for row in SEED_RATES:
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO rate_snapshots
-                (bank_id, bank_name, tier, tenure_label, tenure_months, fd_rate, senior_fd_rate,
-                 rd_rate, senior_rd_rate, is_special_tenure, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    row["bank_id"],
-                    row["bank_name"],
-                    row["tier"],
-                    row["tenure_label"],
-                    row["tenure_months"],
-                    row["fd_rate"],
-                    row["senior_fd_rate"],
-                    row["rd_rate"],
-                    row["senior_rd_rate"],
-                    row["is_special"],
-                    now,
-                ),
+        rows_to_insert = [
+            (
+                row["bank_id"],
+                row["bank_name"],
+                row["tier"],
+                row["tenure_label"],
+                row["tenure_months"],
+                row["fd_rate"],
+                row["senior_fd_rate"],
+                row["rd_rate"],
+                row["senior_rd_rate"],
+                row["is_special"],
+                now,
             )
+            for row in SEED_RATES
+        ]
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO rate_snapshots
+            (bank_id, bank_name, tier, tenure_label, tenure_months, fd_rate, senior_fd_rate,
+             rd_rate, senior_rd_rate, is_special_tenure, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            rows_to_insert,
+        )
 
 
 def get_all_rates(tier: str | None = None, db_path: Path = DB_PATH) -> list[dict[str, Any]]:

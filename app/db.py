@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -10,15 +11,38 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from app.config import DB_PATH
+from app.config import DB_PATH, TURSO_TOKEN, TURSO_URL
+from app.turso_client import TursoConnection
 
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def is_turso_active(db_path: Path = DB_PATH) -> bool:
+    """Use Turso HTTP persistence only when configured and targeting the primary application DB_PATH."""
+    url = os.environ.get("VAULTSTEP_TURSO_URL", "").strip() or TURSO_URL
+    token = os.environ.get("VAULTSTEP_TURSO_TOKEN", "").strip() or TURSO_TOKEN
+    return bool(url and token and Path(db_path) == DB_PATH)
+
+
 @contextmanager
-def get_connection(db_path: Path = DB_PATH) -> Iterator[sqlite3.Connection]:
+def get_connection(db_path: Path = DB_PATH) -> Iterator[Any]:
+    if is_turso_active(db_path):
+        url = os.environ.get("VAULTSTEP_TURSO_URL", "").strip() or TURSO_URL
+        token = os.environ.get("VAULTSTEP_TURSO_TOKEN", "").strip() or TURSO_TOKEN
+        conn: Any = TursoConnection(url, token)
+        try:
+            conn.execute("PRAGMA foreign_keys=ON;")
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return
+
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path), timeout=10.0)
     conn.row_factory = sqlite3.Row

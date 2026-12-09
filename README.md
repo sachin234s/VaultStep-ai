@@ -17,7 +17,7 @@ A zero-dependency, security-hardened Python 3.13 + SQLite + responsive HTML/CSS/
 - **Optional Specific Bank Picker & Expandable Booking Steps:** Filter across 12 supported Indian banks — **PSU** (`SBI`, `Bank of Baroda`, `PNB`, `Canara Bank`), **Private** (`HDFC Bank`, `ICICI Bank`, `Axis Bank`, `Kotak Mahindra Bank`), and **Small Finance Banks** (`Ujjivan SFB`, `Equitas SFB`, `Jana SFB`, `Suryoday SFB`) — and expand step-by-step NetBanking/App booking instructions (`<details>`) on any deposit card.
 - **Multilingual UI (`English | हिन्दी | ಕನ್ನಡ`):** Switch between English, Hindi, and Kannada in the header; both UI copy and generated walkthroughs/reinvestment guides adapt immediately.
 - **Rate Tracker, Alerts & Pagination (`/rates`, `/portfolio`, `/account`):** PSU, Private, and Small Finance Bank FD/RD slabs + rate-shift simulator/publisher (`+25/-25 bps`), with server + UI pagination across Bank Rates, Deposits Portfolio, Notification Outbox, Admin Users, and SuperAdmin Activity tables.
-- **Vercel Serverless & GitHub Actions CI/CD Ready:** Includes [`api/index.py`](api/index.py) WSGI adapter, [`vercel.json`](vercel.json), zero-dep [`requirements.txt`](requirements.txt), and [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) with automated test/CSP checks & Vercel production deployment.
+- **Vercel Serverless + Free Persistent Turso SQLite & GitHub CI/CD:** Includes [`api/index.py`](api/index.py) WSGI adapter, [`vercel.json`](vercel.json), zero-dep [`requirements.txt`](requirements.txt), zero-dependency Turso Hrana HTTP adapter ([`app/turso_client.py`](app/turso_client.py)) for persistent cloud SQLite across Vercel cold starts, and [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) with automated test/CSP checks & Vercel production deployment.
 - **Full 20-Point Launch & Security Checklist:** Custom 404, per-page meta & Open Graph tags, compressed PNG/SVG favicons & OG image, `robots.txt`, `sitemap.xml`, DPDP Act 2023 privacy policy & cookie consent, HMAC-signed `HttpOnly` sessions, CSRF tokens, rate limiting, and parameterized SQLite queries.
 
 ---
@@ -53,6 +53,6 @@ python3 -m unittest discover -s tests -v
 - [app/i18n.py](app/i18n.py) & [static/i18n.js](static/i18n.js) — English, Hindi (`hi`), and Kannada (`kn`) translations & step-by-step guides
 - [app/rates_policy.py](app/rates_policy.py) — Seeded Indian bank FD/RD slabs, RBI policy context, and rate-shift simulator
 - [app/security.py](app/security.py) — PBKDF2 password hashing, HMAC-SHA256 signed sessions, CSRF protection, rate limiting, and field validation
-- [app/db.py](app/db.py) — Parameterized SQLite WAL persistence (`users`, `sessions`, `user_deposits`, `rate_alerts`, etc.)
+- [app/db.py](app/db.py) & [app/turso_client.py](app/turso_client.py) — Parameterized SQLite WAL persistence locally + zero-dependency Turso Hrana HTTP SQLite persistence for Vercel serverless (`VAULTSTEP_TURSO_URL` / `VAULTSTEP_TURSO_TOKEN`)
 - [app/pages.py](app/pages.py), [app/assets.py](app/assets.py), [static/styles.css](static/styles.css), [static/app.js](static/app.js) — Responsive UI & 20-point launch checklist assets
 - [tests/](tests/) — Unit, NLP/feedback, portfolio/RBAC, and HTTP/security integration tests
