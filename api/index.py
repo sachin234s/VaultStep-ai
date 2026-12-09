@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import io
+import json
 import sys
 import threading
-from email.parser import BytesParser
-from email.policy import default as email_policy
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
@@ -24,26 +23,17 @@ from app.telemetry import configure_logging, get_logger, otel_status  # noqa: E4
 
 _INIT_LOCK = threading.Lock()
 _SERVER_SINGLETON: SimpleNamespace | None = None
+_DB_INIT_DONE = False
+_DB_INIT_ERROR: str | None = None
 _LOG = get_logger("vercel")
 
 
 def _get_server_state() -> SimpleNamespace:
-    global _SERVER_SINGLETON
+    global _SERVER_SINGLETON, _DB_INIT_DONE, _DB_INIT_ERROR
     if _SERVER_SINGLETON is None:
         with _INIT_LOCK:
             if _SERVER_SINGLETON is None:
                 configure_logging()
-                init_db(DB_PATH)
-                seed_rates_if_empty(DB_PATH)
-                status = otel_status()
-                _LOG.info(
-                    "Vercel WSGI cold-start complete (storage=%s, log_level=%s, log_format=%s, otel_enabled=%s)",
-                    "turso" if is_turso_active(DB_PATH) else "sqlite",
-                    status["log_level"],
-                    status["log_format"],
-                    status["otel_enabled"],
-                    extra={"event": "vercel.cold_start"},
-                )
                 _SERVER_SINGLETON = SimpleNamespace(
                     db_path=DB_PATH,
                     rate_limiter=SlidingWindowRateLimiter(max_requests=120, window_seconds=60),
@@ -51,6 +41,30 @@ def _get_server_state() -> SimpleNamespace:
                     admin_rate_limiter=SlidingWindowRateLimiter(max_requests=30, window_seconds=60),
                     quiet=True,
                 )
+    if not _DB_INIT_DONE:
+        with _INIT_LOCK:
+            if not _DB_INIT_DONE:
+                try:
+                    init_db(DB_PATH)
+                    seed_rates_if_empty(DB_PATH)
+                    _DB_INIT_DONE = True
+                    _DB_INIT_ERROR = None
+                    status = otel_status()
+                    _LOG.info(
+                        "Vercel WSGI cold-start complete (storage=%s, log_level=%s, log_format=%s, otel_enabled=%s)",
+                        "turso" if is_turso_active(DB_PATH) else "sqlite",
+                        status["log_level"],
+                        status["log_format"],
+                        status["otel_enabled"],
+                        extra={"event": "vercel.cold_start"},
+                    )
+                except Exception as exc:
+                    _DB_INIT_ERROR = type(exc).__name__
+                    _LOG.exception(
+                        "Vercel DB initialization failed (%s)",
+                        _DB_INIT_ERROR,
+                        extra={"event": "vercel.db_init_error"},
+                    )
     return _SERVER_SINGLETON
 
 
@@ -62,6 +76,8 @@ class _WSGIHandler(VaultStepHandler):
         self.wfile = io.BytesIO()
         self.client_address = (client_ip, 0)
         self.server = server_obj
+        self.request_version = "HTTP/1.1"
+        self.close_connection = True
         self.raw_requestline = self.rfile.readline()
         self.error_code = self.error_message = None
         if not self.parse_request():
@@ -78,10 +94,14 @@ def _parse_http_response(raw: bytes) -> tuple[str, list[tuple[str, str]], bytes]
     head, _, body = raw.partition(b"\r\n\r\n")
     status_line_bytes, _, header_bytes = head.partition(b"\r\n")
     status_parts = status_line_bytes.decode("latin-1").split(" ", 1)
-    status = status_parts[1] if len(status_parts) > 1 else "200 OK"
-    parsed = BytesParser(policy=email_policy).parsebytes(header_bytes + b"\r\n\r\n")
+    status = str(status_parts[1]) if len(status_parts) > 1 else "200 OK"
     headers: list[tuple[str, str]] = []
-    for k, v in parsed.items():
+    for raw_line in header_bytes.split(b"\r\n"):
+        if b":" not in raw_line:
+            continue
+        k_b, v_b = raw_line.split(b":", 1)
+        k = k_b.decode("latin-1").strip()
+        v = v_b.decode("latin-1").strip()
         if k.lower() in ("transfer-encoding", "connection"):
             continue
         headers.append((k, v))
@@ -111,7 +131,8 @@ def _wsgi_to_raw_request(environ: dict[str, Any]) -> bytes:
         except (TypeError, ValueError):
             length = 0
         if length > 0:
-            body = environ["wsgi.input"].read(min(length, MAX_JSON_BODY_BYTES + 2048))
+            stream = environ.get("wsgi.input")
+            body = stream.read(min(length, MAX_JSON_BODY_BYTES + 2048)) if stream is not None else b""
 
     lines = [f"{method} {target} HTTP/1.1"]
     host = environ.get("HTTP_HOST") or environ.get("SERVER_NAME") or "localhost"
@@ -146,15 +167,36 @@ def _wsgi_to_raw_request(environ: dict[str, Any]) -> bytes:
 
 def app(environ: dict[str, Any], start_response: Callable[..., Any]) -> list[bytes]:
     """Standard WSGI callable exposed for Vercel Python runtime (`api/index.py`)."""
-    server_state = _get_server_state()
-    raw_req = _wsgi_to_raw_request(environ)
-    client_ip = str(environ.get("REMOTE_ADDR") or "127.0.0.1")
-    handler = _WSGIHandler(raw_req, client_ip, server_state)
-    status, headers, body = _parse_http_response(handler.wfile.getvalue())
-    start_response(status, headers)
-    if str(environ.get("REQUEST_METHOD", "GET")).upper() == "HEAD":
-        return [b""]
-    return [body]
+    try:
+        server_state = _get_server_state()
+        raw_req = _wsgi_to_raw_request(environ)
+        client_ip = str(environ.get("REMOTE_ADDR") or "127.0.0.1")
+        handler = _WSGIHandler(raw_req, client_ip, server_state)
+        status, headers, body = _parse_http_response(handler.wfile.getvalue())
+        if _DB_INIT_ERROR and environ.get("PATH_INFO") == "/api/health" and body:
+            try:
+                health = json.loads(body.decode("utf-8"))
+                health["storage_error"] = _DB_INIT_ERROR
+                body = json.dumps(health).encode("utf-8")
+                headers = [(k, str(len(body)) if k.lower() == "content-length" else v) for k, v in headers]
+            except Exception:
+                pass
+        start_response(status, headers)
+        if str(environ.get("REQUEST_METHOD", "GET")).upper() == "HEAD":
+            return [b""]
+        return [body]
+    except Exception as exc:
+        _LOG.exception("Unhandled Vercel WSGI error (%s)", type(exc).__name__, extra={"event": "vercel.wsgi_error"})
+        err_body = json.dumps({"error": "Internal server error.", "error_type": type(exc).__name__}).encode("utf-8")
+        start_response(
+            "500 Internal Server Error",
+            [
+                ("Content-Type", "application/json; charset=utf-8"),
+                ("Content-Length", str(len(err_body))),
+                ("Cache-Control", "no-store"),
+            ],
+        )
+        return [err_body]
 
 
 application = app

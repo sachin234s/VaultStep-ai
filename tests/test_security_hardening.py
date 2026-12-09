@@ -339,6 +339,49 @@ class TestSecurityHardening(unittest.TestCase):
         ).decode("utf-8")
         self.assertTrue(rewritten.startswith("GET /rates?tier=PSU HTTP/1.1"))
 
+        # Strict PEP 3333 WSGI validation via wsgiref.validate (exact str headers/status)
+        from wsgiref.validate import validator
+        import io
+        from api.index import app as wsgi_app
+
+        validated = validator(wsgi_app)
+        captured = {}
+
+        def sr(st, hdrs, exc_info=None):
+            captured["status"] = st
+            captured["headers"] = hdrs
+            for hk, hv in hdrs:
+                self.assertIs(type(hk), str)
+                self.assertIs(type(hv), str)
+
+        resp_iter = validated(
+            {
+                "REQUEST_METHOD": "GET",
+                "SCRIPT_NAME": "",
+                "PATH_INFO": "/",
+                "QUERY_STRING": "",
+                "SERVER_NAME": "127.0.0.1",
+                "SERVER_PORT": "8080",
+                "SERVER_PROTOCOL": "HTTP/1.1",
+                "HTTP_HOST": "127.0.0.1:8080",
+                "wsgi.version": (1, 0),
+                "wsgi.url_scheme": "http",
+                "wsgi.input": io.BytesIO(b""),
+                "wsgi.errors": io.StringIO(),
+                "wsgi.multithread": True,
+                "wsgi.multiprocess": False,
+                "wsgi.run_once": False,
+            },
+            sr,
+        )
+        try:
+            chunks = list(resp_iter)
+        finally:
+            if hasattr(resp_iter, "close"):
+                resp_iter.close()
+        self.assertEqual(captured["status"], "200 OK")
+        self.assertGreater(len(b"".join(chunks)), 1000)
+
 
 if __name__ == "__main__":
     unittest.main()
