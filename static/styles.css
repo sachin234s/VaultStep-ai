@@ -638,3 +638,71 @@ input:focus, select:focus, textarea:focus { outline: 2px solid #10b981; border-c
   align-items: center;
   gap: 8px;
 }
+
+/* Global Top Progress Bar & Inline Spinners */
+.top-load-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 9999;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  background: rgba(15, 118, 110, 0.14);
+  transition: opacity 0.18s ease;
+}
+.top-load-bar.is-active {
+  opacity: 1;
+}
+.top-load-bar::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 42%;
+  background: linear-gradient(90deg, transparent, var(--primary), #34d399, transparent);
+  transform: translateX(-100%);
+  animation: vs-progress-slide 1.15s ease-in-out infinite;
+}
+.spinner {
+  width: 15px;
+  height: 15px;
+  border: 2px solid rgba(15, 118, 110, 0.22);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+  animation: vs-spin 0.72s linear infinite;
+}
+.spinner.spinner-sm {
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
+}
+.loading-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.loading-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+@keyframes vs-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes vs-progress-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(340%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .top-load-bar::before,
+  .spinner {
+    animation: none;
+  }
+}

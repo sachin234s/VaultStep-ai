@@ -53,6 +53,17 @@ def connection_scope(db_path: Path = DB_PATH) -> Iterator[None]:
         _SCOPED_TURSO_VAR.reset(tok)
 
 
+def _execute_batch(
+    conn: Any,
+    statements: list[tuple[str, tuple[Any, ...] | list[Any]]],
+    close: bool = False,
+) -> list[Any]:
+    """Execute multiple SQL statements in one network roundtrip on Turso, or sequentially on sqlite3."""
+    if hasattr(conn, "execute_batch"):
+        return conn.execute_batch(statements, close=close)
+    return [conn.execute(sql, params) for sql, params in statements]
+
+
 @contextmanager
 def get_connection(db_path: Path = DB_PATH) -> Iterator[Any]:
     if is_turso_active(db_path):
@@ -61,7 +72,6 @@ def get_connection(db_path: Path = DB_PATH) -> Iterator[Any]:
             conn = scoped[1]
             try:
                 yield conn
-                conn.commit()
             except Exception:
                 conn.rollback()
                 raise
@@ -106,15 +116,15 @@ def init_db(db_path: Path = DB_PATH) -> None:
 
     with get_connection(db_path) as conn:
         # Single fast probe checks whether all modern tables & columns already exist
-        schema_rows = conn.execute(
-            """
+        can_auto_close = hasattr(conn, "execute_batch") and _SCOPED_TURSO_VAR.get() is None
+        probe_sql = """
             SELECT name, sql FROM sqlite_master
             WHERE type='table' AND name IN (
                 'users', 'sessions', 'rate_alerts', 'user_deposits',
                 'notification_outbox', 'rate_snapshots', 'learned_preferences'
             )
             """
-        ).fetchall()
+        schema_rows = _execute_batch(conn, [(probe_sql, ())], close=False)[0].fetchall()
         schema_map = {str(r["name"]): str(r["sql"] or "") for r in schema_rows}
         already_modern = (
             len(schema_map) == 7
@@ -123,6 +133,8 @@ def init_db(db_path: Path = DB_PATH) -> None:
             and "owner_key" in schema_map.get("rate_alerts", "")
         )
         if already_modern:
+            if can_auto_close:
+                conn.commit_and_close()
             _INITIALIZED_TARGETS.add(cache_key)
             return
 
@@ -325,17 +337,22 @@ def ensure_session(session_id: str, db_path: Path = DB_PATH) -> dict[str, Any]:
             "SELECT * FROM sessions WHERE session_id = ?", (session_id,)
         ).fetchone()
         if row is None:
-            conn.execute(
-                "INSERT INTO sessions (session_id, created_at, last_seen_at, consent_analytics) VALUES (?, ?, ?, 0)",
-                (session_id, now, now),
-            )
-            conn.execute(
-                """
-                INSERT INTO learned_preferences
-                (session_id, owner_key, preferred_bank_tiers, liquidity_weight, safety_first, split_rd_preference, notes_summary, updated_at)
-                VALUES (?, ?, ?, 0.5, 1, 1, ?, ?)
-                """,
-                (session_id, f"sess:{session_id}", json.dumps(["PSU", "PRIVATE", "SFB"]), "Default balanced Indian saver profile", now),
+            _execute_batch(
+                conn,
+                [
+                    (
+                        "INSERT OR IGNORE INTO sessions (session_id, created_at, last_seen_at, consent_analytics) VALUES (?, ?, ?, 0)",
+                        (session_id, now, now),
+                    ),
+                    (
+                        """
+                        INSERT OR IGNORE INTO learned_preferences
+                        (session_id, owner_key, preferred_bank_tiers, liquidity_weight, safety_first, split_rd_preference, notes_summary, updated_at)
+                        VALUES (?, ?, ?, 0.5, 1, 1, ?, ?)
+                        """,
+                        (session_id, f"sess:{session_id}", json.dumps(["PSU", "PRIVATE", "SFB"]), "Default balanced Indian saver profile", now),
+                    ),
+                ],
             )
             return {
                 "session_id": session_id,
@@ -344,7 +361,7 @@ def ensure_session(session_id: str, db_path: Path = DB_PATH) -> dict[str, Any]:
                 "last_seen_at": now,
                 "consent_analytics": 0,
             }
-        if str(row["last_seen_at"] or "")[:16] != now[:16]:
+        if str(row["last_seen_at"] or "")[:13] != now[:13]:
             conn.execute(
                 "UPDATE sessions SET last_seen_at = ? WHERE session_id = ?", (now, session_id)
             )
@@ -359,30 +376,49 @@ def set_analytics_consent(session_id: str, consent: bool, db_path: Path = DB_PAT
         )
 
 
-def get_preferences(session_id: str, db_path: Path = DB_PATH) -> dict[str, Any]:
+def get_preferences_with_owner(session_id: str, db_path: Path = DB_PATH) -> tuple[str, dict[str, Any]]:
+    """Resolve owner_key and learned preferences in minimal roundtrips."""
     with get_connection(db_path) as conn:
-        owner_key = _owner_key_in_conn(conn, session_id)
-        row = conn.execute(
-            "SELECT * FROM learned_preferences WHERE owner_key = ? ORDER BY updated_at DESC LIMIT 1",
-            (owner_key,),
-        ).fetchone()
-        if not row:
-            row = conn.execute(
-                "SELECT * FROM learned_preferences WHERE session_id = ?", (session_id,)
-            ).fetchone()
-        if not row:
-            return {
+        row, owner_row = _execute_batch(
+            conn,
+            [
+                (
+                    """
+                    SELECT lp.*
+                    FROM learned_preferences lp
+                    WHERE lp.owner_key = COALESCE(
+                        (SELECT 'user:' || s.user_id FROM sessions s WHERE s.session_id = ? AND s.user_id IS NOT NULL),
+                        'sess:' || ?
+                    ) OR lp.session_id = ?
+                    ORDER BY lp.updated_at DESC
+                    LIMIT 1
+                    """,
+                    (session_id, session_id, session_id),
+                ),
+                ("SELECT user_id FROM sessions WHERE session_id = ?", (session_id,)),
+            ],
+        )
+        pref_row = row.fetchone()
+        sess_row = owner_row.fetchone()
+        owner_key = f"user:{int(sess_row['user_id'])}" if (sess_row and sess_row["user_id"]) else f"sess:{session_id}"
+        if not pref_row:
+            return owner_key, {
                 "preferred_bank_tiers": ["PSU", "PRIVATE", "SFB"],
                 "liquidity_weight": 0.5,
                 "safety_first": True,
                 "split_rd_preference": True,
                 "notes_summary": "Default balanced Indian saver profile",
             }
-        data = dict(row)
+        data = dict(pref_row)
         data["preferred_bank_tiers"] = json.loads(data["preferred_bank_tiers"])
         data["safety_first"] = bool(data["safety_first"])
         data["split_rd_preference"] = bool(data["split_rd_preference"])
-        return data
+        return owner_key, data
+
+
+def get_preferences(session_id: str, db_path: Path = DB_PATH) -> dict[str, Any]:
+    _, prefs = get_preferences_with_owner(session_id, db_path=db_path)
+    return prefs
 
 
 def update_preferences(session_id: str, prefs: dict[str, Any], db_path: Path = DB_PATH) -> None:
@@ -436,27 +472,31 @@ def save_plan_interaction(
     policy_stance: str,
     strategy_payload: dict[str, Any],
     db_path: Path = DB_PATH,
+    owner_key: str | None = None,
 ) -> tuple[int, int]:
     now = utc_now_iso()
     with get_connection(db_path) as conn:
-        owner_key = _owner_key_in_conn(conn, session_id)
-        cur = conn.execute(
-            """
-            INSERT INTO planner_requests (session_id, owner_key, mode, prompt_text, input_payload, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (session_id, owner_key, mode, prompt_text, json.dumps(input_payload), now),
+        resolved_owner = owner_key or _owner_key_in_conn(conn, session_id)
+        cur1, cur2 = _execute_batch(
+            conn,
+            [
+                (
+                    """
+                    INSERT INTO planner_requests (session_id, owner_key, mode, prompt_text, input_payload, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (session_id, resolved_owner, mode, prompt_text, json.dumps(input_payload), now),
+                ),
+                (
+                    """
+                    INSERT INTO strategy_responses (request_id, session_id, owner_key, policy_stance, strategy_payload, created_at)
+                    VALUES (last_insert_rowid(), ?, ?, ?, ?, ?)
+                    """,
+                    (session_id, resolved_owner, policy_stance, json.dumps(strategy_payload), now),
+                ),
+            ],
         )
-        request_id = int(cur.lastrowid)
-        cur2 = conn.execute(
-            """
-            INSERT INTO strategy_responses (request_id, session_id, owner_key, policy_stance, strategy_payload, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (request_id, session_id, owner_key, policy_stance, json.dumps(strategy_payload), now),
-        )
-        strategy_id = int(cur2.lastrowid)
-        return request_id, strategy_id
+        return int(cur1.lastrowid), int(cur2.lastrowid)
 
 
 def get_session_history(session_id: str, limit: int = 10, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
@@ -606,24 +646,60 @@ def log_analytics_event(
 
 def reset_session_data(session_id: str, db_path: Path = DB_PATH) -> None:
     """DPDP Act 2023 user data erasure for current session or user workspace."""
+    now = utc_now_iso()
     with get_connection(db_path) as conn:
         owner_key = _owner_key_in_conn(conn, session_id)
         if owner_key.startswith("user:"):
-            for tbl in ("notification_outbox", "rate_alerts", "user_feedback", "strategy_responses", "planner_requests", "user_deposits"):
-                conn.execute(f"DELETE FROM {tbl} WHERE owner_key = ?", (owner_key,))
-            conn.execute(
-                """
-                UPDATE learned_preferences
-                SET preferred_bank_tiers = ?, liquidity_weight = 0.5, safety_first = 1,
-                    split_rd_preference = 1, notes_summary = ?, updated_at = ?
-                WHERE owner_key = ? OR session_id = ?
-                """,
-                (json.dumps(["PSU", "PRIVATE", "SFB"]), "Default balanced Indian saver profile", utc_now_iso(), owner_key, session_id),
+            stmts: list[tuple[str, tuple[Any, ...]]] = [
+                (f"DELETE FROM {tbl} WHERE owner_key = ?", (owner_key,))
+                for tbl in ("notification_outbox", "rate_alerts", "user_feedback", "strategy_responses", "planner_requests", "user_deposits")
+            ]
+            stmts.append(
+                (
+                    """
+                    UPDATE learned_preferences
+                    SET preferred_bank_tiers = ?, liquidity_weight = 0.5, safety_first = 1,
+                        split_rd_preference = 1, notes_summary = ?, updated_at = ?
+                    WHERE owner_key = ? OR session_id = ?
+                    """,
+                    (json.dumps(["PSU", "PRIVATE", "SFB"]), "Default balanced Indian saver profile", now, owner_key, session_id),
+                )
             )
+            _execute_batch(conn, stmts)
             return
-        conn.execute("DELETE FROM user_deposits WHERE owner_key = ?", (f"sess:{session_id}",))
-        conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
-    ensure_session(session_id, db_path)
+        _execute_batch(
+            conn,
+            [
+                ("DELETE FROM user_deposits WHERE owner_key = ?", (f"sess:{session_id}",)),
+                ("DELETE FROM sessions WHERE session_id = ?", (session_id,)),
+                (
+                    "INSERT OR IGNORE INTO sessions (session_id, created_at, last_seen_at, consent_analytics) VALUES (?, ?, ?, 0)",
+                    (session_id, now, now),
+                ),
+                (
+                    """
+                    INSERT OR IGNORE INTO learned_preferences
+                    (session_id, owner_key, preferred_bank_tiers, liquidity_weight, safety_first, split_rd_preference, notes_summary, updated_at)
+                    VALUES (?, ?, ?, 0.5, 1, 1, ?, ?)
+                    """,
+                    (session_id, f"sess:{session_id}", json.dumps(["PSU", "PRIVATE", "SFB"]), "Default balanced Indian saver profile", now),
+                ),
+            ],
+        )
+
+
+def get_admin_and_superadmin_counts(db_path: Path = DB_PATH) -> tuple[int, int]:
+    """Fetch ADMIN+SUPERADMIN count and SUPERADMIN count in one SQL query."""
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT
+                SUM(CASE WHEN role IN ('ADMIN', 'SUPERADMIN') THEN 1 ELSE 0 END) AS admin_cnt,
+                SUM(CASE WHEN role = 'SUPERADMIN' THEN 1 ELSE 0 END) AS super_cnt
+            FROM users
+            """
+        ).fetchone()
+        return int(row["admin_cnt"] or 0) if row else 0, int(row["super_cnt"] or 0) if row else 0
 
 
 def count_admin_users(db_path: Path = DB_PATH) -> int:
@@ -633,6 +709,208 @@ def count_admin_users(db_path: Path = DB_PATH) -> int:
             "SELECT COUNT(*) AS c FROM users WHERE role IN ('ADMIN', 'SUPERADMIN')"
         ).fetchone()
         return int(row["c"]) if row else 0
+
+
+def get_session_bundle(session_id: str, db_path: Path = DB_PATH) -> dict[str, Any]:
+    """Fetch complete /api/session payload in a single database pipeline roundtrip."""
+    now = utc_now_iso()
+    owner_expr = "COALESCE((SELECT 'user:' || s.user_id FROM sessions s WHERE s.session_id = ? AND s.user_id IS NOT NULL), 'sess:' || ?)"
+    with get_connection(db_path) as conn:
+        cursors = _execute_batch(
+            conn,
+            [
+                (
+                    """
+                    SELECT s.session_id, s.user_id, s.created_at, s.last_seen_at, s.consent_analytics,
+                           u.id AS u_id, u.username, u.display_name, u.role, u.email, u.phone, u.notify_channel, u.created_at AS u_created_at
+                    FROM sessions s
+                    LEFT JOIN users u ON u.id = s.user_id
+                    WHERE s.session_id = ?
+                    """,
+                    (session_id,),
+                ),
+                (
+                    """
+                    SELECT
+                        (SELECT COUNT(*) FROM users WHERE role IN ('ADMIN', 'SUPERADMIN')) AS admin_cnt,
+                        (SELECT COUNT(*) FROM users WHERE role = 'SUPERADMIN') AS super_cnt,
+                        (SELECT COUNT(*) FROM user_feedback) AS total_fb,
+                        (SELECT COALESCE(SUM(CASE WHEN rating = 'helpful' THEN 1 ELSE 0 END), 0) FROM user_feedback) AS helpful_fb
+                    """,
+                    (),
+                ),
+                (
+                    f"""
+                    SELECT * FROM learned_preferences
+                    WHERE owner_key = {owner_expr} OR session_id = ?
+                    ORDER BY updated_at DESC LIMIT 1
+                    """,
+                    (session_id, session_id, session_id),
+                ),
+                (
+                    f"""
+                    SELECT r.id AS request_id, r.mode, r.prompt_text, r.input_payload, r.created_at,
+                           s.id AS strategy_id, s.policy_stance, s.strategy_payload
+                    FROM planner_requests r
+                    JOIN strategy_responses s ON s.request_id = r.id
+                    WHERE r.owner_key = {owner_expr} OR (r.owner_key = '' AND r.session_id = ?)
+                    ORDER BY r.id DESC
+                    LIMIT 8
+                    """,
+                    (session_id, session_id, session_id),
+                ),
+                (
+                    f"""
+                    SELECT id, bank_id, bank_name, direction, target_rate, status, triggered_message, created_at, triggered_at
+                    FROM rate_alerts
+                    WHERE owner_key = {owner_expr} OR (owner_key = '' AND session_id = ?)
+                    ORDER BY id DESC
+                    """,
+                    (session_id, session_id, session_id),
+                ),
+                (
+                    f"""
+                    SELECT id, strategy_id, widget_area, rating, reason_tag, comment, created_at
+                    FROM user_feedback
+                    WHERE owner_key = {owner_expr} OR (owner_key = '' AND session_id = ?)
+                    ORDER BY id DESC
+                    LIMIT 8
+                    """,
+                    (session_id, session_id, session_id),
+                ),
+                (
+                    f"""
+                    SELECT * FROM user_deposits
+                    WHERE owner_key = {owner_expr}
+                    ORDER BY maturity_date ASC, id DESC
+                    """,
+                    (session_id, session_id),
+                ),
+                (
+                    f"""
+                    SELECT id, channel, recipient, event_type, subject, message_body, delivery_status, provider_note, created_at,
+                           COUNT(*) OVER() AS _total_count
+                    FROM notification_outbox
+                    WHERE owner_key = {owner_expr}
+                    ORDER BY id DESC
+                    LIMIT 8
+                    """,
+                    (session_id, session_id),
+                ),
+            ],
+        )
+
+        srow = cursors[0].fetchone()
+        pub_row = cursors[1].fetchone()
+        pref_row = cursors[2].fetchone()
+        hist_rows = cursors[3].fetchall()
+        alert_rows = cursors[4].fetchall()
+        fb_rows = cursors[5].fetchall()
+        dep_rows = cursors[6].fetchall()
+        notif_rows = cursors[7].fetchall()
+
+        if srow is None:
+            _execute_batch(
+                conn,
+                [
+                    (
+                        "INSERT OR IGNORE INTO sessions (session_id, created_at, last_seen_at, consent_analytics) VALUES (?, ?, ?, 0)",
+                        (session_id, now, now),
+                    ),
+                    (
+                        """
+                        INSERT OR IGNORE INTO learned_preferences
+                        (session_id, owner_key, preferred_bank_tiers, liquidity_weight, safety_first, split_rd_preference, notes_summary, updated_at)
+                        VALUES (?, ?, ?, 0.5, 1, 1, ?, ?)
+                        """,
+                        (session_id, f"sess:{session_id}", json.dumps(["PSU", "PRIVATE", "SFB"]), "Default balanced Indian saver profile", now),
+                    ),
+                ],
+            )
+            current_user = None
+            owner_key = f"sess:{session_id}"
+            consent_analytics = False
+        else:
+            if str(srow["last_seen_at"] or "")[:13] != now[:13]:
+                conn.execute("UPDATE sessions SET last_seen_at = ? WHERE session_id = ?", (now, session_id))
+            consent_analytics = bool(srow["consent_analytics"])
+            if srow["u_id"]:
+                current_user = {
+                    "id": int(srow["u_id"]),
+                    "username": srow["username"],
+                    "display_name": srow["display_name"],
+                    "role": srow["role"],
+                    "email": srow["email"],
+                    "phone": srow["phone"],
+                    "notify_channel": srow["notify_channel"],
+                    "created_at": srow["u_created_at"],
+                }
+                owner_key = f"user:{int(srow['u_id'])}"
+            else:
+                current_user = None
+                owner_key = f"sess:{session_id}"
+
+        total_fb = int(pub_row["total_fb"] or 0) if pub_row else 0
+        helpful_fb = int(pub_row["helpful_fb"] or 0) if pub_row else 0
+
+        if pref_row:
+            prefs = dict(pref_row)
+            prefs["preferred_bank_tiers"] = json.loads(prefs["preferred_bank_tiers"])
+            prefs["safety_first"] = bool(prefs["safety_first"])
+            prefs["split_rd_preference"] = bool(prefs["split_rd_preference"])
+        else:
+            prefs = {
+                "preferred_bank_tiers": ["PSU", "PRIVATE", "SFB"],
+                "liquidity_weight": 0.5,
+                "safety_first": True,
+                "split_rd_preference": True,
+                "notes_summary": "Default balanced Indian saver profile",
+            }
+
+        history = []
+        for hr in hist_rows:
+            item = dict(hr)
+            item["input_payload"] = json.loads(item["input_payload"])
+            item["strategy_payload"] = json.loads(item["strategy_payload"])
+            history.append(item)
+
+        deposits = []
+        for dr in dep_rows:
+            d = dict(dr)
+            d["holder_is_senior"] = bool(d["holder_is_senior"])
+            d["auto_renew"] = bool(d["auto_renew"])
+            deposits.append(d)
+
+        notif_total = int(notif_rows[0]["_total_count"]) if notif_rows else 0
+        notifications = [{k: v for k, v in dict(nr).items() if k != "_total_count"} for nr in notif_rows]
+        notif_pg = {
+            "page": 1,
+            "page_size": 8,
+            "total": notif_total,
+            "total_pages": max(1, (notif_total + 7) // 8),
+            "has_prev": False,
+            "has_next": notif_total > 8,
+        }
+
+        return {
+            "owner_key": owner_key,
+            "current_user": current_user,
+            "consent_analytics": consent_analytics,
+            "has_admin": bool(pub_row and int(pub_row["admin_cnt"] or 0) > 0),
+            "has_superadmin": bool(pub_row and int(pub_row["super_cnt"] or 0) > 0),
+            "global_feedback_stats": {
+                "total_feedback": total_fb,
+                "helpful_count": helpful_fb,
+                "helpful_pct": round((helpful_fb / total_fb) * 100.0, 1) if total_fb else 0.0,
+            },
+            "preferences": prefs,
+            "history": history,
+            "alerts": [dict(r) for r in alert_rows],
+            "feedback_history": [dict(r) for r in fb_rows],
+            "deposits": deposits,
+            "notifications": notifications,
+            "notifications_pagination": notif_pg,
+        }
 
 
 def get_session_public_stats(db_path: Path = DB_PATH) -> dict[str, Any]:
@@ -778,6 +1056,22 @@ def has_notification_dedupe(owner_key: str, dedupe_key: str, db_path: Path = DB_
         return row is not None
 
 
+def filter_existing_notification_dedupes(
+    owner_key: str, dedupe_keys: list[str], db_path: Path = DB_PATH
+) -> set[str]:
+    """Return subset of dedupe_keys already persisted for owner_key in a single SQL query."""
+    keys = [k for k in dedupe_keys if k]
+    if not keys:
+        return set()
+    placeholders = ", ".join("?" for _ in keys)
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            f"SELECT dedupe_key FROM notification_outbox WHERE owner_key = ? AND dedupe_key IN ({placeholders})",
+            (owner_key, *keys),
+        ).fetchall()
+        return {str(r["dedupe_key"]) for r in rows}
+
+
 def log_notification_outbox(
     owner_key: str,
     user_id: int | None,
@@ -877,88 +1171,92 @@ def attach_user_to_session(session_id: str, user_id: int, db_path: Path = DB_PAT
     guest_owner = f"sess:{session_id}"
     anchor_sid = f"owner-vault:{user_id}"
     with get_connection(db_path) as conn:
-        old_row = conn.execute(
-            "SELECT consent_analytics FROM sessions WHERE session_id = ?", (session_id,)
-        ).fetchone()
-        consent = old_row["consent_analytics"] if old_row else 0
-        conn.execute(
-            "INSERT INTO sessions (session_id, user_id, created_at, last_seen_at, consent_analytics) VALUES (?, ?, ?, ?, ?)",
-            (new_sid, user_id, now, now, consent),
+        c_old, c_ex, c_gp = _execute_batch(
+            conn,
+            [
+                ("SELECT consent_analytics FROM sessions WHERE session_id = ?", (session_id,)),
+                ("SELECT * FROM learned_preferences WHERE owner_key = ? ORDER BY updated_at DESC LIMIT 1", (user_owner,)),
+                ("SELECT * FROM learned_preferences WHERE session_id = ?", (session_id,)),
+            ],
         )
+        old_row = c_old.fetchone()
+        existing_pref = c_ex.fetchone()
+        guest_pref = c_gp.fetchone()
+        consent = old_row["consent_analytics"] if old_row else 0
+
+        write_stmts: list[tuple[str, tuple[Any, ...]]] = [
+            (
+                "INSERT INTO sessions (session_id, user_id, created_at, last_seen_at, consent_analytics) VALUES (?, ?, ?, ?, ?)",
+                (new_sid, user_id, now, now, consent),
+            )
+        ]
 
         # Preserve existing learned preferences if user already customized them; otherwise adopt guest prefs
-        existing_pref = conn.execute(
-            "SELECT * FROM learned_preferences WHERE owner_key = ? ORDER BY updated_at DESC LIMIT 1",
-            (user_owner,),
-        ).fetchone()
-        guest_pref = conn.execute(
-            "SELECT * FROM learned_preferences WHERE session_id = ?", (session_id,)
-        ).fetchone()
         if existing_pref:
             if (
                 guest_pref
                 and existing_pref["notes_summary"] == "Default balanced Indian saver profile"
                 and guest_pref["notes_summary"] != "Default balanced Indian saver profile"
             ):
-                conn.execute(
-                    """
-                    UPDATE learned_preferences
-                    SET session_id = ?, preferred_bank_tiers = ?, liquidity_weight = ?,
-                        safety_first = ?, split_rd_preference = ?, notes_summary = ?, updated_at = ?
-                    WHERE session_id = ?
-                    """,
+                write_stmts.append(
                     (
-                        new_sid,
-                        guest_pref["preferred_bank_tiers"],
-                        guest_pref["liquidity_weight"],
-                        guest_pref["safety_first"],
-                        guest_pref["split_rd_preference"],
-                        guest_pref["notes_summary"],
-                        guest_pref["updated_at"],
-                        existing_pref["session_id"],
-                    ),
+                        """
+                        UPDATE learned_preferences
+                        SET session_id = ?, preferred_bank_tiers = ?, liquidity_weight = ?,
+                            safety_first = ?, split_rd_preference = ?, notes_summary = ?, updated_at = ?
+                        WHERE session_id = ?
+                        """,
+                        (
+                            new_sid,
+                            guest_pref["preferred_bank_tiers"],
+                            guest_pref["liquidity_weight"],
+                            guest_pref["safety_first"],
+                            guest_pref["split_rd_preference"],
+                            guest_pref["notes_summary"],
+                            guest_pref["updated_at"],
+                            existing_pref["session_id"],
+                        ),
+                    )
                 )
             else:
-                conn.execute(
-                    "UPDATE learned_preferences SET session_id = ? WHERE session_id = ?",
-                    (new_sid, existing_pref["session_id"]),
+                write_stmts.append(
+                    ("UPDATE learned_preferences SET session_id = ? WHERE session_id = ?", (new_sid, existing_pref["session_id"]))
                 )
-            conn.execute(
-                "DELETE FROM learned_preferences WHERE owner_key = ? AND session_id != ?",
-                (user_owner, new_sid),
+            write_stmts.append(
+                ("DELETE FROM learned_preferences WHERE owner_key = ? AND session_id != ?", (user_owner, new_sid))
             )
-            conn.execute("DELETE FROM learned_preferences WHERE session_id = ?", (session_id,))
+            write_stmts.append(("DELETE FROM learned_preferences WHERE session_id = ?", (session_id,)))
         elif guest_pref:
-            conn.execute(
-                "UPDATE learned_preferences SET session_id = ?, owner_key = ? WHERE session_id = ?",
-                (new_sid, user_owner, session_id),
+            write_stmts.append(
+                ("UPDATE learned_preferences SET session_id = ?, owner_key = ? WHERE session_id = ?", (new_sid, user_owner, session_id))
             )
         else:
-            conn.execute(
-                """
-                INSERT INTO learned_preferences
-                (session_id, owner_key, preferred_bank_tiers, liquidity_weight, safety_first, split_rd_preference, notes_summary, updated_at)
-                VALUES (?, ?, ?, 0.5, 1, 1, ?, ?)
-                """,
-                (new_sid, user_owner, json.dumps(["PSU", "PRIVATE", "SFB"]), "Default balanced Indian saver profile", now),
+            write_stmts.append(
+                (
+                    """
+                    INSERT INTO learned_preferences
+                    (session_id, owner_key, preferred_bank_tiers, liquidity_weight, safety_first, split_rd_preference, notes_summary, updated_at)
+                    VALUES (?, ?, ?, 0.5, 1, 1, ?, ?)
+                    """,
+                    (new_sid, user_owner, json.dumps(["PSU", "PRIVATE", "SFB"]), "Default balanced Indian saver profile", now),
+                )
             )
 
         # Attach both returning user records and any guest-session records to rotated session
         for tbl in ("planner_requests", "strategy_responses", "user_feedback", "rate_alerts"):
-            conn.execute(
-                f"""
-                UPDATE {tbl}
-                SET session_id = ?, owner_key = ?
-                WHERE owner_key = ? OR session_id = ? OR owner_key = ?
-                """,
-                (new_sid, user_owner, user_owner, session_id, guest_owner),
+            write_stmts.append(
+                (
+                    f"""
+                    UPDATE {tbl}
+                    SET session_id = ?, owner_key = ?
+                    WHERE owner_key = ? OR session_id = ? OR owner_key = ?
+                    """,
+                    (new_sid, user_owner, user_owner, session_id, guest_owner),
+                )
             )
-
-        conn.execute(
-            "UPDATE user_deposits SET owner_key = ? WHERE owner_key = ?",
-            (user_owner, guest_owner),
-        )
-        conn.execute("DELETE FROM sessions WHERE session_id IN (?, ?)", (session_id, anchor_sid))
+        write_stmts.append(("UPDATE user_deposits SET owner_key = ? WHERE owner_key = ?", (user_owner, guest_owner)))
+        write_stmts.append(("DELETE FROM sessions WHERE session_id IN (?, ?)", (session_id, anchor_sid)))
+        _execute_batch(conn, write_stmts)
     return new_sid
 
 
@@ -970,43 +1268,70 @@ def detach_user_from_session(session_id: str, db_path: Path = DB_PATH) -> str:
         row = conn.execute(
             "SELECT user_id, last_seen_at FROM sessions WHERE session_id = ?", (session_id,)
         ).fetchone()
+        stmts: list[tuple[str, tuple[Any, ...]]] = []
         if row and row["user_id"]:
             uid = int(row["user_id"])
             user_owner = f"user:{uid}"
             anchor_sid = f"owner-vault:{uid}"
             seen = row["last_seen_at"] or now
-            conn.execute(
-                """
-                INSERT INTO sessions (session_id, user_id, created_at, last_seen_at, consent_analytics)
-                VALUES (?, ?, ?, ?, 0)
-                ON CONFLICT(session_id) DO UPDATE SET user_id = excluded.user_id, last_seen_at = excluded.last_seen_at
-                """,
-                (anchor_sid, uid, now, seen),
+            stmts.append(
+                (
+                    """
+                    INSERT INTO sessions (session_id, user_id, created_at, last_seen_at, consent_analytics)
+                    VALUES (?, ?, ?, ?, 0)
+                    ON CONFLICT(session_id) DO UPDATE SET user_id = excluded.user_id, last_seen_at = excluded.last_seen_at
+                    """,
+                    (anchor_sid, uid, now, seen),
+                )
             )
             for tbl in ("learned_preferences", "planner_requests", "strategy_responses", "user_feedback", "rate_alerts"):
-                conn.execute(
-                    f"""
-                    UPDATE {tbl}
-                    SET session_id = ?, owner_key = ?
-                    WHERE owner_key = ? OR session_id = ?
-                    """,
-                    (anchor_sid, user_owner, user_owner, session_id),
+                stmts.append(
+                    (
+                        f"""
+                        UPDATE {tbl}
+                        SET session_id = ?, owner_key = ?
+                        WHERE owner_key = ? OR session_id = ?
+                        """,
+                        (anchor_sid, user_owner, user_owner, session_id),
+                    )
                 )
-            conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
+            stmts.append(("DELETE FROM sessions WHERE session_id = ?", (session_id,)))
         else:
-            conn.execute("UPDATE sessions SET user_id = NULL WHERE session_id = ?", (session_id,))
-    ensure_session(new_guest_sid, db_path)
+            stmts.append(("UPDATE sessions SET user_id = NULL WHERE session_id = ?", (session_id,)))
+        stmts.extend(
+            [
+                (
+                    "INSERT OR IGNORE INTO sessions (session_id, created_at, last_seen_at, consent_analytics) VALUES (?, ?, ?, 0)",
+                    (new_guest_sid, now, now),
+                ),
+                (
+                    """
+                    INSERT OR IGNORE INTO learned_preferences
+                    (session_id, owner_key, preferred_bank_tiers, liquidity_weight, safety_first, split_rd_preference, notes_summary, updated_at)
+                    VALUES (?, ?, ?, 0.5, 1, 1, ?, ?)
+                    """,
+                    (new_guest_sid, f"sess:{new_guest_sid}", json.dumps(["PSU", "PRIVATE", "SFB"]), "Default balanced Indian saver profile", now),
+                ),
+            ]
+        )
+        _execute_batch(conn, stmts)
     return new_guest_sid
 
 
 def resolve_owner_key(session_id: str, db_path: Path = DB_PATH) -> tuple[str, dict[str, Any] | None]:
     with get_connection(db_path) as conn:
-        row = conn.execute("SELECT user_id FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
-        user_id = row["user_id"] if row else None
-    if user_id:
-        user = get_user_by_id(int(user_id), db_path)
-        if user:
-            return f"user:{user['id']}", user
+        row = conn.execute(
+            """
+            SELECT u.id, u.username, u.display_name, u.role, u.email, u.phone, u.notify_channel, u.created_at
+            FROM sessions s
+            JOIN users u ON u.id = s.user_id
+            WHERE s.session_id = ?
+            """,
+            (session_id,),
+        ).fetchone()
+    if row:
+        user = dict(row)
+        return f"user:{user['id']}", user
     return f"sess:{session_id}", None
 
 
@@ -1044,6 +1369,46 @@ def add_user_deposit(
         return int(cur.lastrowid)
 
 
+def add_user_deposits_bulk(
+    owner_key: str,
+    entries: list[tuple[str, dict[str, Any]]],
+    db_path: Path = DB_PATH,
+) -> None:
+    """Insert multiple deposits in a single database pipeline roundtrip."""
+    if not entries:
+        return
+    now = utc_now_iso()
+    sql = """
+        INSERT INTO user_deposits
+        (owner_key, holder_name, holder_is_senior, bank_id, bank_name, deposit_type,
+         principal_or_monthly_inr, interest_rate_pct, start_date, maturity_date, auto_renew, notes, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """
+    stmts = [
+        (
+            sql,
+            (
+                owner_key,
+                deposit["holder_name"],
+                1 if deposit["holder_is_senior"] else 0,
+                deposit["bank_id"],
+                bank_name,
+                deposit["deposit_type"],
+                deposit["principal_or_monthly_inr"],
+                deposit["interest_rate_pct"],
+                deposit["start_date"],
+                deposit["maturity_date"],
+                1 if deposit["auto_renew"] else 0,
+                deposit.get("notes", ""),
+                now,
+            ),
+        )
+        for bank_name, deposit in entries
+    ]
+    with get_connection(db_path) as conn:
+        _execute_batch(conn, stmts)
+
+
 def list_user_deposits(owner_key: str, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
     with get_connection(db_path) as conn:
         rows = conn.execute(
@@ -1073,31 +1438,40 @@ def admin_list_users(
 ) -> dict[str, Any]:
     cutoff = (datetime.now(timezone.utc) - timedelta(days=dormant_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     with get_connection(db_path) as conn:
-        rows = conn.execute(
-            """
-            SELECT u.id, u.username, u.display_name, u.role, u.email, u.phone, u.notify_channel, u.created_at,
-                   MAX(s.last_seen_at) AS last_seen_at,
-                   (SELECT COUNT(*) FROM user_deposits d WHERE d.owner_key = 'user:' || u.id) AS deposit_count
-            FROM users u
-            LEFT JOIN sessions s ON s.user_id = u.id
-            GROUP BY u.id
-            ORDER BY u.id ASC
-            """
-        ).fetchall()
-        guest_total = conn.execute(
-            "SELECT COUNT(*) AS c FROM sessions WHERE user_id IS NULL"
-        ).fetchone()["c"]
-        dormant_guests = conn.execute(
-            """
-            SELECT COUNT(*) AS c FROM sessions s
-            WHERE s.user_id IS NULL
-              AND (s.last_seen_at < ? OR (
-                NOT EXISTS (SELECT 1 FROM planner_requests p WHERE p.session_id = s.session_id)
-                AND NOT EXISTS (SELECT 1 FROM user_deposits d WHERE d.owner_key = 'sess:' || s.session_id)
-              ))
-            """,
-            (cutoff,),
-        ).fetchone()["c"]
+        c_rows, c_counts = _execute_batch(
+            conn,
+            [
+                (
+                    """
+                    SELECT u.id, u.username, u.display_name, u.role, u.email, u.phone, u.notify_channel, u.created_at,
+                           MAX(s.last_seen_at) AS last_seen_at,
+                           (SELECT COUNT(*) FROM user_deposits d WHERE d.owner_key = 'user:' || u.id) AS deposit_count
+                    FROM users u
+                    LEFT JOIN sessions s ON s.user_id = u.id
+                    GROUP BY u.id
+                    ORDER BY u.id ASC
+                    """,
+                    (),
+                ),
+                (
+                    """
+                    SELECT
+                        (SELECT COUNT(*) FROM sessions WHERE user_id IS NULL) AS guest_total,
+                        (SELECT COUNT(*) FROM sessions s
+                         WHERE s.user_id IS NULL
+                           AND (s.last_seen_at < ? OR (
+                             NOT EXISTS (SELECT 1 FROM planner_requests p WHERE p.session_id = s.session_id)
+                             AND NOT EXISTS (SELECT 1 FROM user_deposits d WHERE d.owner_key = 'sess:' || s.session_id)
+                           ))) AS dormant_guests
+                    """,
+                    (cutoff,),
+                ),
+            ],
+        )
+        rows = c_rows.fetchall()
+        cnt_row = c_counts.fetchone()
+        guest_total = int(cnt_row["guest_total"] or 0) if cnt_row else 0
+        dormant_guests = int(cnt_row["dormant_guests"] or 0) if cnt_row else 0
 
         from app.security import mask_email, mask_phone
 
@@ -1134,11 +1508,14 @@ def count_superadmins(db_path: Path = DB_PATH) -> int:
 def admin_delete_user(user_id: int, db_path: Path = DB_PATH) -> bool:
     user_owner = f"user:{user_id}"
     with get_connection(db_path) as conn:
-        for tbl in ("notification_outbox", "user_deposits", "rate_alerts", "user_feedback", "strategy_responses", "planner_requests", "learned_preferences"):
-            conn.execute(f"DELETE FROM {tbl} WHERE owner_key = ?", (user_owner,))
-        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
-        cur = conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
-        return cur.rowcount > 0
+        stmts: list[tuple[str, tuple[Any, ...]]] = [
+            (f"DELETE FROM {tbl} WHERE owner_key = ?", (user_owner,))
+            for tbl in ("notification_outbox", "user_deposits", "rate_alerts", "user_feedback", "strategy_responses", "planner_requests", "learned_preferences")
+        ]
+        stmts.append(("DELETE FROM sessions WHERE user_id = ?", (user_id,)))
+        stmts.append(("DELETE FROM users WHERE id = ?", (user_id,)))
+        cursors = _execute_batch(conn, stmts)
+        return cursors[-1].rowcount > 0
 
 
 def admin_purge_dormant(active_session_id: str, dormant_days: int = 30, db_path: Path = DB_PATH) -> dict[str, int]:
@@ -1169,23 +1546,50 @@ def superadmin_activity_dashboard(
     """Return platform-wide metrics, per-user activity breakdown, and recent activity feed."""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=dormant_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     with get_connection(db_path) as conn:
-        user_rows = conn.execute(
-            """
-            SELECT u.id, u.username, u.display_name, u.role, u.created_at,
-                   MAX(s.last_seen_at) AS last_seen_at,
-                   (SELECT COUNT(*) FROM user_deposits d WHERE d.owner_key = 'user:' || u.id) AS deposit_count,
-                   (SELECT COALESCE(SUM(d.principal_or_monthly_inr), 0) FROM user_deposits d WHERE d.owner_key = 'user:' || u.id) AS deposit_total_inr,
-                   (SELECT COUNT(*) FROM planner_requests p WHERE p.owner_key = 'user:' || u.id) AS plans_count,
-                   (SELECT MAX(p.created_at) FROM planner_requests p WHERE p.owner_key = 'user:' || u.id) AS last_plan_at,
-                   (SELECT p.mode FROM planner_requests p WHERE p.owner_key = 'user:' || u.id ORDER BY p.id DESC LIMIT 1) AS last_plan_mode,
-                   (SELECT COUNT(*) FROM rate_alerts a WHERE a.owner_key = 'user:' || u.id) AS alerts_count,
-                   (SELECT COUNT(*) FROM user_feedback f WHERE f.owner_key = 'user:' || u.id) AS feedback_count
-            FROM users u
-            LEFT JOIN sessions s ON s.user_id = u.id
-            GROUP BY u.id
-            ORDER BY u.id ASC
-            """
-        ).fetchall()
+        c_users, c_aggs, c_rp, c_rd, c_ra = _execute_batch(
+            conn,
+            [
+                (
+                    """
+                    SELECT u.id, u.username, u.display_name, u.role, u.created_at,
+                           MAX(s.last_seen_at) AS last_seen_at,
+                           (SELECT COUNT(*) FROM user_deposits d WHERE d.owner_key = 'user:' || u.id) AS deposit_count,
+                           (SELECT COALESCE(SUM(d.principal_or_monthly_inr), 0) FROM user_deposits d WHERE d.owner_key = 'user:' || u.id) AS deposit_total_inr,
+                           (SELECT COUNT(*) FROM planner_requests p WHERE p.owner_key = 'user:' || u.id) AS plans_count,
+                           (SELECT MAX(p.created_at) FROM planner_requests p WHERE p.owner_key = 'user:' || u.id) AS last_plan_at,
+                           (SELECT p.mode FROM planner_requests p WHERE p.owner_key = 'user:' || u.id ORDER BY p.id DESC LIMIT 1) AS last_plan_mode,
+                           (SELECT COUNT(*) FROM rate_alerts a WHERE a.owner_key = 'user:' || u.id) AS alerts_count,
+                           (SELECT COUNT(*) FROM user_feedback f WHERE f.owner_key = 'user:' || u.id) AS feedback_count
+                    FROM users u
+                    LEFT JOIN sessions s ON s.user_id = u.id
+                    GROUP BY u.id
+                    ORDER BY u.id ASC
+                    """,
+                    (),
+                ),
+                (
+                    """
+                    SELECT
+                        (SELECT COUNT(*) FROM user_deposits) AS dep_cnt,
+                        (SELECT COALESCE(SUM(principal_or_monthly_inr), 0) FROM user_deposits) AS dep_tot,
+                        (SELECT COUNT(*) FROM planner_requests) AS plan_tot,
+                        (SELECT COALESCE(SUM(CASE WHEN mode = 'lump_sum' THEN 1 ELSE 0 END), 0) FROM planner_requests) AS lump_cnt,
+                        (SELECT COALESCE(SUM(CASE WHEN mode = 'monthly_goals' THEN 1 ELSE 0 END), 0) FROM planner_requests) AS goal_cnt,
+                        (SELECT COUNT(*) FROM rate_alerts) AS alert_tot,
+                        (SELECT COALESCE(SUM(CASE WHEN status = 'TRIGGERED' THEN 1 ELSE 0 END), 0) FROM rate_alerts) AS trig_cnt,
+                        (SELECT COUNT(*) FROM user_feedback) AS fb_tot,
+                        (SELECT COALESCE(SUM(CASE WHEN rating = 'helpful' THEN 1 ELSE 0 END), 0) FROM user_feedback) AS helpful_cnt,
+                        (SELECT COUNT(*) FROM sessions WHERE user_id IS NULL) AS guest_total
+                    """,
+                    (),
+                ),
+                ("SELECT owner_key, mode, prompt_text, created_at FROM planner_requests ORDER BY id DESC LIMIT 25", ()),
+                ("SELECT owner_key, bank_name, deposit_type, principal_or_monthly_inr, created_at FROM user_deposits ORDER BY id DESC LIMIT 20", ()),
+                ("SELECT owner_key, bank_name, direction, target_rate, status, created_at FROM rate_alerts ORDER BY id DESC LIMIT 15", ()),
+            ],
+        )
+        user_rows = c_users.fetchall()
+        aggs = c_aggs.fetchone()
 
         role_counts = {"USER": 0, "SENIOR": 0, "ADMIN": 0, "SUPERADMIN": 0}
         per_user: list[dict[str, Any]] = []
@@ -1211,45 +1615,14 @@ def superadmin_activity_dashboard(
             reverse=True,
         )
 
-        dep_agg = conn.execute(
-            "SELECT COUNT(*) AS cnt, COALESCE(SUM(principal_or_monthly_inr), 0) AS tot FROM user_deposits"
-        ).fetchone()
-        plan_agg = conn.execute(
-            """
-            SELECT COUNT(*) AS total,
-                   SUM(CASE WHEN mode = 'lump_sum' THEN 1 ELSE 0 END) AS lump_cnt,
-                   SUM(CASE WHEN mode = 'monthly_goals' THEN 1 ELSE 0 END) AS goal_cnt
-            FROM planner_requests
-            """
-        ).fetchone()
-        alert_agg = conn.execute(
-            """
-            SELECT COUNT(*) AS total,
-                   SUM(CASE WHEN status = 'TRIGGERED' THEN 1 ELSE 0 END) AS trig_cnt
-            FROM rate_alerts
-            """
-        ).fetchone()
-        fb_agg = conn.execute(
-            """
-            SELECT COUNT(*) AS total,
-                   SUM(CASE WHEN rating = 'helpful' THEN 1 ELSE 0 END) AS helpful_cnt
-            FROM user_feedback
-            """
-        ).fetchone()
-        guest_total = conn.execute("SELECT COUNT(*) AS c FROM sessions WHERE user_id IS NULL").fetchone()["c"]
-
         recent: list[dict[str, Any]] = []
-        for row in conn.execute(
-            "SELECT owner_key, mode, prompt_text, created_at FROM planner_requests ORDER BY id DESC LIMIT 25"
-        ).fetchall():
+        for row in c_rp.fetchall():
             actor = user_lookup.get(row["owner_key"], "Guest Session")
             detail = f"Mode: {row['mode']}" + (f" · \"{row['prompt_text'][:48]}\"" if row["prompt_text"] else "")
             recent.append(
                 {"timestamp": row["created_at"], "actor": actor, "action": "Planner Run", "detail": detail}
             )
-        for row in conn.execute(
-            "SELECT owner_key, bank_name, deposit_type, principal_or_monthly_inr, created_at FROM user_deposits ORDER BY id DESC LIMIT 20"
-        ).fetchall():
+        for row in c_rd.fetchall():
             actor = user_lookup.get(row["owner_key"], "Guest Session")
             recent.append(
                 {
@@ -1259,9 +1632,7 @@ def superadmin_activity_dashboard(
                     "detail": f"{row['bank_name']} · ₹{float(row['principal_or_monthly_inr']):,.0f}",
                 }
             )
-        for row in conn.execute(
-            "SELECT owner_key, bank_name, direction, target_rate, status, created_at FROM rate_alerts ORDER BY id DESC LIMIT 15"
-        ).fetchall():
+        for row in c_ra.fetchall():
             actor = user_lookup.get(row["owner_key"], "Guest Session")
             recent.append(
                 {
@@ -1281,16 +1652,16 @@ def superadmin_activity_dashboard(
                 "active_users": active_users,
                 "dormant_users": dormant_users,
                 "role_counts": role_counts,
-                "guest_sessions_total": int(guest_total or 0),
-                "total_deposits": int(dep_agg["cnt"] or 0),
-                "total_portfolio_inr": round(float(dep_agg["tot"] or 0.0), 2),
-                "total_plans": int(plan_agg["total"] or 0),
-                "lump_sum_plans": int(plan_agg["lump_cnt"] or 0),
-                "monthly_goal_plans": int(plan_agg["goal_cnt"] or 0),
-                "total_alerts": int(alert_agg["total"] or 0),
-                "triggered_alerts": int(alert_agg["trig_cnt"] or 0),
-                "total_feedback": int(fb_agg["total"] or 0),
-                "helpful_feedback": int(fb_agg["helpful_cnt"] or 0),
+                "guest_sessions_total": int(aggs["guest_total"] or 0) if aggs else 0,
+                "total_deposits": int(aggs["dep_cnt"] or 0) if aggs else 0,
+                "total_portfolio_inr": round(float(aggs["dep_tot"] or 0.0), 2) if aggs else 0.0,
+                "total_plans": int(aggs["plan_tot"] or 0) if aggs else 0,
+                "lump_sum_plans": int(aggs["lump_cnt"] or 0) if aggs else 0,
+                "monthly_goal_plans": int(aggs["goal_cnt"] or 0) if aggs else 0,
+                "total_alerts": int(aggs["alert_tot"] or 0) if aggs else 0,
+                "triggered_alerts": int(aggs["trig_cnt"] or 0) if aggs else 0,
+                "total_feedback": int(aggs["fb_tot"] or 0) if aggs else 0,
+                "helpful_feedback": int(aggs["helpful_cnt"] or 0) if aggs else 0,
             },
             "per_user_activity": paged_users,
             "user_pagination": user_pagination,

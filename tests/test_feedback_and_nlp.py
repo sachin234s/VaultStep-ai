@@ -29,6 +29,13 @@ class TestFeedbackAndNLP(unittest.TestCase):
         self.assertEqual(lump["payload"]["corpus_inr"], 1_000_000.0)
         self.assertGreater(lump["payload"]["expected_monthly_income_inr"], 0.0)
 
+        steady = parse_natural_language_goal("I have 10 lakh and need steady income in 3 years")
+        self.assertEqual(steady["mode"], "lump_sum")
+        self.assertEqual(steady["payload"]["corpus_inr"], 1_000_000.0)
+        self.assertEqual(steady["payload"]["horizon_months"], 36)
+        self.assertGreater(steady["payload"]["expected_monthly_income_inr"], 0.0)
+        self.assertFalse(steady["payload"]["reinvest_interest"])
+
         goals = parse_natural_language_goal(
             "I can save 35000 per month with 10% increment to buy jewellery every 3 years worth 5 lakh and travel every 1 year budget 1.2 lakh"
         )

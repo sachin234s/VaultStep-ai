@@ -15,10 +15,14 @@ from app.db import (
     connection_scope,
     count_admin_users,
     create_user_with_bootstrap,
+    ensure_session,
     get_connection,
+    get_preferences_with_owner,
+    get_session_bundle,
     get_session_public_stats,
     init_db,
     is_turso_active,
+    save_plan_interaction,
 )
 from app.rates_policy import get_all_rates, seed_rates_if_empty
 from app.turso_client import (
@@ -140,6 +144,28 @@ class TestTursoAdapter(unittest.TestCase):
                 rates2 = get_all_rates(tier="PSU", db_path=DB_PATH)
                 self.assertGreater(len(rates2), 0)
                 self.assertEqual(len(sim.calls), cold_start_http_calls + 2)
+
+                # Verify get_session_bundle executes in a single batched Turso query inside scope
+                sid = "22222222-2222-4222-8222-222222222222"
+                ensure_session(sid, db_path=DB_PATH)
+                before_bundle = len(sim.calls)
+                with connection_scope(DB_PATH):
+                    bundle = get_session_bundle(sid, db_path=DB_PATH)
+                self.assertEqual(bundle["owner_key"], f"sess:{sid}")
+                # 1 HTTP for 8 batched SELECTs + 1 HTTP for close
+                self.assertLessEqual(len(sim.calls) - before_bundle, 2)
+
+                # Verify plan lookup + save runs in minimal roundtrips inside connection_scope
+                before_plan = len(sim.calls)
+                with connection_scope(DB_PATH):
+                    owner_k, prefs = get_preferences_with_owner(sid, db_path=DB_PATH)
+                    req_id, strat_id = save_plan_interaction(
+                        sid, "lump_sum", "", {"corpus_inr": 500000}, "HOLD_NEUTRAL", {"ok": True}, db_path=DB_PATH, owner_key=owner_k
+                    )
+                    self.assertGreater(req_id, 0)
+                    self.assertGreater(strat_id, 0)
+                    self.assertTrue(prefs["safety_first"])
+                self.assertLessEqual(len(sim.calls) - before_plan, 3)
 
                 # Verify connection_scope reuses one Turso baton across reads & transactional writes
                 before_scope = len(sim.calls)

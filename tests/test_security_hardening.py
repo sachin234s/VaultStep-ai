@@ -332,12 +332,15 @@ class TestSecurityHardening(unittest.TestCase):
         from unittest.mock import patch
         from api.index import _wsgi_to_raw_request
 
-        # /api/health & /static/* must never call ensure_session
+        # /api/health, /static/*, and HTML shell routes must never call ensure_session
         with patch("app.server.ensure_session", side_effect=AssertionError("DB session hit unexpectedly!")):
             st_h, _, _ = self._req("GET", "/api/health")
             self.assertEqual(st_h, 200)
             st_css, _, _ = self._req("GET", "/static/styles.css")
             self.assertEqual(st_css, 200)
+            for html_path in ("/", "/account", "/rates", "/portfolio"):
+                st_pg, _, _ = self._req("GET", html_path)
+                self.assertEqual(st_pg, 200)
 
         raw = _wsgi_to_raw_request(
             {

@@ -17,7 +17,6 @@ if str(ROOT_DIR) not in sys.path:
 
 from app.config import DB_PATH  # noqa: E402
 from app.db import init_db, is_turso_active  # noqa: E402
-from app.rates_policy import seed_rates_if_empty  # noqa: E402
 from app.security import SlidingWindowRateLimiter  # noqa: E402
 from app.server import MAX_JSON_BODY_BYTES, VaultStepHandler  # noqa: E402
 from app.telemetry import configure_logging, get_logger, otel_status  # noqa: E402
@@ -29,8 +28,27 @@ _DB_INIT_ERROR: str | None = None
 _LOG = get_logger("vercel")
 
 
+def _ensure_db_ready(db_path: Path) -> None:
+    global _DB_INIT_DONE, _DB_INIT_ERROR
+    if not _DB_INIT_DONE or db_path != DB_PATH:
+        with _INIT_LOCK:
+            if not _DB_INIT_DONE or db_path != DB_PATH:
+                try:
+                    init_db(db_path)
+                    _DB_INIT_DONE = True
+                    _DB_INIT_ERROR = None
+                except Exception as exc:
+                    _DB_INIT_ERROR = type(exc).__name__
+                    _LOG.exception(
+                        "Vercel DB initialization failed (%s)",
+                        _DB_INIT_ERROR,
+                        extra={"event": "vercel.db_init_error"},
+                    )
+                    raise
+
+
 def _get_server_state() -> SimpleNamespace:
-    global _SERVER_SINGLETON, _DB_INIT_DONE, _DB_INIT_ERROR
+    global _SERVER_SINGLETON
     if _SERVER_SINGLETON is None:
         with _INIT_LOCK:
             if _SERVER_SINGLETON is None:
@@ -41,31 +59,18 @@ def _get_server_state() -> SimpleNamespace:
                     auth_rate_limiter=SlidingWindowRateLimiter(max_requests=8, window_seconds=60),
                     admin_rate_limiter=SlidingWindowRateLimiter(max_requests=30, window_seconds=60),
                     quiet=True,
+                    lazy_db_init=True,
+                    ensure_db_ready=_ensure_db_ready,
                 )
-    if not _DB_INIT_DONE:
-        with _INIT_LOCK:
-            if not _DB_INIT_DONE:
-                try:
-                    init_db(DB_PATH)
-                    seed_rates_if_empty(DB_PATH)
-                    _DB_INIT_DONE = True
-                    _DB_INIT_ERROR = None
-                    status = otel_status()
-                    _LOG.info(
-                        "Vercel WSGI cold-start complete (storage=%s, log_level=%s, log_format=%s, otel_enabled=%s)",
-                        "turso" if is_turso_active(DB_PATH) else "sqlite",
-                        status["log_level"],
-                        status["log_format"],
-                        status["otel_enabled"],
-                        extra={"event": "vercel.cold_start"},
-                    )
-                except Exception as exc:
-                    _DB_INIT_ERROR = type(exc).__name__
-                    _LOG.exception(
-                        "Vercel DB initialization failed (%s)",
-                        _DB_INIT_ERROR,
-                        extra={"event": "vercel.db_init_error"},
-                    )
+                status = otel_status()
+                _LOG.info(
+                    "Vercel WSGI cold-start complete (storage=%s, log_level=%s, log_format=%s, otel_enabled=%s)",
+                    "turso" if is_turso_active(DB_PATH) else "sqlite",
+                    status["log_level"],
+                    status["log_format"],
+                    status["otel_enabled"],
+                    extra={"event": "vercel.cold_start"},
+                )
     return _SERVER_SINGLETON
 
 

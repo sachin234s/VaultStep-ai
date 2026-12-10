@@ -51,29 +51,95 @@
     if (nextBtn && pg.has_next) nextBtn.addEventListener("click", () => onPage(pg.page + 1));
   }
 
+  const topLoadBar = document.getElementById("top-load-bar");
+  let activeFetchCount = 0;
+  let bootLoadActive = Boolean(topLoadBar && topLoadBar.classList.contains("is-active"));
+
+  function syncTopLoadBar() {
+    if (!topLoadBar) return;
+    const busy = bootLoadActive || activeFetchCount > 0;
+    topLoadBar.classList.toggle("is-active", busy);
+    topLoadBar.setAttribute("aria-hidden", busy ? "false" : "true");
+  }
+
+  function beginTopLoad() {
+    activeFetchCount += 1;
+    syncTopLoadBar();
+  }
+
+  function endTopLoad() {
+    activeFetchCount = Math.max(0, activeFetchCount - 1);
+    syncTopLoadBar();
+  }
+
   async function apiFetch(url, options = {}) {
-    const headers = Object.assign(
-      { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
-      options.headers || {}
-    );
-    const resp = await fetch(url, Object.assign({}, options, { headers }));
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      const err = new Error(data.error || "Request failed");
-      err.fieldErrors = data.field_errors || {};
-      err.status = resp.status;
-      throw err;
+    beginTopLoad();
+    try {
+      const headers = Object.assign(
+        { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
+        options.headers || {}
+      );
+      const resp = await fetch(url, Object.assign({}, options, { headers }));
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        const err = new Error(data.error || "Request failed");
+        err.fieldErrors = data.field_errors || {};
+        err.status = resp.status;
+        throw err;
+      }
+      return data;
+    } finally {
+      endTopLoad();
     }
-    return data;
+  }
+
+  document.addEventListener("click", (e) => {
+    const link = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+    if (!link) return;
+    const href = link.getAttribute("href") || "";
+    if (
+      href.startsWith("/") &&
+      !href.startsWith("/#") &&
+      link.target !== "_blank" &&
+      !link.hasAttribute("download") &&
+      e.button === 0 &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.shiftKey &&
+      !e.altKey
+    ) {
+      bootLoadActive = true;
+      syncTopLoadBar();
+    }
+  });
+  window.addEventListener("pageshow", () => {
+    bootLoadActive = false;
+    activeFetchCount = 0;
+    syncTopLoadBar();
+  });
+  queueMicrotask(() => {
+    bootLoadActive = false;
+    syncTopLoadBar();
+  });
+
+  async function withButtonBusy(btn, busyLabel, fn) {
+    if (!btn) return fn();
+    if (btn.disabled) return;
+    const orig = btn.textContent;
+    btn.disabled = true;
+    if (busyLabel) btn.textContent = busyLabel;
+    try {
+      return await fn();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
   }
 
   const i18n = window.VS_I18N || { getLang: () => "en", setLang: () => {}, t: (k) => k, applyTranslations: () => {} };
   const t = (k) => i18n.t(k);
 
   i18n.applyTranslations();
-  document.querySelectorAll(".lang-btn").forEach((btn) => {
-    btn.addEventListener("click", () => i18n.setLang(btn.getAttribute("data-lang")));
-  });
 
   function trackEvent(eventName, meta = {}) {
     if (localStorage.getItem("dl_analytics_consent") !== "yes") return;
@@ -112,6 +178,22 @@
   const globalLogoutBtn = document.getElementById("global-logout-btn");
   let onAccountRefreshHook = null;
   let lastSessionSnapshot = null;
+  let sharedSessionPromise = null;
+
+  function getSessionSnapshot(forceRefresh = false) {
+    if (forceRefresh || !sharedSessionPromise) {
+      sharedSessionPromise = apiFetch("/api/session", { method: "GET" })
+        .then((data) => {
+          applyGlobalUserBar(data);
+          return data;
+        })
+        .catch((err) => {
+          sharedSessionPromise = null;
+          throw err;
+        });
+    }
+    return sharedSessionPromise;
+  }
 
   function applyGlobalUserBar(sess) {
     lastSessionSnapshot = sess;
@@ -138,6 +220,7 @@
       try {
         const res = await apiFetch("/api/auth/logout", { method: "POST", body: "{}" });
         updateCsrfToken(res.csrf_token);
+        sharedSessionPromise = null;
         if (onAccountRefreshHook) {
           await onAccountRefreshHook();
         } else {
@@ -147,8 +230,8 @@
     });
   }
 
-  if (globalUserBar && pagePath !== "/account") {
-    apiFetch("/api/session", { method: "GET" }).then(applyGlobalUserBar).catch(() => {});
+  if (globalUserBar && pagePath !== "/account" && pagePath !== "/") {
+    getSessionSnapshot().catch(() => {});
   }
 
   // ======================== RATES PAGE LOGIC ========================
@@ -160,14 +243,29 @@
     const ratesPager = document.getElementById("rates-pager");
     let currRatesPage = 1;
     let lastRatesData = null;
+    let ratesAbortCtrl = null;
+    let ratesReqSeq = 0;
 
     async function loadRates(tier = "", page = 1) {
       currRatesPage = page;
+      if (ratesAbortCtrl) ratesAbortCtrl.abort();
+      ratesAbortCtrl = new AbortController();
+      const mySeq = ++ratesReqSeq;
+      const tbody = ratesTable.querySelector("tbody");
+      if (tbody && tbody.children.length > 0) {
+        tbody.innerHTML = '<tr><td colspan="7" class="muted"><span class="loading-inline"><span class="spinner" aria-hidden="true"></span> Updating bank rates...</span></td></tr>';
+      }
       const params = new URLSearchParams({ page: String(page), page_size: "12" });
       if (tier) params.set("tier", tier);
-      const data = await apiFetch(`/api/rates?${params.toString()}`, { method: "GET" });
+      let data;
+      try {
+        data = await apiFetch(`/api/rates?${params.toString()}`, { method: "GET", signal: ratesAbortCtrl.signal });
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+        throw err;
+      }
+      if (mySeq !== ratesReqSeq) return;
       lastRatesData = data;
-      const tbody = ratesTable.querySelector("tbody");
       tbody.innerHTML = data.rates
         .map(
           (r) => `<tr>
@@ -190,7 +288,7 @@
         renderPager(ratesPager, lastRatesData.pagination, (p) => loadRates(tierFilter ? tierFilter.value : "", p));
       }
     });
-    apiFetch("/api/session", { method: "GET" }).then((sess) => {
+    getSessionSnapshot().then((sess) => {
       const adminBox = document.getElementById("admin-rate-box");
       if (adminBox && sess.current_user && isAdminRole(sess.current_user.role)) {
         adminBox.classList.remove("hidden");
@@ -203,19 +301,22 @@
     if (simForm) {
       simForm.addEventListener("submit", async (e) => {
         e.preventDefault();
-        const bankId = document.getElementById("sim-bank").value;
-        const deltaBps = Number(document.getElementById("sim-delta").value);
-        const sess = await apiFetch("/api/session", { method: "GET" }).catch(() => ({}));
-        const isAdmin = sess.current_user && isAdminRole(sess.current_user.role);
-        const endpoint = isAdmin ? "/api/admin/rates/update" : "/api/rates/simulate";
-        const res = await apiFetch(endpoint, {
-          method: "POST",
-          body: JSON.stringify({ bank_id: bankId, delta_bps: deltaBps }),
+        const submitBtn = simForm.querySelector('button[type="submit"]');
+        await withButtonBusy(submitBtn, "Updating...", async () => {
+          const bankId = document.getElementById("sim-bank").value;
+          const deltaBps = Number(document.getElementById("sim-delta").value);
+          const sess = lastSessionSnapshot || await getSessionSnapshot().catch(() => ({}));
+          const isAdmin = sess.current_user && isAdminRole(sess.current_user.role);
+          const endpoint = isAdmin ? "/api/admin/rates/update" : "/api/rates/simulate";
+          const res = await apiFetch(endpoint, {
+            method: "POST",
+            body: JSON.stringify({ bank_id: bankId, delta_bps: deltaBps }),
+          });
+          const s = res.simulation || res.published;
+          simStatus.classList.remove("hidden");
+          simStatus.innerHTML = `<strong>${isAdmin ? "Official Admin Rate Update Published:" : "Market Simulation Applied:"}</strong> ${esc(s.bank_name)} adjusted by ${s.delta_bps > 0 ? "+" : ""}${s.delta_bps} bps (peak FD now ${Number(s.new_peak_fd_rate).toFixed(2)}%). <strong>${s.alerts_triggered}</strong> alert(s) triggered.`;
+          await loadRates(tierFilter ? tierFilter.value : "", currRatesPage);
         });
-        const s = res.simulation || res.published;
-        simStatus.classList.remove("hidden");
-        simStatus.innerHTML = `<strong>${isAdmin ? "Official Admin Rate Update Published:" : "Market Simulation Applied:"}</strong> ${esc(s.bank_name)} adjusted by ${s.delta_bps > 0 ? "+" : ""}${s.delta_bps} bps (peak FD now ${Number(s.new_peak_fd_rate).toFixed(2)}%). <strong>${s.alerts_triggered}</strong> alert(s) triggered.`;
-        await loadRates(tierFilter ? tierFilter.value : "", currRatesPage);
       });
     }
     return;
@@ -316,8 +417,17 @@
       renderPager(portPager, portfolio.pagination, (p) => loadPortfolio(p));
     }
 
+    let portAbortCtrl = null;
+    let portReqSeq = 0;
+
     async function loadPortfolio(page = currPortPage) {
       currPortPage = page;
+      if (portAbortCtrl) portAbortCtrl.abort();
+      portAbortCtrl = new AbortController();
+      const mySeq = ++portReqSeq;
+      if (portList) {
+        portList.innerHTML = '<p class="muted loading-inline"><span class="spinner" aria-hidden="true"></span> Loading your deposits...</p>';
+      }
       const pol = portPolicy ? portPolicy.value : "RATE_CUT_EXPECTED";
       const params = new URLSearchParams({
         policy: pol,
@@ -325,47 +435,59 @@
         page: String(page),
         page_size: "6",
       });
-      const res = await apiFetch(`/api/portfolio?${params.toString()}`, { method: "GET" });
-      renderPortfolio(res.portfolio);
+      try {
+        const res = await apiFetch(`/api/portfolio?${params.toString()}`, { method: "GET", signal: portAbortCtrl.signal });
+        if (mySeq !== portReqSeq) return;
+        renderPortfolio(res.portfolio);
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+        throw err;
+      }
     }
 
     portfolioForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const errBox = document.getElementById("portfolio-form-error");
+      const submitBtn = portfolioForm.querySelector('button[type="submit"]');
       errBox.classList.add("hidden");
       portfolioForm.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
-      try {
-        await apiFetch("/api/portfolio", {
-          method: "POST",
-          body: JSON.stringify({
-            holder_name: document.getElementById("dep_holder_name").value,
-            holder_is_senior: document.getElementById("dep_senior").checked,
-            bank_id: document.getElementById("dep_bank_id").value,
-            deposit_type: document.getElementById("dep_type").value,
-            principal_or_monthly_inr: Number(document.getElementById("dep_amount").value),
-            interest_rate_pct: Number(document.getElementById("dep_rate").value),
-            start_date: document.getElementById("dep_start").value,
-            maturity_date: document.getElementById("dep_maturity").value,
-            auto_renew: document.getElementById("dep_auto_renew").checked,
-            notes: document.getElementById("dep_notes").value,
-          }),
-        });
-        await loadPortfolio(1);
-      } catch (err) {
-        errBox.textContent = err.message || "Check deposit fields.";
-        errBox.classList.remove("hidden");
-        if (err.fieldErrors) {
-          Object.entries(err.fieldErrors).forEach(([f, msg]) => {
-            const sp = portfolioForm.querySelector(`[data-err="${f}"]`);
-            if (sp) sp.textContent = msg;
+      await withButtonBusy(submitBtn, "Saving...", async () => {
+        try {
+          await apiFetch("/api/portfolio", {
+            method: "POST",
+            body: JSON.stringify({
+              holder_name: document.getElementById("dep_holder_name").value,
+              holder_is_senior: document.getElementById("dep_senior").checked,
+              bank_id: document.getElementById("dep_bank_id").value,
+              deposit_type: document.getElementById("dep_type").value,
+              principal_or_monthly_inr: Number(document.getElementById("dep_amount").value),
+              interest_rate_pct: Number(document.getElementById("dep_rate").value),
+              start_date: document.getElementById("dep_start").value,
+              maturity_date: document.getElementById("dep_maturity").value,
+              auto_renew: document.getElementById("dep_auto_renew").checked,
+              notes: document.getElementById("dep_notes").value,
+            }),
           });
+          await loadPortfolio(1);
+        } catch (err) {
+          errBox.textContent = err.message || "Check deposit fields.";
+          errBox.classList.remove("hidden");
+          if (err.fieldErrors) {
+            Object.entries(err.fieldErrors).forEach(([f, msg]) => {
+              const sp = portfolioForm.querySelector(`[data-err="${f}"]`);
+              if (sp) sp.textContent = msg;
+            });
+          }
         }
-      }
+      });
     });
 
-    document.getElementById("btn-load-sample-portfolio").addEventListener("click", async () => {
-      await apiFetch("/api/portfolio/sample", { method: "POST", body: "{}" });
-      await loadPortfolio(1);
+    const btnSamplePort = document.getElementById("btn-load-sample-portfolio");
+    btnSamplePort.addEventListener("click", async () => {
+      await withButtonBusy(btnSamplePort, "Loading...", async () => {
+        await apiFetch("/api/portfolio/sample", { method: "POST", body: "{}" });
+        await loadPortfolio(1);
+      });
     });
     if (portPolicy) portPolicy.addEventListener("change", () => loadPortfolio(currPortPage));
     window.addEventListener("vs:lang-changed", () => loadPortfolio(currPortPage));
@@ -585,7 +707,7 @@
             adminStatus.textContent = "Updated user role.";
             adminStatus.classList.remove("hidden");
             renderAdminUsers(res.summary, currentUserId);
-            if (activeActorRole === "SUPERADMIN") await loadSuperAdminDashboard();
+            if (activeActorRole === "SUPERADMIN") loadSuperAdminDashboard().catch(() => {});
           } catch (err) {
             adminStatus.textContent = err.message;
             adminStatus.classList.remove("hidden");
@@ -604,7 +726,7 @@
             adminStatus.textContent = "Deleted user account and associated data.";
             adminStatus.classList.remove("hidden");
             renderAdminUsers(res.summary, currentUserId);
-            if (activeActorRole === "SUPERADMIN") await loadSuperAdminDashboard();
+            if (activeActorRole === "SUPERADMIN") loadSuperAdminDashboard().catch(() => {});
           } catch (err) {
             adminStatus.textContent = err.message;
             adminStatus.classList.remove("hidden");
@@ -629,22 +751,23 @@
     const btnPurge = document.getElementById("btn-purge-dormant");
     if (btnPurge) {
       btnPurge.addEventListener("click", async () => {
-        const res = await apiFetch("/api/admin/users/purge-dormant", { method: "POST", body: "{}" });
-        if (adminStatus) {
-          adminStatus.textContent = `Purged ${res.purged.purged_guest_sessions} dormant guest session(s).`;
-          adminStatus.classList.remove("hidden");
-        }
-        const sess = await apiFetch("/api/session", { method: "GET" });
-        if (sess.current_user) {
-          renderAdminUsers(res.summary, sess.current_user.id);
-          if (sess.current_user.role === "SUPERADMIN") await loadSuperAdminDashboard();
-        }
+        await withButtonBusy(btnPurge, "Purging...", async () => {
+          const res = await apiFetch("/api/admin/users/purge-dormant", { method: "POST", body: "{}" });
+          if (adminStatus) {
+            adminStatus.textContent = `Purged ${res.purged.purged_guest_sessions} dormant guest session(s).`;
+            adminStatus.classList.remove("hidden");
+          }
+          const sess = lastSessionSnapshot || await getSessionSnapshot();
+          if (sess && sess.current_user) {
+            renderAdminUsers(res.summary, sess.current_user.id);
+            if (sess.current_user.role === "SUPERADMIN") loadSuperAdminDashboard().catch(() => {});
+          }
+        });
       });
     }
 
-    async function refreshAccountStatus() {
-      const sess = await apiFetch("/api/session", { method: "GET" });
-      applyGlobalUserBar(sess);
+    async function refreshAccountStatus(forceRefresh = false) {
+      const sess = await getSessionSnapshot(forceRefresh);
       hasAdmin = Boolean(sess.has_admin);
       hasSuperAdmin = Boolean(sess.has_superadmin);
       activeActorRole = sess.current_user ? sess.current_user.role : null;
@@ -664,7 +787,7 @@
         document.getElementById("btn-logout").addEventListener("click", async () => {
           const lo = await apiFetch("/api/auth/logout", { method: "POST", body: "{}" });
           updateCsrfToken(lo.csrf_token);
-          await refreshAccountStatus();
+          await refreshAccountStatus(true);
         });
         if (notifyPanel) {
           notifyPanel.classList.remove("hidden");
@@ -676,16 +799,18 @@
           if (pChan) pChan.value = u.notify_channel || "IN_APP";
           renderNotificationOutbox(sess.notifications || [], sess.notifications_pagination);
         }
+        const parallelLoads = [];
         if (u.role === "SUPERADMIN") {
-          await loadSuperAdminDashboard();
+          parallelLoads.push(loadSuperAdminDashboard());
         } else if (superPanel) {
           superPanel.classList.add("hidden");
         }
         if (isAdminRole(u.role)) {
-          await loadAdminUsers(u.id);
+          parallelLoads.push(loadAdminUsers(u.id));
         } else if (adminPanel) {
           adminPanel.classList.add("hidden");
         }
+        if (parallelLoads.length) await Promise.all(parallelLoads);
       } else {
         if (notifyPanel) notifyPanel.classList.add("hidden");
         if (superPanel) superPanel.classList.add("hidden");
@@ -739,74 +864,83 @@
     loginFormEl.addEventListener("submit", async (e) => {
       e.preventDefault();
       const errBox = document.getElementById("login-form-error");
+      const submitBtn = loginFormEl.querySelector('button[type="submit"]');
       errBox.classList.add("hidden");
       loginFormEl.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
-      try {
-        const res = await apiFetch("/api/auth/login", {
-          method: "POST",
-          body: JSON.stringify({
-            username: document.getElementById("login_username").value,
-            password: document.getElementById("login_password").value,
-          }),
-        });
-        updateCsrfToken(res.csrf_token);
-        await refreshAccountStatus();
-      } catch (err) {
-        renderAuthValidationErrors(loginFormEl, errBox, err, "Sign in failed.");
-      }
+      await withButtonBusy(submitBtn, "Signing in...", async () => {
+        try {
+          const res = await apiFetch("/api/auth/login", {
+            method: "POST",
+            body: JSON.stringify({
+              username: document.getElementById("login_username").value,
+              password: document.getElementById("login_password").value,
+            }),
+          });
+          updateCsrfToken(res.csrf_token);
+          await refreshAccountStatus(true);
+        } catch (err) {
+          renderAuthValidationErrors(loginFormEl, errBox, err, "Sign in failed.");
+        }
+      });
     });
 
     const registerFormEl = document.getElementById("register-form");
     registerFormEl.addEventListener("submit", async (e) => {
       e.preventDefault();
       const errBox = document.getElementById("register-form-error");
+      const submitBtn = registerFormEl.querySelector('button[type="submit"]');
       errBox.classList.add("hidden");
       registerFormEl.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
-      try {
-        const res = await apiFetch("/api/auth/register", {
-          method: "POST",
-          body: JSON.stringify({
-            username: document.getElementById("reg_username").value,
-            display_name: document.getElementById("reg_display").value,
-            role: document.getElementById("reg_role").value,
-            admin_invite_code: (document.getElementById("reg_admin_code") || {}).value || "",
-            email: (document.getElementById("reg_email") || {}).value || "",
-            phone: (document.getElementById("reg_phone") || {}).value || "",
-            notify_channel: (document.getElementById("reg_notify_channel") || {}).value || "",
-            password: document.getElementById("reg_password").value,
-          }),
-        });
-        updateCsrfToken(res.csrf_token);
-        await refreshAccountStatus();
-      } catch (err) {
-        renderAuthValidationErrors(registerFormEl, errBox, err, "Registration failed.");
-      }
+      await withButtonBusy(submitBtn, "Creating account...", async () => {
+        try {
+          const res = await apiFetch("/api/auth/register", {
+            method: "POST",
+            body: JSON.stringify({
+              username: document.getElementById("reg_username").value,
+              display_name: document.getElementById("reg_display").value,
+              role: document.getElementById("reg_role").value,
+              admin_invite_code: (document.getElementById("reg_admin_code") || {}).value || "",
+              email: (document.getElementById("reg_email") || {}).value || "",
+              phone: (document.getElementById("reg_phone") || {}).value || "",
+              notify_channel: (document.getElementById("reg_notify_channel") || {}).value || "",
+              password: document.getElementById("reg_password").value,
+            }),
+          });
+          updateCsrfToken(res.csrf_token);
+          await refreshAccountStatus(true);
+        } catch (err) {
+          renderAuthValidationErrors(registerFormEl, errBox, err, "Registration failed.");
+        }
+      });
     });
 
     if (notifyForm) {
       notifyForm.addEventListener("submit", async (e) => {
         e.preventDefault();
+        const submitBtn = notifyForm.querySelector('button[type="submit"]');
         if (notifyStatus) notifyStatus.classList.add("hidden");
-        try {
-          const res = await apiFetch("/api/account/notifications", {
-            method: "POST",
-            body: JSON.stringify({
-              email: document.getElementById("prof_email").value,
-              phone: document.getElementById("prof_phone").value,
-              notify_channel: document.getElementById("prof_notify_channel").value,
-            }),
-          });
-          if (notifyStatus) {
-            notifyStatus.textContent = `Notification settings saved (${res.user.notify_channel}).`;
-            notifyStatus.classList.remove("hidden");
+        await withButtonBusy(submitBtn, "Saving...", async () => {
+          try {
+            const res = await apiFetch("/api/account/notifications", {
+              method: "POST",
+              body: JSON.stringify({
+                email: document.getElementById("prof_email").value,
+                phone: document.getElementById("prof_phone").value,
+                notify_channel: document.getElementById("prof_notify_channel").value,
+              }),
+            });
+            if (notifyStatus) {
+              notifyStatus.textContent = `Notification settings saved (${res.user.notify_channel}).`;
+              notifyStatus.classList.remove("hidden");
+            }
+            renderNotificationOutbox(res.notifications || [], res.pagination);
+          } catch (err) {
+            if (notifyStatus) {
+              notifyStatus.textContent = err.message || "Could not save notification settings.";
+              notifyStatus.classList.remove("hidden");
+            }
           }
-          await loadNotificationOutbox(1);
-        } catch (err) {
-          if (notifyStatus) {
-            notifyStatus.textContent = err.message || "Could not save notification settings.";
-            notifyStatus.classList.remove("hidden");
-          }
-        }
+        });
       });
     }
 
@@ -814,19 +948,21 @@
     if (btnTestNotify) {
       btnTestNotify.addEventListener("click", async () => {
         if (notifyStatus) notifyStatus.classList.add("hidden");
-        try {
-          const res = await apiFetch("/api/notifications/test", { method: "POST", body: "{}" });
-          if (notifyStatus) {
-            notifyStatus.textContent = `Dispatched ${res.sent.length} notification(s) via configured channel(s).`;
-            notifyStatus.classList.remove("hidden");
+        await withButtonBusy(btnTestNotify, "Sending...", async () => {
+          try {
+            const res = await apiFetch("/api/notifications/test", { method: "POST", body: "{}" });
+            if (notifyStatus) {
+              notifyStatus.textContent = `Dispatched ${res.sent.length} notification(s) via configured channel(s).`;
+              notifyStatus.classList.remove("hidden");
+            }
+            renderNotificationOutbox(res.notifications || [], res.pagination);
+          } catch (err) {
+            if (notifyStatus) {
+              notifyStatus.textContent = err.message || "Test notification failed.";
+              notifyStatus.classList.remove("hidden");
+            }
           }
-          await loadNotificationOutbox(1);
-        } catch (err) {
-          if (notifyStatus) {
-            notifyStatus.textContent = err.message || "Test notification failed.";
-            notifyStatus.classList.remove("hidden");
-          }
-        }
+        });
       });
     }
 
@@ -835,27 +971,30 @@
     if (selfDelForm) {
       selfDelForm.addEventListener("submit", async (e) => {
         e.preventDefault();
+        const submitBtn = selfDelForm.querySelector('button[type="submit"]');
         if (selfDelStatus) selfDelStatus.classList.add("hidden");
         const pwEl = document.getElementById("self-delete-password");
         const pw = pwEl ? pwEl.value : "";
-        try {
-          const res = await apiFetch("/api/account/delete", {
-            method: "POST",
-            body: JSON.stringify({ password: pw }),
-          });
-          if (pwEl) pwEl.value = "";
-          updateCsrfToken(res.csrf_token);
-          await refreshAccountStatus();
-        } catch (err) {
-          if (selfDelStatus) {
-            selfDelStatus.textContent = err.message || "Unable to erase account.";
-            selfDelStatus.classList.remove("hidden");
+        await withButtonBusy(submitBtn, "Deleting...", async () => {
+          try {
+            const res = await apiFetch("/api/account/delete", {
+              method: "POST",
+              body: JSON.stringify({ password: pw }),
+            });
+            if (pwEl) pwEl.value = "";
+            updateCsrfToken(res.csrf_token);
+            await refreshAccountStatus(true);
+          } catch (err) {
+            if (selfDelStatus) {
+              selfDelStatus.textContent = err.message || "Unable to erase account.";
+              selfDelStatus.classList.remove("hidden");
+            }
           }
-        }
+        });
       });
     }
 
-    onAccountRefreshHook = refreshAccountStatus;
+    onAccountRefreshHook = () => refreshAccountStatus(true);
     refreshAccountStatus();
     return;
   }
@@ -1190,7 +1329,7 @@
         }),
       });
       fbStatus.innerHTML = `<strong>AI Learned:</strong> ${esc((res.learning.learned_actions || []).join(" "))}`;
-      await refreshSessionState();
+      refreshSessionState(true).catch(() => {});
       if (goThankYou) {
         window.location.href = "/thank-you?reason=feedback";
       }
@@ -1205,8 +1344,25 @@
     }
   }
 
-  async function refreshSessionState() {
-    const data = await apiFetch("/api/session", { method: "GET" });
+  function formatHistoryItemHtml(h) {
+    const label = h.mode === "lump_sum"
+      ? `Lump Sum ${formatINR(h.input_payload.corpus_inr)}`
+      : `Monthly ${formatINR(h.input_payload.monthly_savings_inr)}/mo (${(h.input_payload.goals || []).length} goals)`;
+    return `<li><strong>${esc(label)}</strong> ${h.prompt_text ? `— "${esc(h.prompt_text)}"` : ""} <span class="muted">(${esc(h.policy_stance)})</span></li>`;
+  }
+
+  function prependHistoryItem(h) {
+    const histList = document.getElementById("session-history-list");
+    if (!histList || !h) return;
+    if (histList.querySelector("li.muted")) histList.innerHTML = "";
+    histList.insertAdjacentHTML("afterbegin", formatHistoryItemHtml(h));
+    while (histList.children.length > 8) {
+      histList.removeChild(histList.lastElementChild);
+    }
+  }
+
+  async function refreshSessionState(forceRefresh = false) {
+    const data = await getSessionSnapshot(forceRefresh);
     const profBox = document.getElementById("learned-profile-box");
     const histList = document.getElementById("session-history-list");
     const alertsBox = document.getElementById("active-alerts-box");
@@ -1233,14 +1389,7 @@
       if (!data.history || !data.history.length) {
         histList.innerHTML = `<li class="muted">No saved requests yet in this session.</li>`;
       } else {
-        histList.innerHTML = data.history
-          .map((h) => {
-            const label = h.mode === "lump_sum"
-              ? `Lump Sum ${formatINR(h.input_payload.corpus_inr)}`
-              : `Monthly ${formatINR(h.input_payload.monthly_savings_inr)}/mo (${(h.input_payload.goals || []).length} goals)`;
-            return `<li><strong>${esc(label)}</strong> ${h.prompt_text ? `— "${esc(h.prompt_text)}"` : ""} <span class="muted">(${esc(h.policy_stance)})</span></li>`;
-          })
-          .join("");
+        histList.innerHTML = data.history.map(formatHistoryItemHtml).join("");
       }
     }
     if (alertsBox) {
@@ -1296,7 +1445,8 @@
       lastPlanRequest = { endpoint: "/api/plan/lump-sum", payload };
       const res = await apiFetch("/api/plan/lump-sum", { method: "POST", body: JSON.stringify(payload) });
       renderStrategy(res.strategy);
-      await refreshSessionState();
+      if (res.history_item) prependHistoryItem(res.history_item);
+      else refreshSessionState(true).catch(() => {});
       trackEvent("plan_lump_sum");
     } catch (err) {
       showFormErrors(lumpForm, err);
@@ -1334,7 +1484,8 @@
       lastPlanRequest = { endpoint: "/api/plan/monthly-goals", payload };
       const res = await apiFetch("/api/plan/monthly-goals", { method: "POST", body: JSON.stringify(payload) });
       renderStrategy(res.strategy);
-      await refreshSessionState();
+      if (res.history_item) prependHistoryItem(res.history_item);
+      else refreshSessionState(true).catch(() => {});
       trackEvent("plan_monthly_goals");
     } catch (err) {
       showFormErrors(goalsForm, err);
@@ -1398,7 +1549,8 @@
       switchMode(res.parsed_mode);
       syncFormFromParsed(res.parsed_mode, res.parsed_input);
       renderStrategy(res.strategy);
-      await refreshSessionState().catch(() => {});
+      if (res.history_item) prependHistoryItem(res.history_item);
+      else refreshSessionState(true).catch(() => {});
       trackEvent("plan_natural_language", { mode: res.parsed_mode });
     } catch (err) {
       nlError.textContent = err.message || "Enter a valid prompt.";
@@ -1407,16 +1559,29 @@
     }
   }
 
+  let langPlanAbortCtrl = null;
+  let langPlanSeq = 0;
+
   window.addEventListener("vs:lang-changed", async (ev) => {
     if (!lastPlanRequest) return;
+    if (langPlanAbortCtrl) langPlanAbortCtrl.abort();
+    langPlanAbortCtrl = new AbortController();
+    const mySeq = ++langPlanSeq;
     lastPlanRequest.payload.lang = ev.detail.lang;
+    setLoading(true);
     try {
       const res = await apiFetch(lastPlanRequest.endpoint, {
         method: "POST",
         body: JSON.stringify(lastPlanRequest.payload),
+        signal: langPlanAbortCtrl.signal,
       });
+      if (mySeq !== langPlanSeq) return;
       renderStrategy(res.strategy);
-    } catch (_) {}
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    } finally {
+      if (mySeq === langPlanSeq) setLoading(false);
+    }
   });
 
   nlForm.addEventListener("submit", (e) => {
@@ -1467,7 +1632,7 @@
     await apiFetch("/api/session/reset", { method: "POST", body: "{}" });
     resultsContent.classList.add("hidden");
     resultsEmpty.classList.remove("hidden");
-    await refreshSessionState();
+    await refreshSessionState(true);
   });
 
   refreshSessionState();

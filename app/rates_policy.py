@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import DB_PATH, DICGC_INSURANCE_CAP_INR, TDS_THRESHOLD_REGULAR_INR, TDS_THRESHOLD_SENIOR_INR, TURSO_URL
-from app.db import get_connection, is_turso_active, utc_now_iso
+from app.db import _execute_batch, get_connection, is_turso_active, utc_now_iso
 
 _SEEDED_TARGETS: set[tuple[str, bool, str]] = set()
 _RATES_CACHE: dict[tuple[str, bool, str], tuple[float, list[dict[str, Any]]]] = {}
@@ -186,12 +186,20 @@ def get_all_rates(tier: str | None = None, db_path: Path = DB_PATH) -> list[dict
     if cached and (now_ts - cached[0]) < _RATES_CACHE_TTL_SEC and (use_turso or db_path.exists()):
         all_rows = [dict(r) for r in cached[1]]
     else:
-        seed_rates_if_empty(db_path)
         with get_connection(db_path) as conn:
             rows = conn.execute(
                 "SELECT * FROM rate_snapshots ORDER BY tenure_months ASC, fd_rate DESC"
             ).fetchall()
             all_rows = [dict(r) for r in rows]
+        if len(all_rows) < len(SEED_RATES):
+            seed_rates_if_empty(db_path)
+            with get_connection(db_path) as conn:
+                rows = conn.execute(
+                    "SELECT * FROM rate_snapshots ORDER BY tenure_months ASC, fd_rate DESC"
+                ).fetchall()
+                all_rows = [dict(r) for r in rows]
+        else:
+            _SEEDED_TARGETS.add(cache_key)
         _RATES_CACHE[cache_key] = (now_ts, [dict(r) for r in all_rows])
 
     if tier and tier in ("PSU", "PRIVATE", "SFB"):
@@ -246,35 +254,44 @@ def simulate_rate_change(bank_id: str, delta_bps: int, db_path: Path = DB_PATH) 
     delta_pct = round(delta_bps / 100.0, 2)
     now = utc_now_iso()
     with get_connection(db_path) as conn:
-        rows = conn.execute(
-            "SELECT id, bank_name, fd_rate, senior_fd_rate, rd_rate, senior_rd_rate FROM rate_snapshots WHERE bank_id = ?",
-            (bank_id,),
-        ).fetchall()
+        c_rows, c_alerts = _execute_batch(
+            conn,
+            [
+                (
+                    "SELECT id, bank_name, fd_rate, senior_fd_rate, rd_rate, senior_rd_rate FROM rate_snapshots WHERE bank_id = ?",
+                    (bank_id,),
+                ),
+                (
+                    "SELECT id, owner_key, direction, target_rate FROM rate_alerts WHERE bank_id = ? AND status = 'ACTIVE'",
+                    (bank_id,),
+                ),
+            ],
+        )
+        rows = c_rows.fetchall()
+        alerts = c_alerts.fetchall()
         if not rows:
             raise ValueError(f"Unknown bank_id: {bank_id}")
 
         bank_name = rows[0]["bank_name"]
         max_new_fd = 0.0
+        write_stmts: list[tuple[str, tuple[Any, ...]]] = []
         for row in rows:
             new_fd = round(max(3.0, min(11.0, row["fd_rate"] + delta_pct)), 2)
             new_s_fd = round(max(3.5, min(11.5, row["senior_fd_rate"] + delta_pct)), 2)
             new_rd = round(max(3.0, min(11.0, row["rd_rate"] + delta_pct)), 2)
             new_s_rd = round(max(3.5, min(11.5, row["senior_rd_rate"] + delta_pct)), 2)
             max_new_fd = max(max_new_fd, new_fd)
-            conn.execute(
-                """
-                UPDATE rate_snapshots
-                SET fd_rate = ?, senior_fd_rate = ?, rd_rate = ?, senior_rd_rate = ?, updated_at = ?
-                WHERE id = ?
-                """,
-                (new_fd, new_s_fd, new_rd, new_s_rd, now, row["id"]),
+            write_stmts.append(
+                (
+                    """
+                    UPDATE rate_snapshots
+                    SET fd_rate = ?, senior_fd_rate = ?, rd_rate = ?, senior_rd_rate = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (new_fd, new_s_fd, new_rd, new_s_rd, now, row["id"]),
+                )
             )
 
-        # Evaluate ACTIVE alerts
-        alerts = conn.execute(
-            "SELECT id, owner_key, direction, target_rate FROM rate_alerts WHERE bank_id = ? AND status = 'ACTIVE'",
-            (bank_id,),
-        ).fetchall()
         triggered_count = 0
         triggered_alerts: list[dict[str, Any]] = []
         for alert in alerts:
@@ -288,13 +305,15 @@ def simulate_rate_change(bank_id: str, delta_bps: int, db_path: Path = DB_PATH) 
                     f"{bank_name} peak FD rate {direction_word} {max_new_fd:.2f}% p.a. "
                     f"(alert threshold {alert['target_rate']:.2f}%)."
                 )
-                conn.execute(
-                    """
-                    UPDATE rate_alerts
-                    SET status = 'TRIGGERED', triggered_message = ?, triggered_at = ?
-                    WHERE id = ?
-                    """,
-                    (msg, now, alert["id"]),
+                write_stmts.append(
+                    (
+                        """
+                        UPDATE rate_alerts
+                        SET status = 'TRIGGERED', triggered_message = ?, triggered_at = ?
+                        WHERE id = ?
+                        """,
+                        (msg, now, alert["id"]),
+                    )
                 )
                 triggered_count += 1
                 triggered_alerts.append(
@@ -305,6 +324,8 @@ def simulate_rate_change(bank_id: str, delta_bps: int, db_path: Path = DB_PATH) 
                         "message": msg,
                     }
                 )
+        if write_stmts:
+            _execute_batch(conn, write_stmts)
 
     _RATES_CACHE.clear()
     return {

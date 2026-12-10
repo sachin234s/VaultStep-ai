@@ -700,6 +700,7 @@
 
   function setLang(lang) {
     if (lang !== "en" && lang !== "hi" && lang !== "kn") return;
+    if (lang === getLang()) return;
     localStorage.setItem("vs_lang", lang);
     applyTranslations();
     window.dispatchEvent(new CustomEvent("vs:lang-changed", { detail: { lang } }));

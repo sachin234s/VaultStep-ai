@@ -232,6 +232,9 @@ class TursoConnection:
             if self._fk_pending:
                 reqs.append({"type": "execute", "stmt": {"sql": "PRAGMA foreign_keys=ON"}})
                 self._fk_pending = False
+            if self._in_tx:
+                # Commit prior scoped write transaction inside the same roundtrip before explicit BEGIN
+                reqs.append({"type": "execute", "stmt": {"sql": "COMMIT"}})
             reqs.append({"type": "execute", "stmt": {"sql": stripped}})
             self._post_pipeline(reqs)
             self._in_tx = True
@@ -265,6 +268,55 @@ class TursoConnection:
 
         results = self._post_pipeline(reqs)
         return self._parse_execute_result(results[-1])
+
+    def execute_batch(
+        self,
+        statements: list[tuple[str, tuple[Any, ...] | list[Any]]],
+        close: bool = False,
+    ) -> list[TursoCursor]:
+        """Run multiple SQL statements in one /v2/pipeline HTTP call, optionally closing stream."""
+        if not statements:
+            if close and not self._closed:
+                self.commit_and_close()
+            return []
+        reqs: list[dict[str, Any]] = []
+        if self._fk_pending:
+            reqs.append({"type": "execute", "stmt": {"sql": "PRAGMA foreign_keys=ON"}})
+            self._fk_pending = False
+
+        has_writes = any(
+            sql.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE", "CREATE", "ALTER", "DROP"))
+            for sql, _ in statements
+        )
+        opened_tx_here = False
+        if has_writes and not self._in_tx:
+            reqs.append({"type": "execute", "stmt": {"sql": "BEGIN"}})
+            self._in_tx = True
+            opened_tx_here = True
+
+        stmt_indices: list[int] = []
+        for sql, params in statements:
+            stmt: dict[str, Any] = {"sql": sql}
+            if params:
+                stmt["args"] = [encode_hrana_arg(p) for p in params]
+            stmt_indices.append(len(reqs))
+            reqs.append({"type": "execute", "stmt": stmt})
+
+        should_close = bool(close and (not self._in_tx or opened_tx_here))
+        if should_close:
+            if self._in_tx:
+                reqs.append({"type": "execute", "stmt": {"sql": "COMMIT"}})
+                self._in_tx = False
+            reqs.append({"type": "close"})
+
+        results = self._post_pipeline(reqs)
+        if should_close:
+            self._baton = None
+            self._closed = True
+        return [
+            self._parse_execute_result(results[idx]) if idx < len(results) else TursoCursor()
+            for idx in stmt_indices
+        ]
 
     def executescript(self, script: str) -> None:
         statements = [s.strip() for s in script.split(";") if s.strip()]

@@ -141,7 +141,21 @@ def parse_natural_language_goal(prompt: str) -> dict[str, Any]:
     elif mo_m:
         horizon_months = max(6, min(120, int(mo_m.group(1))))
 
-    wants_income = any(k in lower for k in ("monthly income", "constant income", "constant monthly", "pension", "regular income"))
+    wants_income = any(
+        k in lower
+        for k in (
+            "monthly income",
+            "constant income",
+            "constant monthly",
+            "steady income",
+            "steady monthly",
+            "regular income",
+            "fixed income",
+            "passive income",
+            "monthly payout",
+            "pension",
+        )
+    )
     income_match = re.search(
         r"(?:income|pension)\s*(?:of)?\s*(?:rs\.?|₹)?\s*([\d,.]+)\s*(k|thousand|l|lakh)?\s*(?:/mo|per month|monthly)?",
         lower,

@@ -83,9 +83,10 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=11" />
+  <link rel="stylesheet" href="/static/styles.css?v=12" />
 </head>
 <body data-page="{escape_html(path)}">
+  <div id="top-load-bar" class="top-load-bar{' is-active' if path in ('/', '/portfolio', '/rates', '/account') else ''}" role="progressbar" aria-label="Loading page content" aria-hidden="true"></div>
   <a class="skip-link" href="#main-content">Skip to main content</a>
   <header class="site-header">
     <div class="top-identity-bar">
@@ -179,8 +180,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
     </div>
   </div>
 
-  <script src="/static/i18n.js?v=10" defer></script>
-  <script src="/static/app.js?v=12" defer></script>
+  <script src="/static/i18n.js?v=11" defer></script>
+  <script src="/static/app.js?v=15" defer></script>
 </body>
 </html>"""
 
@@ -493,7 +494,7 @@ def render_home_page(csrf_token: str) -> str:
       <div class="card results-card">
         <div class="card-header">
           <h2 data-i18n="sec2_title">2. Your Personalized Strategy &amp; Execution Playbook</h2>
-          <span id="loading-pill" class="loading-pill hidden">Computing exact ₹ math...</span>
+          <span id="loading-pill" class="loading-pill hidden"><span class="spinner spinner-sm" aria-hidden="true"></span> Computing exact ₹ math...</span>
         </div>
 
         <div id="results-empty" class="empty-state">
@@ -509,7 +510,7 @@ def render_home_page(csrf_token: str) -> str:
     <section class="lower-grid">
       <div class="card">
         <h2 data-i18n="sec3_title">Your Adaptive Profile &amp; Recent Searches</h2>
-        <div id="learned-profile-box" class="info-box">Loading session preferences...</div>
+        <div id="learned-profile-box" class="info-box"><span class="loading-inline"><span class="spinner" aria-hidden="true"></span> Loading session preferences...</span></div>
         <h3 data-i18n="sec3_history">Saved Plans in This Session</h3>
         <ul id="session-history-list" class="history-list">
           <li class="muted">No saved requests yet in this session.</li>
@@ -600,7 +601,7 @@ def render_rates_page(csrf_token: str) -> str:
             </tr>
           </thead>
           <tbody>
-            <tr><td colspan="7" class="muted">Loading bank rate snapshots...</td></tr>
+            <tr><td colspan="7" class="muted"><span class="loading-inline"><span class="spinner" aria-hidden="true"></span> Loading bank rate snapshots...</span></td></tr>
           </tbody>
         </table>
       </div>
@@ -694,7 +695,7 @@ def render_portfolio_page(csrf_token: str) -> str:
         <div id="portfolio-summary-kpis" class="kpi-grid"></div>
         <div id="portfolio-dicgc-box"></div>
         <div id="portfolio-list" class="split-cards">
-          <p class="muted">Loading your deposits...</p>
+          <p class="muted loading-inline"><span class="spinner" aria-hidden="true"></span> Loading your deposits...</p>
         </div>
         <div id="portfolio-pager" class="pager-bar hidden"></div>
       </div>
@@ -711,7 +712,7 @@ def render_account_page(csrf_token: str) -> str:
     </section>
 
     <section id="account-status-card" class="card info-box">
-      Loading current session identity...
+      <span class="loading-inline"><span class="spinner" aria-hidden="true"></span> Loading current session identity...</span>
     </section>
 
     <section class="lower-grid">

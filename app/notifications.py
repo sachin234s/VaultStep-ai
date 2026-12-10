@@ -24,6 +24,7 @@ from app.config import (
     WHATSAPP_WEBHOOK_URL,
 )
 from app.db import (
+    filter_existing_notification_dedupes,
     get_user_by_id,
     has_notification_dedupe,
     list_user_notifications,
@@ -167,14 +168,33 @@ def sync_maturity_notifications_for_owner(
     owner_key: str,
     maturity_alerts: list[dict[str, Any]],
     db_path: Path = DB_PATH,
+    user: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Idempotently dispatch 5-day and 1-month maturity reminders for registered users."""
     if not owner_key.startswith("user:") or not maturity_alerts:
         return []
     uid = int(owner_key.split(":", 1)[1])
-    user = get_user_by_id(uid, db_path=db_path)
-    if not user:
+    resolved_user = user or get_user_by_id(uid, db_path=db_path)
+    if not resolved_user:
         return []
+
+    targets = expand_delivery_targets(
+        resolved_user.get("notify_channel", "IN_APP"),
+        resolved_user.get("email", ""),
+        resolved_user.get("phone", ""),
+    )
+    if not targets:
+        return []
+
+    candidate_keys = [
+        f"maturity:{int(alert['deposit_id'])}:{alert['stage']}:{channel}"
+        for alert in maturity_alerts
+        if str(alert.get("stage")) in ("URGENT_5_DAY", "NOTICE_1_MONTH")
+        for channel, _ in targets
+    ]
+    if not candidate_keys:
+        return []
+    existing_keys = filter_existing_notification_dedupes(owner_key, candidate_keys, db_path=db_path)
 
     sent: list[dict[str, Any]] = []
     for alert in maturity_alerts:
@@ -185,20 +205,40 @@ def sync_maturity_notifications_for_owner(
         window = "5-Day Urgent Maturity Alert" if stage == "URGENT_5_DAY" else "1-Month Advance Maturity Alert"
         subject = f"[{APP_NAME}] {window}: {alert['bank_name']} {alert['deposit_type']}"
         body = (
-            f"Hi {user['display_name']}, {alert['message']} "
+            f"Hi {resolved_user['display_name']}, {alert['message']} "
             f"(Maturity Date: {alert['maturity_date']}, {alert['days_to_maturity']} day(s) left). "
             "Open VaultStep /portfolio to review your AI reinvestment suggestion."
         )
-        sent.extend(
-            dispatch_user_notification(
-                user=user,
-                event_type=f"MATURITY_{'5_DAY' if stage == 'URGENT_5_DAY' else '1_MONTH'}",
+        event_type = f"MATURITY_{'5_DAY' if stage == 'URGENT_5_DAY' else '1_MONTH'}"
+        for channel, recipient in targets:
+            dedupe_key = f"maturity:{dep_id}:{stage}:{channel}"
+            if dedupe_key in existing_keys:
+                continue
+            status, note = dispatch_via_channel(channel, recipient, subject, body)
+            nid = log_notification_outbox(
+                owner_key=owner_key,
+                user_id=uid,
+                channel=channel,
+                recipient=recipient,
+                event_type=event_type,
                 subject=subject,
                 message_body=body,
-                dedupe_prefix=f"maturity:{dep_id}:{stage}",
+                delivery_status=status,
+                provider_note=note,
+                dedupe_key=dedupe_key,
                 db_path=db_path,
             )
-        )
+            if nid:
+                existing_keys.add(dedupe_key)
+                sent.append(
+                    {
+                        "id": nid,
+                        "channel": channel,
+                        "recipient": recipient,
+                        "event_type": event_type,
+                        "delivery_status": status,
+                    }
+                )
     return sent
 
 

@@ -24,6 +24,7 @@ from app.assets import (
 from app.config import ADMIN_INVITE_CODE, DB_PATH, IS_VERCEL, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS, STATIC_DIR, TRUST_PROXY
 from app.db import (
     add_user_deposit,
+    add_user_deposits_bulk,
     admin_delete_user,
     admin_list_users,
     admin_purge_dormant,
@@ -36,9 +37,12 @@ from app.db import (
     delete_user_deposit,
     detach_user_from_session,
     ensure_session,
+    get_admin_and_superadmin_counts,
     get_global_feedback_stats,
     get_preferences,
+    get_preferences_with_owner,
     get_rate_alerts,
+    get_session_bundle,
     get_session_feedback,
     get_session_history,
     get_session_public_stats,
@@ -116,6 +120,14 @@ from app.telemetry import (
 
 MAX_JSON_BODY_BYTES = 64 * 1024
 _LOG = get_logger("server")
+_DB_GET_PATHS = {
+    "/api/session",
+    "/api/portfolio",
+    "/api/notifications",
+    "/api/rates",
+    "/api/admin/users",
+    "/api/superadmin/dashboard",
+}
 
 
 class VaultStepHandler(BaseHTTPRequestHandler):
@@ -168,7 +180,14 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return default
         return max(lo, min(hi, val))
 
-    def _resolve_session(self) -> tuple[str, bool]:
+    def _ensure_db_ready(self) -> None:
+        cb = getattr(self.server, "ensure_db_ready", None)
+        if callable(cb):
+            cb(self.db_path)
+        elif getattr(self.server, "lazy_db_init", False):
+            init_db(self.db_path)
+
+    def _resolve_session(self, touch_db: bool = True) -> tuple[str, bool]:
         raw_cookie = self.headers.get("Cookie", "")
         jar = cookies.SimpleCookie()
         try:
@@ -181,7 +200,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         if sid is None:
             sid = str(uuid.uuid4())
             is_new = True
-        ensure_session(sid, self.db_path)
+        if touch_db:
+            ensure_session(sid, self.db_path)
         return sid, is_new
 
     def _send_common_headers(self, content_type: str, sid: str | None = None, is_new: bool = False) -> None:
@@ -397,8 +417,15 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 try:
                     if self._try_stateless_get(path):
                         return
+                    if path not in _DB_GET_PATHS:
+                        sid, is_new = self._resolve_session(touch_db=False)
+                        csrf = generate_csrf_token(sid)
+                        self._handle_get(parsed, path, sid, is_new, csrf)
+                        return
                     with connection_scope(self.db_path):
-                        sid, is_new = self._resolve_session()
+                        self._ensure_db_ready()
+                        touch = path not in ("/api/session", "/api/rates")
+                        sid, is_new = self._resolve_session(touch_db=touch)
                         csrf = generate_csrf_token(sid)
                         self._handle_get(parsed, path, sid, is_new, csrf)
                 except Exception:
@@ -493,67 +520,38 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             )
             return
         if path == "/api/session":
-            session_row = ensure_session(sid, self.db_path)
-            pub = get_session_public_stats(self.db_path)
-            if is_new:
-                empty_pg = {"page": 1, "page_size": 8, "total": 0, "total_pages": 1, "has_prev": False, "has_next": False}
-                empty_summary = {
-                    "total_deposits": 0,
-                    "total_estimated_maturity_inr": 0.0,
-                    "urgent_5_day_count": 0,
-                    "notice_1_month_count": 0,
-                }
-                self._send_json(
-                    200,
-                    {
-                        "csrf_token": csrf,
-                        "current_user": None,
-                        "has_admin": pub["has_admin"],
-                        "has_superadmin": pub["has_superadmin"],
-                        "consent_analytics": False,
-                        "preferences": {
-                            "preferred_bank_tiers": ["PSU", "PRIVATE", "SFB"],
-                            "liquidity_weight": 0.5,
-                            "safety_first": True,
-                            "split_rd_preference": True,
-                            "notes_summary": "Default balanced Indian saver profile",
-                        },
-                        "history": [],
-                        "alerts": [],
-                        "maturity_alerts": [],
-                        "portfolio_summary": empty_summary,
-                        "notifications": [],
-                        "notifications_pagination": empty_pg,
-                        "feedback_history": [],
-                        "global_feedback_stats": pub["global_feedback_stats"],
-                    },
-                    sid,
-                    is_new,
+            bundle = get_session_bundle(sid, self.db_path)
+            portfolio_info = enrich_portfolio(bundle["deposits"], db_path=self.db_path)
+            notifs = bundle["notifications"]
+            notif_pg = bundle["notifications_pagination"]
+            if bundle["current_user"] and portfolio_info["maturity_alerts"]:
+                dispatched = sync_maturity_notifications_for_owner(
+                    bundle["owner_key"],
+                    portfolio_info["maturity_alerts"],
+                    db_path=self.db_path,
+                    user=bundle["current_user"],
                 )
-                return
-            owner_key, current_user = resolve_owner_key(sid, self.db_path)
-            deposits = list_user_deposits(owner_key, self.db_path)
-            portfolio_info = enrich_portfolio(deposits, db_path=self.db_path)
-            if current_user and portfolio_info["maturity_alerts"]:
-                sync_maturity_notifications_for_owner(owner_key, portfolio_info["maturity_alerts"], db_path=self.db_path)
-            notifs, notif_pg = list_user_notifications_paginated(owner_key, page=1, page_size=8, db_path=self.db_path)
+                if dispatched:
+                    notifs, notif_pg = list_user_notifications_paginated(
+                        bundle["owner_key"], page=1, page_size=8, db_path=self.db_path
+                    )
             self._send_json(
                 200,
                 {
                     "csrf_token": csrf,
-                    "current_user": current_user,
-                    "has_admin": pub["has_admin"],
-                    "has_superadmin": pub["has_superadmin"],
-                    "consent_analytics": bool(session_row["consent_analytics"]),
-                    "preferences": get_preferences(sid, self.db_path),
-                    "history": get_session_history(sid, limit=8, db_path=self.db_path),
-                    "alerts": get_rate_alerts(sid, db_path=self.db_path),
+                    "current_user": bundle["current_user"],
+                    "has_admin": bundle["has_admin"],
+                    "has_superadmin": bundle["has_superadmin"],
+                    "consent_analytics": bundle["consent_analytics"],
+                    "preferences": bundle["preferences"],
+                    "history": bundle["history"],
+                    "alerts": bundle["alerts"],
                     "maturity_alerts": portfolio_info["maturity_alerts"],
                     "portfolio_summary": portfolio_info["summary"],
                     "notifications": notifs,
                     "notifications_pagination": notif_pg,
-                    "feedback_history": get_session_feedback(sid, limit=8, db_path=self.db_path),
-                    "global_feedback_stats": pub["global_feedback_stats"],
+                    "feedback_history": bundle["feedback_history"],
+                    "global_feedback_stats": bundle["global_feedback_stats"],
                 },
                 sid,
                 is_new,
@@ -565,10 +563,13 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             lang = qs.get("lang", ["en"])[0]
             page = self._parse_int_arg(qs, "page", 1, 1, 500)
             page_size = self._parse_int_arg(qs, "page_size", 6, 1, 50)
-            owner_key, _ = resolve_owner_key(sid, self.db_path)
+            owner_key, current_user = resolve_owner_key(sid, self.db_path)
             deposits = list_user_deposits(owner_key, self.db_path)
             enriched = enrich_portfolio(deposits, policy_stance=policy, lang=lang, db_path=self.db_path)
-            sync_maturity_notifications_for_owner(owner_key, enriched["maturity_alerts"], db_path=self.db_path)
+            if current_user and enriched["maturity_alerts"]:
+                sync_maturity_notifications_for_owner(
+                    owner_key, enriched["maturity_alerts"], db_path=self.db_path, user=current_user
+                )
             paged_deps, pg_meta = paginate_list(enriched["deposits"], page=page, page_size=page_size)
             enriched["deposits"] = paged_deps
             enriched["pagination"] = pg_meta
@@ -639,6 +640,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 is_new = False
                 try:
                     with connection_scope(self.db_path):
+                        self._ensure_db_ready()
                         sid, is_new = self._resolve_session()
                         self._handle_post(path, sid, is_new)
                 except Exception:
@@ -669,14 +671,15 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             except ValidationError as exc:
                 self._send_json(422, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
                 return
-            prefs = get_preferences(sid, self.db_path)
+            owner_key, prefs = get_preferences_with_owner(sid, self.db_path)
             strategy = plan_lump_sum_strategy(clean, prefs, db_path=self.db_path)
             strategy["narrative"] = generate_strategy_narrative(strategy, prefs)
             _, strategy_id = save_plan_interaction(
-                sid, "lump_sum", "", clean, clean["policy_stance"], strategy, db_path=self.db_path
+                sid, "lump_sum", "", clean, clean["policy_stance"], strategy, db_path=self.db_path, owner_key=owner_key
             )
             strategy["strategy_id"] = strategy_id
-            self._send_json(200, {"strategy": strategy, "preferences": prefs}, sid, is_new)
+            history_item = {"mode": "lump_sum", "prompt_text": "", "input_payload": clean, "policy_stance": clean["policy_stance"]}
+            self._send_json(200, {"strategy": strategy, "preferences": prefs, "history_item": history_item}, sid, is_new)
             return
 
         if path == "/api/plan/monthly-goals":
@@ -685,14 +688,15 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             except ValidationError as exc:
                 self._send_json(422, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
                 return
-            prefs = get_preferences(sid, self.db_path)
+            owner_key, prefs = get_preferences_with_owner(sid, self.db_path)
             strategy = plan_monthly_goals_strategy(clean, prefs, db_path=self.db_path)
             strategy["narrative"] = generate_strategy_narrative(strategy, prefs)
             _, strategy_id = save_plan_interaction(
-                sid, "monthly_goals", "", clean, clean["policy_stance"], strategy, db_path=self.db_path
+                sid, "monthly_goals", "", clean, clean["policy_stance"], strategy, db_path=self.db_path, owner_key=owner_key
             )
             strategy["strategy_id"] = strategy_id
-            self._send_json(200, {"strategy": strategy, "preferences": prefs}, sid, is_new)
+            history_item = {"mode": "monthly_goals", "prompt_text": "", "input_payload": clean, "policy_stance": clean["policy_stance"]}
+            self._send_json(200, {"strategy": strategy, "preferences": prefs, "history_item": history_item}, sid, is_new)
             return
 
         if path == "/api/plan/natural":
@@ -718,7 +722,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 parsed_goal["payload"]["selected_banks"] = data["selected_banks"]
             if data.get("lang") in ("en", "hi", "kn"):
                 parsed_goal["payload"]["lang"] = data["lang"]
-            prefs = get_preferences(sid, self.db_path)
+            owner_key, prefs = get_preferences_with_owner(sid, self.db_path)
             if parsed_goal["mode"] == "monthly_goals":
                 clean = validate_monthly_goals_payload(parsed_goal["payload"])
                 strategy = plan_monthly_goals_strategy(clean, prefs, db_path=self.db_path)
@@ -730,12 +734,13 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                     strategy, prefs, goal_context=parsed_goal["payload"].get("goal_context", "")
                 )
             _, strategy_id = save_plan_interaction(
-                sid, parsed_goal["mode"], prompt, clean, clean["policy_stance"], strategy, db_path=self.db_path
+                sid, parsed_goal["mode"], prompt, clean, clean["policy_stance"], strategy, db_path=self.db_path, owner_key=owner_key
             )
             strategy["strategy_id"] = strategy_id
+            history_item = {"mode": parsed_goal["mode"], "prompt_text": prompt, "input_payload": clean, "policy_stance": clean["policy_stance"]}
             self._send_json(
                 200,
-                {"parsed_mode": parsed_goal["mode"], "parsed_input": clean, "strategy": strategy, "preferences": prefs},
+                {"parsed_mode": parsed_goal["mode"], "parsed_input": clean, "strategy": strategy, "preferences": prefs, "history_item": history_item},
                 sid,
                 is_new,
             )
@@ -835,8 +840,9 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             if not ok_auth:
                 self._send_json(429, {"error": f"Too many auth attempts. Retry in {retry_after}s."}, sid, is_new)
                 return
-            bootstrap_open = count_admin_users(self.db_path) == 0
-            can_claim_super = count_superadmins(self.db_path) == 0
+            admin_cnt, super_cnt = get_admin_and_superadmin_counts(self.db_path)
+            bootstrap_open = admin_cnt == 0
+            can_claim_super = super_cnt == 0
             try:
                 clean = validate_register_payload(
                     data,
@@ -868,8 +874,12 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             new_sid = attach_user_to_session(sid, int(user["id"]), db_path=self.db_path)
             _LOG.info("User registered role=%s", user["role"], extra={"event": "auth.register", "status": 201})
             owner_key = f"user:{user['id']}"
-            portfolio_info = enrich_portfolio(list_user_deposits(owner_key, self.db_path), db_path=self.db_path)
-            sync_maturity_notifications_for_owner(owner_key, portfolio_info["maturity_alerts"], db_path=self.db_path)
+            user_deps = list_user_deposits(owner_key, self.db_path)
+            if user_deps:
+                portfolio_info = enrich_portfolio(user_deps, db_path=self.db_path)
+                sync_maturity_notifications_for_owner(
+                    owner_key, portfolio_info["maturity_alerts"], db_path=self.db_path, user=user
+                )
             self._send_json(201, {"user": user, "csrf_token": generate_csrf_token(new_sid)}, new_sid, True)
             return
 
@@ -918,7 +928,9 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 db_path=self.db_path,
             )
             portfolio_info = enrich_portfolio(list_user_deposits(owner_key, self.db_path), db_path=self.db_path)
-            sync_maturity_notifications_for_owner(owner_key, portfolio_info["maturity_alerts"], db_path=self.db_path)
+            sync_maturity_notifications_for_owner(
+                owner_key, portfolio_info["maturity_alerts"], db_path=self.db_path, user=updated_user
+            )
             items, pg_meta = list_user_notifications_paginated(owner_key, page=1, page_size=8, db_path=self.db_path)
             self._send_json(
                 200,
@@ -1058,8 +1070,11 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                     "notes": "Senior citizen DICGC-safe FD",
                 },
             ]
-            for item in samples:
-                add_user_deposit(owner_key, bank_map[item["bank_id"]], item, db_path=self.db_path)
+            add_user_deposits_bulk(
+                owner_key,
+                [(bank_map[item["bank_id"]], item) for item in samples],
+                db_path=self.db_path,
+            )
             enriched = enrich_portfolio(list_user_deposits(owner_key, self.db_path), db_path=self.db_path)
             dispatched = sync_maturity_notifications_for_owner(owner_key, enriched["maturity_alerts"], db_path=self.db_path)
             self._send_json(201, {"portfolio": enriched, "dispatched_notifications": dispatched}, sid, is_new)
