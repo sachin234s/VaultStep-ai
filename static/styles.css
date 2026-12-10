@@ -317,9 +317,11 @@ body {
 .btn-block { width: 100%; margin-top: 10px; }
 .btn-primary { background: var(--primary); color: #fff; }
 .btn-primary:hover { background: var(--primary-hover); }
-.btn-primary:disabled { opacity: 0.6; cursor: wait; }
-.btn-secondary { background: #e2e8f0; color: var(--ink); }
-.btn-secondary:hover { background: #cbd5e1; }
+.btn-accent { background: #0f172a; color: #fff; }
+.btn-accent:hover { background: #1e293b; }
+.btn-secondary { background: #ffffff; color: var(--ink); border-color: #64748b; }
+.btn-secondary:hover { background: #f1f5f9; border-color: #334155; }
+.btn:disabled, .btn-primary:disabled, .btn-accent:disabled, .btn-secondary:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn-link { background: none; border: none; color: var(--danger); cursor: pointer; font-size: 0.84rem; text-decoration: underline; }
 
 /* Layout Grids & Cards */

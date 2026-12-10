@@ -147,6 +147,7 @@ VaultStep runs identically on Vercel via the WSGI entrypoint [api/index.py](../a
 - **GitHub Repository Secrets (for `.github/workflows/ci-cd.yml`):**
   - `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` (when omitted, CI still runs tests, CSP checks, and WSGI smoke tests cleanly and skips the deploy step).
 - **Local vs Serverless Storage:** Locally (`127.0.0.1:8080`), VaultStep uses persistent `data/vaultstep.db`. On Vercel (`VERCEL=1`), set `VAULTSTEP_TURSO_URL` + `VAULTSTEP_TURSO_TOKEN` for durable cloud persistence (`GET /api/health` reports `"storage": "turso"`). Without Turso env vars on Vercel, `/tmp/vaultstep_data/vaultstep.db` is used cleanly for ephemeral preview demos.
+- **Stable Production Domain vs Preview URLs:** Vercel always assigns an immutable hash URL (`vault-step-<hash>-....vercel.app`) per deployment for rollback, while automatically updating your fixed Production alias (under **Vercel Dashboard -> Settings -> Domains**, e.g., `vault-step.vercel.app` or your custom domain) on every `vercel deploy --prod`. Bookmark/share the fixed Production domain rather than per-commit URLs, and optionally disable Vercel's built-in Git Ignored Build Step if using GitHub Actions `deploy-vercel` exclusively to avoid duplicate builds.
 
 ---
 

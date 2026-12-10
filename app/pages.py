@@ -790,7 +790,7 @@ def render_account_page(csrf_token: str) -> str:
             <span class="field-error" data-err="password"></span>
           </div>
           <div id="register-form-error" class="form-alert hidden" role="alert"></div>
-          <button type="submit" class="btn btn-secondary btn-block" data-i18n="acc_btn_create">Create Account &amp; Sign In</button>
+          <button type="submit" class="btn btn-accent btn-block" data-i18n="acc_btn_create">Create Account &amp; Sign In</button>
         </form>
       </div>
     </section>
