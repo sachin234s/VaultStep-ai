@@ -717,10 +717,28 @@
       regRoleSel.addEventListener("change", syncAdminRegistrationUI);
     }
 
-    document.getElementById("login-form").addEventListener("submit", async (e) => {
+    function renderAuthValidationErrors(form, errBox, err, fallbackMsg) {
+      form.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
+      const details = [];
+      if (err && err.fieldErrors) {
+        Object.entries(err.fieldErrors).forEach(([field, msg]) => {
+          const span = form.querySelector(`[data-err="${field}"]`);
+          if (span) span.textContent = msg;
+          if (msg) details.push(msg);
+        });
+      }
+      if (errBox) {
+        errBox.textContent = details.length ? details.join(" ") : (err && err.message) || fallbackMsg;
+        errBox.classList.remove("hidden");
+      }
+    }
+
+    const loginFormEl = document.getElementById("login-form");
+    loginFormEl.addEventListener("submit", async (e) => {
       e.preventDefault();
       const errBox = document.getElementById("login-form-error");
       errBox.classList.add("hidden");
+      loginFormEl.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
       try {
         const res = await apiFetch("/api/auth/login", {
           method: "POST",
@@ -732,15 +750,16 @@
         updateCsrfToken(res.csrf_token);
         await refreshAccountStatus();
       } catch (err) {
-        errBox.textContent = err.message || "Sign in failed.";
-        errBox.classList.remove("hidden");
+        renderAuthValidationErrors(loginFormEl, errBox, err, "Sign in failed.");
       }
     });
 
-    document.getElementById("register-form").addEventListener("submit", async (e) => {
+    const registerFormEl = document.getElementById("register-form");
+    registerFormEl.addEventListener("submit", async (e) => {
       e.preventDefault();
       const errBox = document.getElementById("register-form-error");
       errBox.classList.add("hidden");
+      registerFormEl.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
       try {
         const res = await apiFetch("/api/auth/register", {
           method: "POST",
@@ -758,8 +777,7 @@
         updateCsrfToken(res.csrf_token);
         await refreshAccountStatus();
       } catch (err) {
-        errBox.textContent = err.message || "Registration failed.";
-        errBox.classList.remove("hidden");
+        renderAuthValidationErrors(registerFormEl, errBox, err, "Registration failed.");
       }
     });
 

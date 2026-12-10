@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
@@ -408,9 +409,58 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertNotIn("\r\nX-Bypass: 1", smuggled)
         self.assertTrue(smuggled.startswith("GET /rates HTTP/1.1"))
 
+        # Chunked/omitted CONTENT_LENGTH POST through WSGI works cleanly (Vercel HTTP/2 fix)
+        from unittest.mock import patch
+
+        with patch("api.index.DB_PATH", self.db_path), patch("api.index._SERVER_SINGLETON", None), patch(
+            "api.index._DB_INIT_DONE", False
+        ):
+            ses_cap = {}
+            ses_hdrs_list = []
+
+            def ses_sr(st, hdrs):
+                ses_cap["status"] = st
+                ses_hdrs_list.extend(hdrs)
+
+            ses_bytes = b"".join(
+                wsgi_app(
+                    {
+                        "REQUEST_METHOD": "GET",
+                        "PATH_INFO": "/api/index.py",
+                        "QUERY_STRING": "__vs_route=/api/session",
+                        "HTTP_HOST": "app.vercel.app",
+                    },
+                    ses_sr,
+                )
+            )
+            ses_json = json.loads(ses_bytes.decode("utf-8"))
+            ses_cookie = next(v for k, v in ses_hdrs_list if k.lower() == "set-cookie").split(";", 1)[0]
+
+            chunked_payload = json.dumps(
+                {"username": "chunked_user1", "password": "ChunkedPass123", "role": "USER"}
+            ).encode("utf-8")
+            reg_cap = {}
+            reg_bytes = b"".join(
+                wsgi_app(
+                    {
+                        "REQUEST_METHOD": "POST",
+                        "PATH_INFO": "/api/index.py",
+                        "QUERY_STRING": "__vs_route=/api/auth/register",
+                        "HTTP_HOST": "app.vercel.app",
+                        "CONTENT_TYPE": "application/json",
+                        "CONTENT_LENGTH": "",
+                        "HTTP_COOKIE": ses_cookie,
+                        "HTTP_X_CSRF_TOKEN": ses_json["csrf_token"],
+                        "wsgi.input": io.BytesIO(chunked_payload),
+                    },
+                    lambda st, hdrs: reg_cap.update({"status": st}),
+                )
+            )
+            self.assertEqual(reg_cap["status"], "201 Created")
+            self.assertEqual(json.loads(reg_bytes.decode("utf-8"))["user"]["username"], "chunked_user1")
+
         # Strict PEP 3333 WSGI validation via wsgiref.validate (exact str headers/status)
         from wsgiref.validate import validator
-        import io
 
         validated = validator(wsgi_app)
         captured = {}

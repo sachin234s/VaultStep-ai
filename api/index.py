@@ -143,19 +143,25 @@ def _wsgi_to_raw_request(environ: dict[str, Any]) -> bytes:
 
     body = b""
     if method in ("POST", "PUT", "PATCH"):
-        try:
-            length = int(environ.get("CONTENT_LENGTH") or 0)
-        except (TypeError, ValueError):
-            length = 0
-        if length > 0:
-            stream = environ.get("wsgi.input")
-            body = stream.read(min(length, MAX_JSON_BODY_BYTES + 2048)) if stream is not None else b""
+        raw_cl = environ.get("CONTENT_LENGTH") or environ.get("HTTP_CONTENT_LENGTH") or ""
+        stream = environ.get("wsgi.input")
+        if stream is not None:
+            try:
+                length = int(raw_cl) if str(raw_cl).strip() else -1
+            except (TypeError, ValueError):
+                length = -1
+            if length > 0:
+                body = stream.read(min(length, MAX_JSON_BODY_BYTES + 2048))
+            elif length < 0:
+                # HTTP/2 / chunked WSGI adapters omit CONTENT_LENGTH; read bounded stream directly
+                body = stream.read(MAX_JSON_BODY_BYTES + 2048)
 
     lines = [f"{method} {target} HTTP/1.1"]
     host = _clean_http_token(environ.get("HTTP_HOST") or environ.get("SERVER_NAME") or "localhost")
     lines.append(f"Host: {host}")
-    if environ.get("CONTENT_TYPE"):
-        lines.append(f"Content-Type: {_clean_http_token(environ['CONTENT_TYPE'])}")
+    ctype = _clean_http_token(environ.get("CONTENT_TYPE") or environ.get("HTTP_CONTENT_TYPE"))
+    if ctype:
+        lines.append(f"Content-Type: {ctype}")
     if body:
         lines.append(f"Content-Length: {len(body)}")
     elif method == "POST":

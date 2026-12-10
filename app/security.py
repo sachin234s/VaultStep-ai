@@ -126,6 +126,8 @@ class ValidationError(ValueError):
     """Structured validation error carrying per-field messages."""
 
     def __init__(self, field_errors: dict[str, str], message: str = "Invalid input provided."):
+        if message == "Invalid input provided." and field_errors:
+            message = " ".join(str(v) for v in field_errors.values())
         super().__init__(message)
         self.field_errors = field_errors
         self.message = message
