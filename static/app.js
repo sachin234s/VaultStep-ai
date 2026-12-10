@@ -398,6 +398,7 @@
     const adminCodeBox = document.getElementById("reg_admin_code_box");
     const bootstrapHint = document.getElementById("reg_bootstrap_hint");
     let hasAdmin = false;
+    let hasSuperAdmin = false;
     let activeActorRole = null;
     let currOutboxPage = 1;
     let currSuperUsersPage = 1;
@@ -506,16 +507,16 @@
       if (!regRoleSel) return;
       const superOpt = regRoleSel.querySelector('option[value="SUPERADMIN"]');
       if (superOpt) {
-        superOpt.disabled = hasAdmin;
-        superOpt.textContent = hasAdmin
-          ? "Super Admin (SUPERADMIN — Already Bootstrapped)"
+        superOpt.disabled = hasSuperAdmin;
+        superOpt.textContent = hasSuperAdmin
+          ? "Super Admin (SUPERADMIN — Already Active; Sign In Left)"
           : "Super Admin (SUPERADMIN — First-User Owner Setup)";
-        if (hasAdmin && regRoleSel.value === "SUPERADMIN") {
+        if (hasSuperAdmin && regRoleSel.value === "SUPERADMIN") {
           regRoleSel.value = "USER";
         }
       }
       const roleVal = regRoleSel.value;
-      const needInvite = roleVal === "ADMIN" && hasAdmin;
+      const needInvite = (roleVal === "ADMIN" || (roleVal === "SUPERADMIN" && !hasSuperAdmin)) && hasAdmin;
       if (adminCodeBox) {
         adminCodeBox.classList.toggle("hidden", !needInvite);
       }
@@ -645,6 +646,7 @@
       const sess = await apiFetch("/api/session", { method: "GET" });
       applyGlobalUserBar(sess);
       hasAdmin = Boolean(sess.has_admin);
+      hasSuperAdmin = Boolean(sess.has_superadmin);
       activeActorRole = sess.current_user ? sess.current_user.role : null;
       syncAdminRegistrationUI();
       if (sess.current_user) {
@@ -707,7 +709,7 @@
             });
           }
         } else {
-          accountCard.innerHTML = `<strong>Guest Session Active</strong><div class="muted">You can plan and track deposits anonymously, or sign in / create an account below to persist deposits across sessions or unlock Senior / Admin roles.</div>`;
+          accountCard.innerHTML = `<strong>Guest Session Active</strong><div class="muted">An Admin / SuperAdmin account already exists on this server. Please <strong>Sign In on the left</strong> with your existing SuperAdmin credentials, or create a <code>USER</code> / <code>SENIOR</code> account on the right.</div>`;
         }
         if (adminPanel) adminPanel.classList.add("hidden");
       }

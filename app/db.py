@@ -618,10 +618,18 @@ def create_user_with_bootstrap(
                 "SELECT COUNT(*) AS c FROM users WHERE role IN ('ADMIN', 'SUPERADMIN')"
             ).fetchone()["c"]
         )
+        super_count = int(
+            conn.execute(
+                "SELECT COUNT(*) AS c FROM users WHERE role = 'SUPERADMIN'"
+            ).fetchone()["c"]
+        )
         if admin_count > 0:
             if role == "SUPERADMIN":
-                return None, "SuperAdmin bootstrap is already complete; ask a SuperAdmin to promote your account."
-            if role == "ADMIN" and not invite_ok:
+                if super_count > 0:
+                    return None, "A SuperAdmin already exists; please sign in or ask your SuperAdmin to promote you."
+                if not invite_ok:
+                    return None, "Enter a valid Admin Invite Code to claim the first SuperAdmin role."
+            elif role == "ADMIN" and not invite_ok:
                 return None, "An Admin already exists; a valid Admin Invite Code is required."
         cur = conn.execute(
             """

@@ -463,7 +463,11 @@ def validate_notification_settings_payload(data: dict[str, Any]) -> dict[str, st
     return {"email": email, "phone": phone, "notify_channel": notify_channel}
 
 
-def validate_register_payload(data: dict[str, Any], allow_admin_bootstrap: bool = False) -> dict[str, Any]:
+def validate_register_payload(
+    data: dict[str, Any],
+    allow_admin_bootstrap: bool = False,
+    allow_superadmin_with_invite: bool = False,
+) -> dict[str, Any]:
     errors: dict[str, str] = {}
     username = sanitize_text(data.get("username", ""), max_len=32).lower()
     if not re.match(r"^[a-z0-9_.-]{3,32}$", username):
@@ -484,8 +488,17 @@ def validate_register_payload(data: dict[str, Any], allow_admin_bootstrap: bool 
     if role not in VALID_ROLES:
         errors["role"] = f"Role must be one of {VALID_ROLES}."
     invite_ok = is_valid_admin_invite(data.get("admin_invite_code", ""))
-    if role == "SUPERADMIN" and not allow_admin_bootstrap:
-        errors["role"] = "SuperAdmin can only be bootstrapped when no Admin exists yet, or promoted by a SuperAdmin."
+    if role == "SUPERADMIN":
+        if allow_admin_bootstrap:
+            pass
+        elif allow_superadmin_with_invite:
+            if not invite_ok:
+                errors["admin_invite_code"] = "Enter your Admin Invite Code to claim the initial SuperAdmin role."
+        else:
+            errors["role"] = (
+                "A SuperAdmin already exists on this instance. Please Sign In on the left, "
+                "or register as USER/SENIOR and ask your SuperAdmin to promote you."
+            )
     elif role == "ADMIN" and not allow_admin_bootstrap and not invite_ok:
         errors["admin_invite_code"] = (
             "Valid Admin Invite Code is required once an Admin already exists. "

@@ -502,6 +502,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                     "csrf_token": csrf,
                     "current_user": current_user,
                     "has_admin": count_admin_users(self.db_path) > 0,
+                    "has_superadmin": count_superadmins(self.db_path) > 0,
                     "consent_analytics": bool(session_row["consent_analytics"]),
                     "preferences": get_preferences(sid, self.db_path),
                     "history": get_session_history(sid, limit=8, db_path=self.db_path),
@@ -791,8 +792,13 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 self._send_json(429, {"error": f"Too many auth attempts. Retry in {retry_after}s."}, sid, is_new)
                 return
             bootstrap_open = count_admin_users(self.db_path) == 0
+            can_claim_super = count_superadmins(self.db_path) == 0
             try:
-                clean = validate_register_payload(data, allow_admin_bootstrap=bootstrap_open)
+                clean = validate_register_payload(
+                    data,
+                    allow_admin_bootstrap=bootstrap_open,
+                    allow_superadmin_with_invite=can_claim_super,
+                )
             except ValidationError as exc:
                 self._send_json(422, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
                 return

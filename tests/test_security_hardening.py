@@ -223,6 +223,31 @@ class TestSecurityHardening(unittest.TestCase):
         )
         self.assertEqual(st_sole, 422)
 
+        # Registering a second SUPERADMIN even WITH invite code must remain blocked (422)
+        _, _, sup_out_raw = self._req("POST", "/api/auth/logout", {}, csrf=sup_csrf)
+        out_csrf = json.loads(sup_out_raw.decode("utf-8"))["csrf_token"]
+        st_dup_sup, _, _ = self._req(
+            "POST",
+            "/api/auth/register",
+            {
+                "username": "second_super",
+                "password": "SuperSecure123",
+                "role": "SUPERADMIN",
+                "admin_invite_code": ADMIN_INVITE_CODE,
+            },
+            csrf=out_csrf,
+        )
+        self.assertEqual(st_dup_sup, 422)
+
+        # Log back in as sec_super to continue test cleanly
+        _, _, relogin_raw = self._req(
+            "POST",
+            "/api/auth/login",
+            {"username": "sec_super", "password": "SuperSecure123"},
+            csrf=out_csrf,
+        )
+        sup_csrf = json.loads(relogin_raw.decode("utf-8"))["csrf_token"]
+
         # Sign out and register a regular saver with Email + Mobile
         _, _, out_raw = self._req("POST", "/api/auth/logout", {}, csrf=sup_csrf)
         g_csrf = json.loads(out_raw.decode("utf-8"))["csrf_token"]
