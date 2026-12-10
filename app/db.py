@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import json
 import os
 import sqlite3
@@ -13,6 +14,10 @@ from typing import Any, Iterator
 
 from app.config import DB_PATH, TURSO_TOKEN, TURSO_URL
 from app.turso_client import TursoConnection
+
+_SCOPED_TURSO_VAR: contextvars.ContextVar[tuple[str, TursoConnection] | None] = contextvars.ContextVar(
+    "vaultstep_scoped_turso", default=None
+)
 
 
 def utc_now_iso() -> str:
@@ -27,11 +32,43 @@ def is_turso_active(db_path: Path = DB_PATH) -> bool:
 
 
 @contextmanager
+def connection_scope(db_path: Path = DB_PATH) -> Iterator[None]:
+    """Share one Turso pipeline connection/baton across all DB calls within an HTTP request."""
+    if not is_turso_active(db_path) or _SCOPED_TURSO_VAR.get() is not None:
+        yield
+        return
+    url = os.environ.get("VAULTSTEP_TURSO_URL", "").strip() or TURSO_URL
+    token = os.environ.get("VAULTSTEP_TURSO_TOKEN", "").strip() or TURSO_TOKEN
+    conn = TursoConnection(url, token)
+    conn.execute("PRAGMA foreign_keys=ON;")
+    tok = _SCOPED_TURSO_VAR.set((str(db_path), conn))
+    try:
+        yield
+        conn.commit_and_close()
+    except Exception:
+        conn.rollback()
+        conn.close()
+        raise
+    finally:
+        _SCOPED_TURSO_VAR.reset(tok)
+
+
+@contextmanager
 def get_connection(db_path: Path = DB_PATH) -> Iterator[Any]:
     if is_turso_active(db_path):
+        scoped = _SCOPED_TURSO_VAR.get()
+        if scoped is not None and scoped[0] == str(db_path):
+            conn = scoped[1]
+            try:
+                yield conn
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            return
         url = os.environ.get("VAULTSTEP_TURSO_URL", "").strip() or TURSO_URL
         token = os.environ.get("VAULTSTEP_TURSO_TOKEN", "").strip() or TURSO_TOKEN
-        conn: Any = TursoConnection(url, token)
+        conn = TursoConnection(url, token)
         try:
             conn.execute("PRAGMA foreign_keys=ON;")
             yield conn
@@ -596,6 +633,31 @@ def count_admin_users(db_path: Path = DB_PATH) -> int:
             "SELECT COUNT(*) AS c FROM users WHERE role IN ('ADMIN', 'SUPERADMIN')"
         ).fetchone()
         return int(row["c"]) if row else 0
+
+
+def get_session_public_stats(db_path: Path = DB_PATH) -> dict[str, Any]:
+    """Fetch admin existence flags and feedback summary in a single SQL query."""
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT
+                (SELECT COUNT(*) FROM users WHERE role IN ('ADMIN', 'SUPERADMIN')) AS admin_cnt,
+                (SELECT COUNT(*) FROM users WHERE role = 'SUPERADMIN') AS super_cnt,
+                (SELECT COUNT(*) FROM user_feedback) AS total_fb,
+                (SELECT COALESCE(SUM(CASE WHEN rating = 'helpful' THEN 1 ELSE 0 END), 0) FROM user_feedback) AS helpful_fb
+            """
+        ).fetchone()
+        total = int(row["total_fb"] or 0) if row else 0
+        helpful = int(row["helpful_fb"] or 0) if row else 0
+        return {
+            "has_admin": bool(row and int(row["admin_cnt"] or 0) > 0),
+            "has_superadmin": bool(row and int(row["super_cnt"] or 0) > 0),
+            "global_feedback_stats": {
+                "total_feedback": total,
+                "helpful_count": helpful,
+                "helpful_pct": round((helpful / total) * 100.0, 1) if total else 0.0,
+            },
+        }
 
 
 def create_user_with_bootstrap(

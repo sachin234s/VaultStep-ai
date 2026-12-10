@@ -1352,6 +1352,12 @@
     nlPrompt.addEventListener("input", () => {
       nlCharCount.textContent = `${nlPrompt.value.length} / 350 chars`;
     });
+    nlPrompt.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        runNaturalPrompt(nlPrompt.value);
+      }
+    });
   }
 
   function syncFormFromParsed(mode, input) {
@@ -1392,7 +1398,7 @@
       switchMode(res.parsed_mode);
       syncFormFromParsed(res.parsed_mode, res.parsed_input);
       renderStrategy(res.strategy);
-      await refreshSessionState();
+      await refreshSessionState().catch(() => {});
       trackEvent("plan_natural_language", { mode: res.parsed_mode });
     } catch (err) {
       nlError.textContent = err.message || "Enter a valid prompt.";

@@ -12,9 +12,11 @@ from unittest.mock import patch
 
 from app.config import DB_PATH
 from app.db import (
+    connection_scope,
     count_admin_users,
     create_user_with_bootstrap,
     get_connection,
+    get_session_public_stats,
     init_db,
     is_turso_active,
 )
@@ -134,8 +136,18 @@ class TestTursoAdapter(unittest.TestCase):
                 self.assertLessEqual(cold_start_http_calls, 8)
                 rates = get_all_rates(db_path=DB_PATH)
                 self.assertEqual(len(rates), 72)
-                # Warm cache skips redundant seed_rates check
+                # Warm cache skips redundant seed_rates & rate_snapshots queries
+                rates2 = get_all_rates(tier="PSU", db_path=DB_PATH)
+                self.assertGreater(len(rates2), 0)
                 self.assertEqual(len(sim.calls), cold_start_http_calls + 2)
+
+                # Verify connection_scope reuses one Turso baton across reads & transactional writes
+                before_scope = len(sim.calls)
+                with connection_scope(DB_PATH):
+                    stats = get_session_public_stats(DB_PATH)
+                    self.assertFalse(stats["has_admin"])
+                    self.assertEqual(count_admin_users(db_path=DB_PATH), 0)
+                self.assertLessEqual(len(sim.calls) - before_scope, 3)
 
                 self.assertEqual(count_admin_users(db_path=DB_PATH), 0)
                 u1, err = create_user_with_bootstrap(

@@ -29,6 +29,7 @@ from app.db import (
     admin_purge_dormant,
     admin_update_user_role,
     attach_user_to_session,
+    connection_scope,
     count_admin_users,
     count_superadmins,
     create_user_with_bootstrap,
@@ -40,6 +41,7 @@ from app.db import (
     get_rate_alerts,
     get_session_feedback,
     get_session_history,
+    get_session_public_stats,
     get_user_by_id,
     get_user_by_username,
     init_db,
@@ -395,9 +397,10 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 try:
                     if self._try_stateless_get(path):
                         return
-                    sid, is_new = self._resolve_session()
-                    csrf = generate_csrf_token(sid)
-                    self._handle_get(parsed, path, sid, is_new, csrf)
+                    with connection_scope(self.db_path):
+                        sid, is_new = self._resolve_session()
+                        csrf = generate_csrf_token(sid)
+                        self._handle_get(parsed, path, sid, is_new, csrf)
                 except Exception:
                     self._last_status = 500
                     _LOG.exception("Unhandled error on GET %s", path, extra={"method": "GET", "path": path, "status": 500, "event": "http.error"})
@@ -491,18 +494,56 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/session":
             session_row = ensure_session(sid, self.db_path)
+            pub = get_session_public_stats(self.db_path)
+            if is_new:
+                empty_pg = {"page": 1, "page_size": 8, "total": 0, "total_pages": 1, "has_prev": False, "has_next": False}
+                empty_summary = {
+                    "total_deposits": 0,
+                    "total_estimated_maturity_inr": 0.0,
+                    "urgent_5_day_count": 0,
+                    "notice_1_month_count": 0,
+                }
+                self._send_json(
+                    200,
+                    {
+                        "csrf_token": csrf,
+                        "current_user": None,
+                        "has_admin": pub["has_admin"],
+                        "has_superadmin": pub["has_superadmin"],
+                        "consent_analytics": False,
+                        "preferences": {
+                            "preferred_bank_tiers": ["PSU", "PRIVATE", "SFB"],
+                            "liquidity_weight": 0.5,
+                            "safety_first": True,
+                            "split_rd_preference": True,
+                            "notes_summary": "Default balanced Indian saver profile",
+                        },
+                        "history": [],
+                        "alerts": [],
+                        "maturity_alerts": [],
+                        "portfolio_summary": empty_summary,
+                        "notifications": [],
+                        "notifications_pagination": empty_pg,
+                        "feedback_history": [],
+                        "global_feedback_stats": pub["global_feedback_stats"],
+                    },
+                    sid,
+                    is_new,
+                )
+                return
             owner_key, current_user = resolve_owner_key(sid, self.db_path)
             deposits = list_user_deposits(owner_key, self.db_path)
             portfolio_info = enrich_portfolio(deposits, db_path=self.db_path)
-            sync_maturity_notifications_for_owner(owner_key, portfolio_info["maturity_alerts"], db_path=self.db_path)
+            if current_user and portfolio_info["maturity_alerts"]:
+                sync_maturity_notifications_for_owner(owner_key, portfolio_info["maturity_alerts"], db_path=self.db_path)
             notifs, notif_pg = list_user_notifications_paginated(owner_key, page=1, page_size=8, db_path=self.db_path)
             self._send_json(
                 200,
                 {
                     "csrf_token": csrf,
                     "current_user": current_user,
-                    "has_admin": count_admin_users(self.db_path) > 0,
-                    "has_superadmin": count_superadmins(self.db_path) > 0,
+                    "has_admin": pub["has_admin"],
+                    "has_superadmin": pub["has_superadmin"],
                     "consent_analytics": bool(session_row["consent_analytics"]),
                     "preferences": get_preferences(sid, self.db_path),
                     "history": get_session_history(sid, limit=8, db_path=self.db_path),
@@ -512,7 +553,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                     "notifications": notifs,
                     "notifications_pagination": notif_pg,
                     "feedback_history": get_session_feedback(sid, limit=8, db_path=self.db_path),
-                    "global_feedback_stats": get_global_feedback_stats(self.db_path),
+                    "global_feedback_stats": pub["global_feedback_stats"],
                 },
                 sid,
                 is_new,
@@ -594,9 +635,12 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         self._last_status = 200
         with quiet_logs(getattr(self.server, "quiet", False)):
             with start_span("http.request", {"method": "POST", "path": path}, trace_id=trace_id, parent_span_id=parent_span_id):
-                sid, is_new = self._resolve_session()
+                sid: str | None = None
+                is_new = False
                 try:
-                    self._handle_post(path, sid, is_new)
+                    with connection_scope(self.db_path):
+                        sid, is_new = self._resolve_session()
+                        self._handle_post(path, sid, is_new)
                 except Exception:
                     self._last_status = 500
                     _LOG.exception("Unhandled error on POST %s", path, extra={"method": "POST", "path": path, "status": 500, "event": "http.error"})

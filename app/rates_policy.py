@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,8 @@ from app.config import DB_PATH, DICGC_INSURANCE_CAP_INR, TDS_THRESHOLD_REGULAR_I
 from app.db import get_connection, is_turso_active, utc_now_iso
 
 _SEEDED_TARGETS: set[tuple[str, bool, str]] = set()
+_RATES_CACHE: dict[tuple[str, bool, str], tuple[float, list[dict[str, Any]]]] = {}
+_RATES_CACHE_TTL_SEC = 60.0
 
 SUPPORTED_BANKS: tuple[dict[str, str], ...] = (
     {"bank_id": "sbi", "bank_name": "State Bank of India (SBI)", "short_name": "SBI", "tier": "PSU"},
@@ -175,18 +178,25 @@ def seed_rates_if_empty(db_path: Path = DB_PATH) -> None:
 
 
 def get_all_rates(tier: str | None = None, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
-    seed_rates_if_empty(db_path)
-    with get_connection(db_path) as conn:
-        if tier and tier in ("PSU", "PRIVATE", "SFB"):
-            rows = conn.execute(
-                "SELECT * FROM rate_snapshots WHERE tier = ? ORDER BY tenure_months ASC, fd_rate DESC",
-                (tier,),
-            ).fetchall()
-        else:
+    use_turso = is_turso_active(db_path)
+    turso_url = (os.environ.get("VAULTSTEP_TURSO_URL", "").strip() or TURSO_URL) if use_turso else ""
+    cache_key = (str(db_path), use_turso, turso_url)
+    now_ts = time.monotonic()
+    cached = _RATES_CACHE.get(cache_key)
+    if cached and (now_ts - cached[0]) < _RATES_CACHE_TTL_SEC and (use_turso or db_path.exists()):
+        all_rows = [dict(r) for r in cached[1]]
+    else:
+        seed_rates_if_empty(db_path)
+        with get_connection(db_path) as conn:
             rows = conn.execute(
                 "SELECT * FROM rate_snapshots ORDER BY tenure_months ASC, fd_rate DESC"
             ).fetchall()
-        return [dict(r) for r in rows]
+            all_rows = [dict(r) for r in rows]
+        _RATES_CACHE[cache_key] = (now_ts, [dict(r) for r in all_rows])
+
+    if tier and tier in ("PSU", "PRIVATE", "SFB"):
+        return [r for r in all_rows if r.get("tier") == tier]
+    return all_rows
 
 
 def get_best_rate_for_tenure(
@@ -296,6 +306,7 @@ def simulate_rate_change(bank_id: str, delta_bps: int, db_path: Path = DB_PATH) 
                     }
                 )
 
+    _RATES_CACHE.clear()
     return {
         "bank_id": bank_id,
         "bank_name": bank_name,

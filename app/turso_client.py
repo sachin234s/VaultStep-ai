@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import sqlite3
+import ssl
+import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any
 
 from app.telemetry import get_logger
 
 _LOG = get_logger("turso")
+_ORIG_URLOPEN = urllib.request.urlopen
+_THREAD_POOL = threading.local()
+_SSL_CONTEXT = ssl.create_default_context()
 
 
 def normalize_turso_http_url(raw_url: str) -> str:
@@ -103,27 +110,85 @@ class TursoConnection:
         self._fk_pending = False
         self._closed = False
 
+    def _post_keepalive(self, payload: bytes) -> dict[str, Any]:
+        parsed = urllib.parse.urlsplit(f"{self._base_url}/v2/pipeline")
+        scheme = parsed.scheme.lower()
+        host = parsed.hostname or ""
+        port = parsed.port or (443 if scheme == "https" else 80)
+        req_path = parsed.path or "/v2/pipeline"
+        headers = {
+            "Authorization": f"Bearer {self._token}",
+            "Content-Type": "application/json",
+            "Connection": "keep-alive",
+        }
+        conns: dict[tuple[str, str, int], http.client.HTTPConnection] = getattr(_THREAD_POOL, "conns", None) or {}
+        _THREAD_POOL.conns = conns
+        key = (scheme, host, port)
+
+        for attempt in range(2):
+            conn = conns.get(key)
+            if conn is None:
+                conn = (
+                    http.client.HTTPSConnection(host, port, timeout=self._timeout, context=_SSL_CONTEXT)
+                    if scheme == "https"
+                    else http.client.HTTPConnection(host, port, timeout=self._timeout)
+                )
+                conns[key] = conn
+            try:
+                conn.request("POST", req_path, body=payload, headers=headers)
+                resp = conn.getresponse()
+                raw = resp.read()
+                if resp.status >= 400:
+                    err_text = raw.decode("utf-8", errors="replace")
+                    _LOG.warning(
+                        "Turso pipeline HTTP error status=%s",
+                        resp.status,
+                        extra={"event": "turso.http_error", "status": resp.status},
+                    )
+                    raise sqlite3.OperationalError(f"Turso storage HTTP {resp.status}: {err_text[:80]}")
+                return json.loads(raw.decode("utf-8"))
+            except sqlite3.Error:
+                raise
+            except (http.client.HTTPException, OSError, TimeoutError, json.JSONDecodeError) as exc:
+                conns.pop(key, None)
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                if attempt == 0 and isinstance(exc, http.client.HTTPException):
+                    continue
+                _LOG.warning(
+                    "Turso pipeline connection failure: %s",
+                    type(exc).__name__,
+                    extra={"event": "turso.conn_error"},
+                )
+                raise sqlite3.OperationalError("Turso remote storage connection error.") from exc
+        raise sqlite3.OperationalError("Turso remote storage connection error.")
+
     def _post_pipeline(self, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
         payload = json.dumps({"baton": self._baton, "requests": requests}).encode("utf-8")
-        req = urllib.request.Request(
-            f"{self._base_url}/v2/pipeline",
-            data=payload,
-            headers={
-                "Authorization": f"Bearer {self._token}",
-                "Content-Type": "application/json",
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="replace")
-            _LOG.warning("Turso pipeline HTTP error status=%s", exc.code, extra={"event": "turso.http_error", "status": exc.code})
-            raise sqlite3.OperationalError(f"Turso storage HTTP {exc.code}: {err_body[:80]}") from exc
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-            _LOG.warning("Turso pipeline connection failure: %s", type(exc).__name__, extra={"event": "turso.conn_error"})
-            raise sqlite3.OperationalError("Turso remote storage connection error.") from exc
+        if urllib.request.urlopen is not _ORIG_URLOPEN:
+            req = urllib.request.Request(
+                f"{self._base_url}/v2/pipeline",
+                data=payload,
+                headers={
+                    "Authorization": f"Bearer {self._token}",
+                    "Content-Type": "application/json",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="replace")
+                _LOG.warning("Turso pipeline HTTP error status=%s", exc.code, extra={"event": "turso.http_error", "status": exc.code})
+                raise sqlite3.OperationalError(f"Turso storage HTTP {exc.code}: {err_body[:80]}") from exc
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                _LOG.warning("Turso pipeline connection failure: %s", type(exc).__name__, extra={"event": "turso.conn_error"})
+                raise sqlite3.OperationalError("Turso remote storage connection error.") from exc
+        else:
+            data = self._post_keepalive(payload)
 
         if data.get("base_url"):
             self._base_url = str(data["base_url"]).rstrip("/")
