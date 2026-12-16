@@ -18,7 +18,7 @@ if str(ROOT_DIR) not in sys.path:
 from app.config import DB_PATH  # noqa: E402
 from app.db import init_db, is_turso_active  # noqa: E402
 from app.security import SlidingWindowRateLimiter  # noqa: E402
-from app.server import MAX_JSON_BODY_BYTES, VaultStepHandler  # noqa: E402
+from app.server import MAX_EQUITY_BODY_BYTES, MAX_JSON_BODY_BYTES, VaultStepHandler  # noqa: E402
 from app.telemetry import configure_logging, get_logger, otel_status  # noqa: E402
 
 _INIT_LOCK = threading.Lock()
@@ -147,6 +147,7 @@ def _wsgi_to_raw_request(environ: dict[str, Any]) -> bytes:
     target = f"{path}?{query}" if query else path
 
     body = b""
+    max_body = MAX_EQUITY_BODY_BYTES if path == "/api/equity/upload" else MAX_JSON_BODY_BYTES
     if method in ("POST", "PUT", "PATCH"):
         raw_cl = environ.get("CONTENT_LENGTH") or environ.get("HTTP_CONTENT_LENGTH") or ""
         stream = environ.get("wsgi.input")
@@ -156,10 +157,10 @@ def _wsgi_to_raw_request(environ: dict[str, Any]) -> bytes:
             except (TypeError, ValueError):
                 length = -1
             if length > 0:
-                body = stream.read(min(length, MAX_JSON_BODY_BYTES + 2048))
+                body = stream.read(min(length, max_body + 2048))
             elif length < 0:
                 # HTTP/2 / chunked WSGI adapters omit CONTENT_LENGTH; read bounded stream directly
-                body = stream.read(MAX_JSON_BODY_BYTES + 2048)
+                body = stream.read(max_body + 2048)
 
     lines = [f"{method} {target} HTTP/1.1"]
     host = _clean_http_token(environ.get("HTTP_HOST") or environ.get("SERVER_NAME") or "localhost")

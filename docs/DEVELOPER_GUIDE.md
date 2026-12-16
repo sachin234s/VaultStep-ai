@@ -33,6 +33,8 @@ python3 -m compileall -q app main.py tests
 | `VAULTSTEP_SMTP_HOST` | *(unset -> POC outbox)* | Optional SMTP server host for live email notifications (`_PORT`, `_USER`, `_PASS`, `_FROM`) |
 | `VAULTSTEP_WHATSAPP_WEBHOOK_URL` | *(unset -> POC outbox)* | Optional WhatsApp webhook URL for live WhatsApp delivery (`VAULTSTEP_WHATSAPP_TOKEN` optional Bearer token) |
 | `VAULTSTEP_SMS_WEBHOOK_URL` | *(unset -> POC outbox)* | Optional SMS webhook URL for live SMS delivery (`VAULTSTEP_SMS_TOKEN` optional Bearer token) |
+| `VAULTSTEP_GEMINI_API_KEY` | *(unset -> offline agents)* | Optional Gemini API key (`GEMINI_API_KEY` fallback) enabling `gemini-4-hydrogen` tool-calling & live `google_search` grounding |
+| `VAULTSTEP_GEMINI_MODEL` | `gemini-4-hydrogen` | Optional Gemini Interactions model override |
 
 ---
 
@@ -51,6 +53,7 @@ python3 -m compileall -q app main.py tests
 | [app/portfolio.py](../app/portfolio.py) | Existing deposit maturity countdown (`5D`/`1M`), per-holder DICGC check, reinvestment planner | Scoped to `owner_key` |
 | [app/notifications.py](../app/notifications.py) | Email SMTP, WhatsApp webhook, SMS webhook, and deduplicated POC outbox dispatcher | Deduplicated per `owner_key` + `dedupe_key` |
 | [app/ai_layer.py](../app/ai_layer.py) | NL prompt intent parser, rationale generator, per-session feedback preference learner | Never bypasses `security.py` validation |
+| [app/agent_engine.py](../app/agent_engine.py) | Zero-dep `.xlsx`/`.csv` parser, FD break-vs-hold, Equity-to-FD bridge & Gemini tool-calling copilot | Scrubs PAN/DP-ID/formulas; SEBI warning |
 | [app/i18n.py](../app/i18n.py) | Server-side EN/HI/KN walkthrough & expandable deposit execution steps | Mirrors `lang` param (`en`/`hi`/`kn`) |
 | [app/pages.py](../app/pages.py) | HTML5 shells, unique meta/OG tags, progressive-disclosure forms, custom 404 | Strict CSP (zero inline JS/CSS) |
 | [app/server.py](../app/server.py) | Routing, auth/RBAC middleware, CSRF & Content-Type enforcement, SEO & static assets | Rotates `session_id` on login/register |

@@ -103,6 +103,9 @@ Never lose interest to silent bank auto-renewals or idle 3% savings accounts:
    - **🔔 Urgent 5-Day Alert (`≤ 5 days` left):** High-priority alert across both `/` and `/portfolio` reminding you to turn off auto-renew before maturity.
    - **📅 1-Month Notice (`6–30 days` left):** Advance notice so you can compare rates ahead of time.
 4. **AI Reinvestment Playbook:** For every deposit, VaultStep compares your old interest rate against current slabs under your selected RBI policy outlook, shows how much extra ₹/year you can gain, and provides expandable step-by-step rollover instructions—plus a **per-holder, per-bank DICGC ₹5L check**.
+5. **Agentic Wealth Copilot & Equity XLS Bridge (`/` & `/portfolio`):**
+   - Ask the **Agentic Wealth Copilot** on `/` about FD break-vs-hold math (*"Should I break my ₹4L FD @ 6.5% to move to 8.2%?"*) or TDS/DICGC audits across your saved portfolio.
+   - On `/portfolio`, upload your broker `.xlsx`/`.csv`/`.xls` equity holdings (or click **Load Sample Equity Portfolio**) to view STCG vs LTCG tax-harvesting rooms (`₹1.25L` Section 112A exemption), sector/single-stock concentration alerts, disclosure watchpoints, and safe profit-to-FD sweep options (always paired with an explicit SEBI non-advisory educational warning).
 
 ---
 

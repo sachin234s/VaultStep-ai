@@ -706,3 +706,73 @@ input:focus, select:focus, textarea:focus { outline: 2px solid #10b981; border-c
     animation: none;
   }
 }
+
+/* Agentic Copilot & Equity-to-FD Wealth Bridge */
+.copilot-section {
+  margin-top: 22px;
+}
+.sebi-warning-box {
+  background: #fffbeb;
+  border: 1px solid #f59e0b;
+  color: #78350f;
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  margin-bottom: 14px;
+}
+.agent-trace-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+}
+.agent-step-pill {
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.copilot-answer-box {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+  margin-top: 12px;
+  white-space: pre-line;
+  font-size: 0.92rem;
+  line-height: 1.55;
+}
+.copilot-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+}
+.eq-upload-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr auto;
+  gap: 12px;
+  align-items: end;
+}
+.eq-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.citation-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 0.82rem;
+}
+.pnl-pos { color: #047857; font-weight: 700; }
+.pnl-neg { color: #b91c1c; font-weight: 700; }
+@media (max-width: 900px) {
+  .eq-upload-grid { grid-template-columns: 1fr; }
+}

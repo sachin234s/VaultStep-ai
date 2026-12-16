@@ -83,7 +83,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=12" />
+  <link rel="stylesheet" href="/static/styles.css?v=13" />
 </head>
 <body data-page="{escape_html(path)}">
   <div id="top-load-bar" class="top-load-bar{' is-active' if path in ('/', '/portfolio', '/rates', '/account') else ''}" role="progressbar" aria-label="Loading page content" aria-hidden="true"></div>
@@ -180,8 +180,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
     </div>
   </div>
 
-  <script src="/static/i18n.js?v=11" defer></script>
-  <script src="/static/app.js?v=15" defer></script>
+  <script src="/static/i18n.js?v=12" defer></script>
+  <script src="/static/app.js?v=16" defer></script>
 </body>
 </html>"""
 
@@ -546,6 +546,36 @@ def render_home_page(csrf_token: str) -> str:
         <div id="active-alerts-box" class="alerts-list"></div>
       </div>
     </section>
+
+    <!-- Multi-Agent Financial Copilot -->
+    <section id="copilot-card" class="card copilot-section">
+      <div class="card-header">
+        <div>
+          <h2 data-i18n="copilot_h">Agentic Wealth Copilot (Break-vs-Hold, TDS &amp; Portfolio Intelligence)</h2>
+          <p class="muted" data-i18n="copilot_sub">Ask any question—our multi-agent tools check your saved FDs/RDs, break-even math, Section 194A TDS, and uploaded equity mix in real time.</p>
+        </div>
+        <span class="pill">Multi-Agent + Gemini Ready</span>
+      </div>
+      <div class="sebi-warning-box" role="note">
+        <strong>SEBI Educational &amp; Simulation Warning:</strong> VaultStep Copilot provides deterministic tax/break-even math and educational portfolio risk scenarios only—never SEBI-registered Buy/Sell investment advice.
+      </div>
+      <form id="copilot-form" class="nl-form" novalidate>
+        <div class="nl-row">
+          <input id="copilot-prompt" type="text" maxlength="450" placeholder="e.g. Should I break my ₹4L SBI FD @ 6.5% (6 months left) to move to 8.2%? Or check my TDS &amp; equity mix" aria-label="Ask VaultStep Agentic Copilot" />
+          <button id="btn-copilot-ask" type="submit" class="btn btn-primary" data-i18n="copilot_btn">Ask Agentic Copilot</button>
+        </div>
+        <div class="copilot-controls">
+          <div class="chip-row">
+            <button type="button" class="chip copilot-chip" data-cp="Should I break my ₹4L FD @ 6.5% with 6 months left and 0.5% penalty to move to 8.2%?">Break-vs-Hold ₹4L FD?</button>
+            <button type="button" class="chip copilot-chip" data-cp="Audit my saved FDs and RDs for DICGC ₹5L limits, Section 194A TDS, Form 15G/15H, and maturities.">Audit DICGC &amp; TDS</button>
+            <button type="button" class="chip copilot-chip" data-cp="Analyze my uploaded equity holdings and tell me if I should harvest LTCG gains into safe FDs.">Check Equity → FD Bridge</button>
+          </div>
+          <label class="muted"><input type="checkbox" id="copilot-live-search" /> Ground with live RBI / NSE web search (when Gemini key set)</label>
+        </div>
+        <div id="copilot-error" class="field-error" role="alert"></div>
+      </form>
+      <div id="copilot-output" class="hidden" aria-live="polite"></div>
+    </section>
     """
     return _layout("/", csrf_token, body)
 
@@ -698,6 +728,57 @@ def render_portfolio_page(csrf_token: str) -> str:
           <p class="muted loading-inline"><span class="spinner" aria-hidden="true"></span> Loading your deposits...</p>
         </div>
         <div id="portfolio-pager" class="pager-bar hidden"></div>
+      </div>
+    </section>
+
+    <!-- Unique Indian Equity XLS/CSV + FD/RD Wealth Bridge & Multi-Agent Analyzer -->
+    <section id="equity-bridge-card" class="card copilot-section">
+      <div class="card-header">
+        <div>
+          <h2 data-i18n="eq_bridge_h">Equity XLS / CSV Portfolio Analyzer &amp; FD/RD Rebalance Bridge</h2>
+          <p class="muted" data-i18n="eq_bridge_sub">Upload your broker .xlsx or .csv holdings (PAN/Aadhaar scrubbed automatically) to monitor sector concentration, LTCG/STCG tax windows, earnings watchpoints, and profit-to-FD sweeps.</p>
+        </div>
+        <button id="btn-load-sample-equity" type="button" class="btn btn-secondary btn-sm" data-i18n="eq_btn_sample">Load Sample Equity Portfolio (8 Stocks)</button>
+      </div>
+      <div class="sebi-warning-box" role="note">
+        <strong>SEBI Regulatory Warning (Educational Simulation):</strong> VaultStep is NOT a SEBI-registered Investment Adviser or Research Analyst. Stock concentration flags, LTCG/STCG tax windows, earnings watchpoints, and profit-to-FD suggestions are AI-assisted educational analytics—not Buy/Sell recommendations or price predictions.
+      </div>
+      <form id="equity-upload-form" class="mode-form" novalidate>
+        <div class="eq-upload-grid">
+          <div class="form-field">
+            <label for="equity-file">Broker Holdings File (.xlsx, .csv, .xls — max 512 KB)</label>
+            <input id="equity-file" type="file" accept=".xlsx,.csv,.xls,.txt" />
+          </div>
+          <div class="form-field">
+            <label for="equity-goal">Monitoring &amp; Analytics Goal</label>
+            <input id="equity-goal" type="text" maxlength="240" value="Monitor my equity portfolio for concentration, earnings risks, STCG/LTCG tax, and safe FD profit-sweep ideas." />
+          </div>
+          <button id="btn-equity-analyze" type="submit" class="btn btn-primary" data-i18n="eq_btn_analyze">Upload &amp; Run Agentic Analysis</button>
+        </div>
+        <div class="eq-actions-row">
+          <label class="muted"><input type="checkbox" id="equity-live-search" /> Include live NSE earnings &amp; disclosure web search (when Gemini API key is configured)</label>
+          <button id="btn-equity-ask-only" type="button" class="btn btn-secondary btn-sm">Re-Run Goal on Current Holdings</button>
+          <button id="btn-clear-equity" type="button" class="btn btn-secondary btn-sm">Clear Equity Data (DPDP)</button>
+        </div>
+        <div id="equity-error" class="form-alert hidden" role="alert"></div>
+      </form>
+      <div id="equity-kpis" class="kpi-grid hidden"></div>
+      <div id="equity-insights" class="hidden"></div>
+      <div id="equity-copilot-box" class="hidden" aria-live="polite"></div>
+      <div id="equity-table-wrap" class="table-wrap hidden">
+        <table class="data-table" id="equity-holdings-table">
+          <thead>
+            <tr>
+              <th>Stock</th>
+              <th>Sector</th>
+              <th>Invested / Current</th>
+              <th>P&amp;L</th>
+              <th>Weight &amp; Tax</th>
+              <th>Educational Action Cue &amp; Watch</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
       </div>
     </section>
     """

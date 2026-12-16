@@ -14,6 +14,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from app.agent_engine import (
+    SAMPLE_EQUITY_HOLDINGS,
+    analyze_equity_wealth_bridge,
+    parse_holdings_file,
+    run_vaultstep_copilot,
+)
 from app.ai_layer import apply_feedback_learning, generate_strategy_narrative, parse_natural_language_goal
 from app.assets import (
     FAVICON_SVG,
@@ -30,6 +36,7 @@ from app.db import (
     admin_purge_dormant,
     admin_update_user_role,
     attach_user_to_session,
+    clear_equity_holdings,
     connection_scope,
     count_admin_users,
     count_superadmins,
@@ -50,10 +57,12 @@ from app.db import (
     get_user_by_username,
     init_db,
     is_turso_active,
+    list_equity_holdings,
     list_user_deposits,
     list_user_notifications_paginated,
     log_analytics_event,
     paginate_list,
+    replace_equity_holdings_bulk,
     reset_session_data,
     resolve_owner_key,
     save_feedback,
@@ -119,10 +128,12 @@ from app.telemetry import (
 )
 
 MAX_JSON_BODY_BYTES = 64 * 1024
+MAX_EQUITY_BODY_BYTES = 750 * 1024
 _LOG = get_logger("server")
 _DB_GET_PATHS = {
     "/api/session",
     "/api/portfolio",
+    "/api/equity",
     "/api/notifications",
     "/api/rates",
     "/api/admin/users",
@@ -254,7 +265,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(encoded)
 
-    def _read_json_body(self) -> dict[str, Any]:
+    def _read_json_body(self, max_bytes: int = MAX_JSON_BODY_BYTES) -> dict[str, Any]:
         ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         if ctype and ctype != "application/json":
             raise ValidationError({"body": "Content-Type must be application/json."})
@@ -263,7 +274,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             length = int(length_str)
         except ValueError:
             raise ValidationError({"body": "Invalid Content-Length header."})
-        if length <= 0 or length > MAX_JSON_BODY_BYTES:
+        if length <= 0 or length > max_bytes:
             raise ValidationError({"body": "Request payload size out of bounds."})
         raw = self.rfile.read(length)
         try:
@@ -575,6 +586,19 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             enriched["pagination"] = pg_meta
             self._send_json(200, {"portfolio": enriched}, sid, is_new)
             return
+        if path == "/api/equity":
+            qs = parse_qs(parsed.query)
+            goal = sanitize_text(qs.get("goal", [""])[0], max_len=240)
+            try:
+                slab = float(qs.get("tax_slab", ["20"])[0])
+            except (TypeError, ValueError):
+                slab = 20.0
+            owner_key, _ = resolve_owner_key(sid, self.db_path)
+            holdings = list_equity_holdings(owner_key, self.db_path)
+            deposits = list_user_deposits(owner_key, self.db_path)
+            analysis = analyze_equity_wealth_bridge(holdings, deposits, tax_slab_pct=slab, goal_prompt=goal)
+            self._send_json(200, {"analysis": analysis}, sid, is_new)
+            return
         if path == "/api/notifications":
             qs = parse_qs(parsed.query)
             page = self._parse_int_arg(qs, "page", 1, 1, 500)
@@ -660,7 +684,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            data = self._read_json_body() if path != "/api/session/reset" else {}
+            max_body = MAX_EQUITY_BODY_BYTES if path == "/api/equity/upload" else MAX_JSON_BODY_BYTES
+            data = self._read_json_body(max_bytes=max_body) if path != "/api/session/reset" else {}
         except ValidationError as exc:
             self._send_json(400, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
             return
@@ -1095,6 +1120,74 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 return
             enriched = enrich_portfolio(list_user_deposits(owner_key, self.db_path), db_path=self.db_path)
             self._send_json(200, {"portfolio": enriched}, sid, is_new)
+            return
+
+        if path == "/api/equity/upload":
+            filename = sanitize_text(data.get("filename", "holdings.csv"), max_len=120)
+            content = data.get("content_b64")
+            is_b64 = True
+            if not isinstance(content, str) or not content.strip():
+                content = data.get("csv_text", "")
+                is_b64 = False
+            if not isinstance(content, str) or not content.strip():
+                self._send_json(422, {"error": "Provide an .xlsx or .csv holdings spreadsheet.", "field_errors": {"file": "Empty upload."}}, sid, is_new)
+                return
+            try:
+                parsed_holdings = parse_holdings_file(filename, content, is_base64=is_b64)
+            except ValidationError as exc:
+                self._send_json(422, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
+                return
+            owner_key, _ = resolve_owner_key(sid, self.db_path)
+            replace_equity_holdings_bulk(owner_key, parsed_holdings, db_path=self.db_path)
+            goal = sanitize_text(data.get("goal", ""), max_len=240)
+            try:
+                slab = float(data.get("tax_slab_pct", 20.0))
+            except (TypeError, ValueError):
+                slab = 20.0
+            deposits = list_user_deposits(owner_key, self.db_path)
+            saved_rows = list_equity_holdings(owner_key, self.db_path)
+            analysis = analyze_equity_wealth_bridge(saved_rows, deposits, tax_slab_pct=slab, goal_prompt=goal)
+            _LOG.info("Equity holdings uploaded count=%d", len(saved_rows), extra={"event": "equity.upload", "status": 201})
+            self._send_json(201, {"count": len(saved_rows), "analysis": analysis}, sid, is_new)
+            return
+
+        if path == "/api/equity/sample":
+            owner_key, _ = resolve_owner_key(sid, self.db_path)
+            replace_equity_holdings_bulk(owner_key, list(SAMPLE_EQUITY_HOLDINGS), db_path=self.db_path)
+            deposits = list_user_deposits(owner_key, self.db_path)
+            saved_rows = list_equity_holdings(owner_key, self.db_path)
+            analysis = analyze_equity_wealth_bridge(saved_rows, deposits, tax_slab_pct=20.0)
+            self._send_json(201, {"count": len(saved_rows), "analysis": analysis}, sid, is_new)
+            return
+
+        if path == "/api/equity/clear":
+            owner_key, _ = resolve_owner_key(sid, self.db_path)
+            cleared = clear_equity_holdings(owner_key, db_path=self.db_path)
+            deposits = list_user_deposits(owner_key, self.db_path)
+            analysis = analyze_equity_wealth_bridge([], deposits, tax_slab_pct=20.0)
+            self._send_json(200, {"cleared": cleared, "analysis": analysis}, sid, is_new)
+            return
+
+        if path == "/api/copilot/ask":
+            prompt = str(data.get("prompt", ""))
+            try:
+                slab = float(data.get("tax_slab_pct", 20.0))
+            except (TypeError, ValueError):
+                slab = 20.0
+            include_search = bool(data.get("include_live_search", False))
+            owner_key, _ = resolve_owner_key(sid, self.db_path)
+            try:
+                res = run_vaultstep_copilot(
+                    prompt=prompt,
+                    owner_key=owner_key,
+                    db_path=self.db_path,
+                    tax_slab_pct=slab,
+                    include_live_search=include_search,
+                )
+            except ValidationError as exc:
+                self._send_json(422, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
+                return
+            self._send_json(200, {"copilot": res}, sid, is_new)
             return
 
         if path == "/api/admin/rates/update":

@@ -102,3 +102,10 @@ WHATSAPP_WEBHOOK_URL = os.environ.get("VAULTSTEP_WHATSAPP_WEBHOOK_URL", "").stri
 WHATSAPP_TOKEN = os.environ.get("VAULTSTEP_WHATSAPP_TOKEN", "").strip()
 SMS_WEBHOOK_URL = os.environ.get("VAULTSTEP_SMS_WEBHOOK_URL", "").strip()
 SMS_TOKEN = os.environ.get("VAULTSTEP_SMS_TOKEN", "").strip()
+
+# Optional Gemini Interactions API Configuration (falls back to deterministic multi-agent engine when unset)
+GEMINI_API_KEY = (
+    os.environ.get("VAULTSTEP_GEMINI_API_KEY", "").strip()
+    or os.environ.get("GEMINI_API_KEY", "").strip()
+)
+GEMINI_MODEL = os.environ.get("VAULTSTEP_GEMINI_MODEL", "gemini-4-hydrogen").strip() or "gemini-4-hydrogen"

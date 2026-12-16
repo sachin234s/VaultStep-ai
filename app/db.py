@@ -121,13 +121,13 @@ def init_db(db_path: Path = DB_PATH) -> None:
             SELECT name, sql FROM sqlite_master
             WHERE type='table' AND name IN (
                 'users', 'sessions', 'rate_alerts', 'user_deposits',
-                'notification_outbox', 'rate_snapshots', 'learned_preferences'
+                'notification_outbox', 'rate_snapshots', 'learned_preferences', 'equity_holdings'
             )
             """
         schema_rows = _execute_batch(conn, [(probe_sql, ())], close=False)[0].fetchall()
         schema_map = {str(r["name"]): str(r["sql"] or "") for r in schema_rows}
         already_modern = (
-            len(schema_map) == 7
+            len(schema_map) == 8
             and "notify_channel" in schema_map.get("users", "")
             and "user_id" in schema_map.get("sessions", "")
             and "owner_key" in schema_map.get("rate_alerts", "")
@@ -281,6 +281,20 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 created_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS equity_holdings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner_key TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                company_name TEXT NOT NULL,
+                sector TEXT NOT NULL DEFAULT 'Diversified',
+                quantity REAL NOT NULL,
+                avg_buy_price REAL NOT NULL,
+                current_price REAL NOT NULL,
+                buy_date TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
             CREATE UNIQUE INDEX IF NOT EXISTS idx_notify_dedupe ON notification_outbox(owner_key, dedupe_key) WHERE dedupe_key != '';
             CREATE INDEX IF NOT EXISTS idx_notify_owner ON notification_outbox(owner_key);
             CREATE INDEX IF NOT EXISTS idx_learned_preferences_owner_key ON learned_preferences(owner_key);
@@ -288,6 +302,7 @@ def init_db(db_path: Path = DB_PATH) -> None:
             CREATE INDEX IF NOT EXISTS idx_strategy_responses_owner_key ON strategy_responses(owner_key);
             CREATE INDEX IF NOT EXISTS idx_user_feedback_owner_key ON user_feedback(owner_key);
             CREATE INDEX IF NOT EXISTS idx_rate_alerts_owner_key ON rate_alerts(owner_key);
+            CREATE INDEX IF NOT EXISTS idx_equity_holdings_owner_key ON equity_holdings(owner_key);
             """
         )
         # Only inspect legacy schemas when `users` or `rate_alerts` pre-existed without modern columns
@@ -652,7 +667,7 @@ def reset_session_data(session_id: str, db_path: Path = DB_PATH) -> None:
         if owner_key.startswith("user:"):
             stmts: list[tuple[str, tuple[Any, ...]]] = [
                 (f"DELETE FROM {tbl} WHERE owner_key = ?", (owner_key,))
-                for tbl in ("notification_outbox", "rate_alerts", "user_feedback", "strategy_responses", "planner_requests", "user_deposits")
+                for tbl in ("notification_outbox", "rate_alerts", "user_feedback", "strategy_responses", "planner_requests", "user_deposits", "equity_holdings")
             ]
             stmts.append(
                 (
@@ -671,6 +686,7 @@ def reset_session_data(session_id: str, db_path: Path = DB_PATH) -> None:
             conn,
             [
                 ("DELETE FROM user_deposits WHERE owner_key = ?", (f"sess:{session_id}",)),
+                ("DELETE FROM equity_holdings WHERE owner_key = ?", (f"sess:{session_id}",)),
                 ("DELETE FROM sessions WHERE session_id = ?", (session_id,)),
                 (
                     "INSERT OR IGNORE INTO sessions (session_id, created_at, last_seen_at, consent_analytics) VALUES (?, ?, ?, 0)",
@@ -1255,6 +1271,7 @@ def attach_user_to_session(session_id: str, user_id: int, db_path: Path = DB_PAT
                 )
             )
         write_stmts.append(("UPDATE user_deposits SET owner_key = ? WHERE owner_key = ?", (user_owner, guest_owner)))
+        write_stmts.append(("UPDATE equity_holdings SET owner_key = ? WHERE owner_key = ?", (user_owner, guest_owner)))
         write_stmts.append(("DELETE FROM sessions WHERE session_id IN (?, ?)", (session_id, anchor_sid)))
         _execute_batch(conn, write_stmts)
     return new_sid
@@ -1433,6 +1450,57 @@ def delete_user_deposit(owner_key: str, deposit_id: int, db_path: Path = DB_PATH
         return cur.rowcount > 0
 
 
+def replace_equity_holdings_bulk(
+    owner_key: str,
+    holdings: list[dict[str, Any]],
+    db_path: Path = DB_PATH,
+) -> int:
+    """Replace saved equity holdings for owner_key atomically in one batched pipeline."""
+    now = utc_now_iso()
+    stmts: list[tuple[str, tuple[Any, ...]]] = [("DELETE FROM equity_holdings WHERE owner_key = ?", (owner_key,))]
+    sql = """
+        INSERT INTO equity_holdings
+        (owner_key, symbol, company_name, sector, quantity, avg_buy_price, current_price, buy_date, notes, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """
+    for h in holdings:
+        stmts.append(
+            (
+                sql,
+                (
+                    owner_key,
+                    str(h["symbol"])[:24],
+                    str(h["company_name"])[:80],
+                    str(h.get("sector", "Diversified"))[:40],
+                    float(h["quantity"]),
+                    float(h["avg_buy_price"]),
+                    float(h["current_price"]),
+                    str(h.get("buy_date", ""))[:12],
+                    str(h.get("notes", ""))[:120],
+                    now,
+                ),
+            )
+        )
+    with get_connection(db_path) as conn:
+        _execute_batch(conn, stmts)
+    return len(holdings)
+
+
+def list_equity_holdings(owner_key: str, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM equity_holdings WHERE owner_key = ? ORDER BY (quantity * current_price) DESC, id ASC",
+            (owner_key,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def clear_equity_holdings(owner_key: str, db_path: Path = DB_PATH) -> int:
+    with get_connection(db_path) as conn:
+        cur = conn.execute("DELETE FROM equity_holdings WHERE owner_key = ?", (owner_key,))
+        return cur.rowcount
+
+
 def admin_list_users(
     dormant_days: int = 30, page: int = 1, page_size: int = 10, db_path: Path = DB_PATH
 ) -> dict[str, Any]:
@@ -1510,7 +1578,7 @@ def admin_delete_user(user_id: int, db_path: Path = DB_PATH) -> bool:
     with get_connection(db_path) as conn:
         stmts: list[tuple[str, tuple[Any, ...]]] = [
             (f"DELETE FROM {tbl} WHERE owner_key = ?", (user_owner,))
-            for tbl in ("notification_outbox", "user_deposits", "rate_alerts", "user_feedback", "strategy_responses", "planner_requests", "learned_preferences")
+            for tbl in ("notification_outbox", "user_deposits", "equity_holdings", "rate_alerts", "user_feedback", "strategy_responses", "planner_requests", "learned_preferences")
         ]
         stmts.append(("DELETE FROM sessions WHERE user_id = ?", (user_id,)))
         stmts.append(("DELETE FROM users WHERE id = ?", (user_id,)))

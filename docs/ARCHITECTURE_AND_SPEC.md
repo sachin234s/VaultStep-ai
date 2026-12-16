@@ -117,7 +117,7 @@ flowchart LR
 
 ### Database Entity-Relationship Architecture
 
-VaultStep persists **11 relational SQLite / LibSQL (Turso) tables**. Ownership separates cleanly into:
+VaultStep persists **12 relational SQLite / LibSQL (Turso) tables**. Ownership separates cleanly into:
 1. **Identity & Auth:** `USERS` ↔ `SESSIONS` (`sessions.user_id` FK nullable — guest traffic operates with `user_id = NULL`).
 2. **Polymorphic Owner Key (`owner_key`):** Authenticated sessions attach `owner_key = "user:<id>"`, while guest sessions use `owner_key = "sess:<session_id>"`. When a guest logs in or registers, session deposits/preferences/plans are associated cleanly with the user without losing work.
 3. **Catalog & Alerts:** `RATE_SNAPSHOTS` stores bank FD/RD rates seeded at startup; `RATE_ALERTS` tracks per-bank target thresholds; `NOTIFICATION_OUTBOX` records deduplicated maturity/rate alerts (`idx_notify_dedupe`).
@@ -257,8 +257,23 @@ erDiagram
         string created_at
     }
 
+    EQUITY_HOLDINGS {
+        int id PK
+        string owner_key "user:id | sess:sid"
+        string symbol
+        string company_name
+        string sector
+        float quantity
+        float avg_buy_price
+        float current_price
+        string buy_date
+        string notes
+        string created_at
+    }
+
     USERS |o--o{ SESSIONS : "authenticates (user_id)"
     USERS ||--o{ USER_DEPOSITS : "owns (owner_key=user:id)"
+    USERS ||--o{ EQUITY_HOLDINGS : "uploads (owner_key=user:id)"
     USERS ||--o{ NOTIFICATION_OUTBOX : "receives (owner_key=user:id)"
 
     SESSIONS ||--o| LEARNED_PREFERENCES : "adapts"

@@ -136,6 +136,24 @@
     }
   }
 
+  function renderCopilotResult(containerEl, copilot) {
+    if (!containerEl || !copilot) return;
+    containerEl.classList.remove("hidden");
+    const traceHtml = (copilot.agent_trace || [])
+      .map((step) => `<span class="agent-step-pill">${esc(step)}</span>`)
+      .join("");
+    const citesHtml = (copilot.citations || []).length
+      ? `<div class="muted"><strong>Grounded Sources:</strong><ul class="citation-list">${copilot.citations
+          .map((c) => `<li><a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.title || c.url)}</a></li>`)
+          .join("")}</ul></div>`
+      : "";
+    containerEl.innerHTML = `
+      <div class="agent-trace-row">${traceHtml}<span class="pill">${esc(copilot.model || "multi-agent")}</span></div>
+      <div class="copilot-answer-box">${esc(copilot.answer || "")}</div>
+      ${citesHtml}
+    `;
+  }
+
   const i18n = window.VS_I18N || { getLang: () => "en", setLang: () => {}, t: (k) => k, applyTranslations: () => {} };
   const t = (k) => i18n.t(k);
 
@@ -491,7 +509,160 @@
     });
     if (portPolicy) portPolicy.addEventListener("change", () => loadPortfolio(currPortPage));
     window.addEventListener("vs:lang-changed", () => loadPortfolio(currPortPage));
+
+    // Equity XLS / CSV Portfolio Analyzer & FD/RD Rebalance Bridge
+    const eqForm = document.getElementById("equity-upload-form");
+    const eqFileInput = document.getElementById("equity-file");
+    const eqGoalInput = document.getElementById("equity-goal");
+    const eqLiveSearch = document.getElementById("equity-live-search");
+    const eqErr = document.getElementById("equity-error");
+    const eqKpis = document.getElementById("equity-kpis");
+    const eqInsights = document.getElementById("equity-insights");
+    const eqCopilotBox = document.getElementById("equity-copilot-box");
+    const eqTableWrap = document.getElementById("equity-table-wrap");
+    const eqTbody = document.querySelector("#equity-holdings-table tbody");
+
+    function renderEquityAnalysis(analysis) {
+      if (!analysis || !eqKpis || !eqTableWrap || !eqTbody) return;
+      const s = analysis.summary || {};
+      if (!s.holdings_count) {
+        eqKpis.classList.add("hidden");
+        eqInsights.classList.add("hidden");
+        eqTableWrap.classList.add("hidden");
+        if (eqCopilotBox) eqCopilotBox.classList.add("hidden");
+        return;
+      }
+      eqKpis.classList.remove("hidden");
+      eqInsights.classList.remove("hidden");
+      eqTableWrap.classList.remove("hidden");
+      const pnlClass = s.unrealized_pnl_inr >= 0 ? "pnl-pos" : "pnl-neg";
+      eqKpis.innerHTML = `
+        <div class="kpi"><span>Equity Portfolio Value</span><strong>${formatINR(s.total_equity_inr)}</strong><span class="muted">${s.holdings_count} stock(s) • ${s.equity_share_pct}% of combined wealth</span></div>
+        <div class="kpi"><span>Unrealized Gain / Loss</span><strong class="${pnlClass}">${formatINR(s.unrealized_pnl_inr)} (${s.unrealized_pnl_pct > 0 ? "+" : ""}${s.unrealized_pnl_pct}%)</strong><span class="muted">Invested: ${formatINR(s.total_invested_inr)}</span></div>
+        <div class="kpi"><span>FD / RD Safety Base</span><strong>${formatINR(s.total_fd_rd_inr)}</strong><span class="muted">LTCG: ${formatINR(s.ltcg_gain_inr)} | STCG: ${formatINR(s.stcg_gain_inr)}</span></div>
+      `;
+
+      const flags = analysis.risk_flags || [];
+      const recs = analysis.recommendations || [];
+      const sweepHref = s.suggested_fd_sweep_inr >= 25000
+        ? `<div class="banner-ok"><strong>Suggested Safe Rebalance:</strong> Consider sweeping ~${formatINR(s.suggested_fd_sweep_inr)} of LTCG gains into a staggered VaultStep FD/RD ladder. <a href="/">Build Profit-Lock FD Plan →</a></div>`
+        : "";
+      eqInsights.innerHTML = `
+        ${flags.length ? `<div class="banner-warn"><strong>Concentration &amp; Risk Alerts:</strong>${flags.map((f) => `<div>• ${esc(f)}</div>`).join("")}</div>` : ""}
+        <div class="info-box"><strong>Agentic Tax &amp; Wealth-Bridge Insights:</strong>${recs.map((r) => `<div>• ${esc(r)}</div>`).join("")}</div>
+        ${sweepHref}
+      `;
+
+      eqTbody.innerHTML = (analysis.holdings || [])
+        .map((h) => {
+          const pc = h.pnl_inr >= 0 ? "pnl-pos" : "pnl-neg";
+          return `<tr>
+            <td><strong>${esc(h.symbol)}</strong><div class="muted">${esc(h.company_name)}</div></td>
+            <td>${esc(h.sector)}</td>
+            <td>${formatINR(h.invested_inr)}<div class="muted">Now: ${formatINR(h.current_inr)}</div></td>
+            <td class="${pc}">${formatINR(h.pnl_inr)}<div>(${h.pnl_pct > 0 ? "+" : ""}${h.pnl_pct}%)</div></td>
+            <td>${h.weight_pct}%<div class="muted">${esc(h.tax_bucket)}</div></td>
+            <td><span class="pill">${esc(h.educational_cue)}</span><div class="muted">${esc(h.scenario_note)}</div></td>
+          </tr>`;
+        })
+        .join("");
+    }
+
+    async function runEquityGoalCopilot() {
+      if (!eqCopilotBox) return;
+      const goal = (eqGoalInput && eqGoalInput.value.trim()) || "Monitor my equity portfolio for concentration, earnings risks, STCG/LTCG tax, and FD profit-sweep ideas.";
+      eqCopilotBox.classList.remove("hidden");
+      eqCopilotBox.innerHTML = '<span class="loading-inline"><span class="spinner" aria-hidden="true"></span> Multi-agent copilot analyzing holdings &amp; disclosures...</span>';
+      try {
+        const res = await apiFetch("/api/copilot/ask", {
+          method: "POST",
+          body: JSON.stringify({
+            prompt: goal,
+            tax_slab_pct: 20,
+            include_live_search: Boolean(eqLiveSearch && eqLiveSearch.checked),
+          }),
+        });
+        renderCopilotResult(eqCopilotBox, res.copilot);
+      } catch (err) {
+        eqCopilotBox.innerHTML = `<span class="field-error">${esc(err.message || "Unable to run copilot analysis.")}</span>`;
+      }
+    }
+
+    if (eqForm) {
+      eqForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (eqErr) eqErr.classList.add("hidden");
+        const submitBtn = document.getElementById("btn-equity-analyze");
+        const file = eqFileInput && eqFileInput.files && eqFileInput.files[0];
+        if (!file) {
+          await withButtonBusy(submitBtn, "Analyzing...", () => runEquityGoalCopilot());
+          return;
+        }
+        if (file.size > 512 * 1024) {
+          if (eqErr) {
+            eqErr.textContent = "File exceeds 512 KB upload limit.";
+            eqErr.classList.remove("hidden");
+          }
+          return;
+        }
+        await withButtonBusy(submitBtn, "Parsing & Analyzing...", async () => {
+          try {
+            const b64 = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result || ""));
+              reader.onerror = () => reject(new Error("Could not read spreadsheet file."));
+              reader.readAsDataURL(file);
+            });
+            const res = await apiFetch("/api/equity/upload", {
+              method: "POST",
+              body: JSON.stringify({
+                filename: file.name,
+                content_b64: b64,
+                goal: (eqGoalInput && eqGoalInput.value) || "",
+                tax_slab_pct: 20,
+              }),
+            });
+            renderEquityAnalysis(res.analysis);
+            await runEquityGoalCopilot();
+          } catch (err) {
+            if (eqErr) {
+              eqErr.textContent = err.message || "Unable to parse holdings spreadsheet.";
+              eqErr.classList.remove("hidden");
+            }
+          }
+        });
+      });
+    }
+
+    const btnSampleEq = document.getElementById("btn-load-sample-equity");
+    if (btnSampleEq) {
+      btnSampleEq.addEventListener("click", async () => {
+        if (eqErr) eqErr.classList.add("hidden");
+        await withButtonBusy(btnSampleEq, "Loading...", async () => {
+          const res = await apiFetch("/api/equity/sample", { method: "POST", body: "{}" });
+          renderEquityAnalysis(res.analysis);
+          await runEquityGoalCopilot();
+        });
+      });
+    }
+
+    const btnAskEqOnly = document.getElementById("btn-equity-ask-only");
+    if (btnAskEqOnly) {
+      btnAskEqOnly.addEventListener("click", () => withButtonBusy(btnAskEqOnly, "Running...", runEquityGoalCopilot));
+    }
+
+    const btnClearEq = document.getElementById("btn-clear-equity");
+    if (btnClearEq) {
+      btnClearEq.addEventListener("click", async () => {
+        await withButtonBusy(btnClearEq, "Clearing...", async () => {
+          const res = await apiFetch("/api/equity/clear", { method: "POST", body: "{}" });
+          renderEquityAnalysis(res.analysis);
+        });
+      });
+    }
+
     loadPortfolio(1);
+    apiFetch("/api/equity", { method: "GET" }).then((r) => renderEquityAnalysis(r.analysis)).catch(() => {});
     return;
   }
 
@@ -1634,6 +1805,50 @@
     resultsEmpty.classList.remove("hidden");
     await refreshSessionState(true);
   });
+
+  // Agentic Financial Copilot on Planner Home
+  const copilotForm = document.getElementById("copilot-form");
+  const copilotPrompt = document.getElementById("copilot-prompt");
+  const copilotLiveSearch = document.getElementById("copilot-live-search");
+  const copilotError = document.getElementById("copilot-error");
+  const copilotOutput = document.getElementById("copilot-output");
+  const btnCopilotAsk = document.getElementById("btn-copilot-ask");
+
+  async function submitCopilotPrompt(text) {
+    if (!copilotOutput) return;
+    if (copilotError) copilotError.textContent = "";
+    await withButtonBusy(btnCopilotAsk, "Analyzing...", async () => {
+      copilotOutput.classList.remove("hidden");
+      copilotOutput.innerHTML = '<span class="loading-inline"><span class="spinner" aria-hidden="true"></span> Running multi-agent tools...</span>';
+      try {
+        const res = await apiFetch("/api/copilot/ask", {
+          method: "POST",
+          body: JSON.stringify({
+            prompt: text,
+            tax_slab_pct: Number((document.getElementById("lump_tax_slab") || {}).value || 20),
+            include_live_search: Boolean(copilotLiveSearch && copilotLiveSearch.checked),
+          }),
+        });
+        renderCopilotResult(copilotOutput, res.copilot);
+      } catch (err) {
+        copilotOutput.classList.add("hidden");
+        if (copilotError) copilotError.textContent = err.message || "Enter a question for the copilot.";
+      }
+    });
+  }
+
+  if (copilotForm && copilotPrompt) {
+    copilotForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      submitCopilotPrompt(copilotPrompt.value);
+    });
+    document.querySelectorAll(".copilot-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        copilotPrompt.value = chip.dataset.cp || "";
+        submitCopilotPrompt(copilotPrompt.value);
+      });
+    });
+  }
 
   refreshSessionState();
 })();
