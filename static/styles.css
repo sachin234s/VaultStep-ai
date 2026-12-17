@@ -1026,7 +1026,26 @@ input:focus, select:focus, textarea:focus { outline: 2px solid #10b981; border-c
 [data-theme="dark"] textarea {
   background: #0f172a;
   color: #f8fafc;
-  border-color: rgba(148, 163, 184, 0.3);
+  border-color: rgba(148, 163, 184, 0.35);
+}
+[data-theme="dark"] input::placeholder,
+[data-theme="dark"] textarea::placeholder {
+  color: #94a3b8;
+  opacity: 1;
+}
+[data-theme="dark"] .nl-box,
+[data-theme="dark"] .goal-row,
+[data-theme="dark"] .preset-card {
+  background: #131f35;
+  color: #f8fafc;
+  border-color: rgba(148, 163, 184, 0.25);
+}
+[data-theme="dark"] .nl-box label,
+[data-theme="dark"] .form-group label,
+[data-theme="dark"] .field-label,
+[data-theme="dark"] .preset-card strong,
+[data-theme="dark"] .preset-card span {
+  color: #e2e8f0;
 }
 [data-theme="dark"] .sebi-warning-box {
   background: rgba(245, 158, 11, 0.16);

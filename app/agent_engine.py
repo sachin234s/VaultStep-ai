@@ -607,6 +607,7 @@ def run_vaultstep_copilot(
     db_path: Path = DB_PATH,
     tax_slab_pct: float = 20.0,
     include_live_search: bool = False,
+    api_key_override: str = "",
 ) -> dict[str, Any]:
     """Multi-agent orchestrator: local verified tool execution + optional Gemini Interactions & Google Search."""
     clean_prompt = sanitize_text(prompt, max_len=500)
@@ -656,7 +657,8 @@ def run_vaultstep_copilot(
             return {"top_rates": top, "policy_profiles": POLICY_PROFILES}
         return {"error": f"Unknown tool: {name}"}
 
-    if GEMINI_API_KEY:
+    active_gemini_key = (api_key_override or "").strip() or GEMINI_API_KEY
+    if active_gemini_key:
         tools_spec = [
             {
                 "type": "function",
@@ -819,7 +821,7 @@ def run_vaultstep_copilot(
             )
             bullets.append(f"Sample ₹5L 3Y growth benchmark yields {format_inr(strat['summary']['total_projected_maturity_inr'])} net.")
 
-        if include_live_search and not GEMINI_API_KEY:
+        if include_live_search and not active_gemini_key:
             trace.append("Grounding Agent: Offline deterministic mode (set VAULTSTEP_GEMINI_API_KEY for live Google Search citations)")
         answer_text = "\n".join(f"• {b}" for b in bullets)
 

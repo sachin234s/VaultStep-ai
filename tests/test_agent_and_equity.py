@@ -260,8 +260,9 @@ class TestAgentAndEquity(unittest.TestCase):
             cp = g_body["copilot"]
             self.assertEqual(cp["engine"], "gemini_interactions")
             self.assertIn("Equity + FD analysis synthesized safely.", cp["answer"])
-            self.assertEqual(len(cp["citations"]), 1)
-            self.assertEqual(cp["citations"][0]["url"], "https://www.nseindia.com/quote")
+            # Non-superadmin cannot trigger live web search (API quota abuse protection)
+            self.assertTrue(cp.get("live_search_restricted"))
+            self.assertEqual(len(cp["citations"]), 0)
 
         # DPDP session reset clears equity_holdings too
         req_a("POST", "/api/session/reset", {}, csrf=csrf_a)

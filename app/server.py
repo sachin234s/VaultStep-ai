@@ -1174,8 +1174,18 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 slab = float(data.get("tax_slab_pct", 20.0))
             except (TypeError, ValueError):
                 slab = 20.0
-            include_search = bool(data.get("include_live_search", False))
-            owner_key, _ = resolve_owner_key(sid, self.db_path)
+            requested_search = bool(data.get("include_live_search", False))
+            byok_key = str(data.get("byok_gemini_key", "") or "").strip()
+            owner_key, current_user = resolve_owner_key(sid, self.db_path)
+            is_super = bool(current_user and current_user.get("role") == "superadmin")
+            if byok_key:
+                if not current_user:
+                    self._send_json(401, {"error": "Sign in required to use your own Gemini API key (BYOK)."}, sid, is_new)
+                    return
+                if not re.fullmatch(r"AIza[0-9A-Za-z_-]{20,80}", byok_key):
+                    self._send_json(422, {"error": "Invalid Gemini API key format."}, sid, is_new)
+                    return
+            include_search = requested_search and (is_super or bool(byok_key))
             try:
                 res = run_vaultstep_copilot(
                     prompt=prompt,
@@ -1183,10 +1193,13 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                     db_path=self.db_path,
                     tax_slab_pct=slab,
                     include_live_search=include_search,
+                    api_key_override=byok_key,
                 )
             except ValidationError as exc:
                 self._send_json(422, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
                 return
+            if requested_search and not include_search:
+                res["live_search_restricted"] = True
             self._send_json(200, {"copilot": res}, sid, is_new)
             return
 

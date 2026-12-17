@@ -276,6 +276,34 @@
     }
   });
 
+  const byokBox = document.getElementById("byok-box");
+  const byokInput = document.getElementById("byok-gemini-key");
+  const btnClearByok = document.getElementById("btn-clear-byok");
+  if (byokInput) {
+    byokInput.value = sessionStorage.getItem("vs_byok_gemini_key") || "";
+    byokInput.addEventListener("input", () => {
+      const val = byokInput.value.trim();
+      if (val) sessionStorage.setItem("vs_byok_gemini_key", val);
+      else sessionStorage.removeItem("vs_byok_gemini_key");
+      if (copilotLiveSearch) {
+        const hasKey = Boolean(val);
+        copilotLiveSearch.disabled = !hasKey && copilotLiveSearch.dataset.super !== "1";
+        if (copilotLiveSearch.disabled) copilotLiveSearch.checked = false;
+      }
+    });
+  }
+  if (btnClearByok && byokInput) {
+    btnClearByok.addEventListener("click", () => {
+      byokInput.value = "";
+      sessionStorage.removeItem("vs_byok_gemini_key");
+      if (copilotLiveSearch && copilotLiveSearch.dataset.super !== "1") {
+        copilotLiveSearch.disabled = true;
+        copilotLiveSearch.checked = false;
+      }
+      showToast("BYOK Gemini key cleared from session");
+    });
+  }
+
   async function submitGlobalCopilotPrompt(text) {
     if (!copilotOutput) return;
     if (copilotError) copilotError.textContent = "";
@@ -289,6 +317,7 @@
             prompt: text,
             tax_slab_pct: Number((document.getElementById("lump_tax_slab") || {}).value || 20),
             include_live_search: Boolean(copilotLiveSearch && copilotLiveSearch.checked),
+            byok_gemini_key: sessionStorage.getItem("vs_byok_gemini_key") || "",
           }),
         });
         renderCopilotResult(copilotOutput, res.copilot);
@@ -1883,6 +1912,20 @@
 
   async function refreshSessionState(forceRefresh = false) {
     const data = await getSessionSnapshot(forceRefresh);
+    const isLoggedIn = Boolean(data.current_user);
+    const isSuper = Boolean(data.current_user && data.current_user.role === "superadmin");
+    const hasByok = isLoggedIn && Boolean(sessionStorage.getItem("vs_byok_gemini_key"));
+    if (byokBox) byokBox.classList.toggle("hidden", !isLoggedIn || isSuper);
+    if (copilotLiveSearch) {
+      copilotLiveSearch.dataset.super = isSuper ? "1" : "0";
+      copilotLiveSearch.disabled = !(isSuper || hasByok);
+      if (copilotLiveSearch.disabled) copilotLiveSearch.checked = false;
+    }
+    const eqLiveCb = document.getElementById("equity-live-search");
+    if (eqLiveCb) {
+      eqLiveCb.disabled = !isSuper;
+      if (!isSuper) eqLiveCb.checked = false;
+    }
     const profBox = document.getElementById("learned-profile-box");
     const histList = document.getElementById("session-history-list");
     const alertsBox = document.getElementById("active-alerts-box");

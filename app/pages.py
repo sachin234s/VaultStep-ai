@@ -23,7 +23,7 @@ def _bank_options_html(use_short: bool = False) -> str:
 
 PAGE_META: dict[str, dict[str, str]] = {
     "/": {
-        "title": f"{APP_NAME} — Indian Bank FD & RD AI Strategy Planner",
+        "title": f"{APP_NAME} — Indian FD, RD & Equity AI Wealth Planner",
         "description": "Plan Indian Fixed Deposits & Recurring Deposits in real time. Optimize monthly income, multi-year jewellery & travel step-up goals, RBI policy timing, TDS, and DICGC safety.",
     },
     "/portfolio": {
@@ -104,12 +104,12 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
         <img src="/favicon-32x32.png" alt="VaultStep emblem showing ascending deposit steps" width="32" height="32" />
         <div>
           <span class="brand-name">{APP_NAME}</span>
-          <span class="brand-sub" data-i18n="brand_sub">India FD &amp; RD AI Planner</span>
+          <span class="brand-sub" data-i18n="brand_sub">India FD, RD &amp; Equity AI</span>
         </div>
       </a>
       <nav class="main-nav" aria-label="Primary navigation">
         <a href="/" data-i18n="nav_planner" class="{'active' if path == '/' else ''}">Planner</a>
-        <a href="/portfolio" data-i18n="nav_portfolio" class="{'active' if path == '/portfolio' else ''}">My Deposits</a>
+        <a href="/portfolio" data-i18n="nav_portfolio" class="{'active' if path == '/portfolio' else ''}">Portfolio (FD/RD &amp; Equity)</a>
         <a href="/rates" data-i18n="nav_rates" class="{'active' if path == '/rates' else ''}">Bank Rates</a>
         <a href="/account" data-i18n="nav_account" class="{'active' if path == '/account' else ''}">Account</a>
         <a href="/privacy" data-i18n="nav_privacy" class="{'active' if path == '/privacy' else ''}">Privacy</a>
@@ -207,7 +207,14 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
           <button type="button" class="chip copilot-chip" data-cp="Audit my saved FDs and RDs for DICGC ₹5L limits, Section 194A TDS, Form 15G/15H, and maturities.">Audit DICGC &amp; TDS</button>
           <button type="button" class="chip copilot-chip" data-cp="Analyze my uploaded equity holdings and tell me if I should harvest LTCG gains into safe FDs.">Equity → FD Bridge</button>
         </div>
-        <label class="muted"><input type="checkbox" id="copilot-live-search" /> Ground with live RBI / NSE web search</label>
+        <label class="muted"><input type="checkbox" id="copilot-live-search" disabled /> Ground with live RBI / NSE web search (SuperAdmin or BYOK)</label>
+        <div id="byok-box" class="byok-box hidden">
+          <div class="input-row">
+            <input id="byok-gemini-key" type="password" maxlength="90" autocomplete="off" spellcheck="false" placeholder="Optional BYOK Gemini API key (sessionStorage only)" aria-label="Optional BYOK Gemini API key" />
+            <button id="btn-clear-byok" type="button" class="btn btn-secondary btn-sm">Clear</button>
+          </div>
+          <small class="muted">Stored only in browser sessionStorage (cleared on tab close). Use a quota-capped key.</small>
+        </div>
       </div>
       <div id="copilot-error" class="field-error" role="alert"></div>
     </form>
@@ -767,7 +774,7 @@ def render_portfolio_page(csrf_token: str) -> str:
           <button id="btn-equity-analyze" type="submit" class="btn btn-primary" data-i18n="eq_btn_analyze">Upload &amp; Run Agentic Analysis</button>
         </div>
         <div class="eq-actions-row">
-          <label class="muted"><input type="checkbox" id="equity-live-search" /> Include live NSE earnings &amp; disclosure web search (when Gemini API key is configured)</label>
+          <label class="muted"><input type="checkbox" id="equity-live-search" disabled /> Include live NSE earnings &amp; disclosure web search (SuperAdmin only)</label>
           <label class="muted"><input type="checkbox" id="equity-auto-monitor" checked /> Real-time anomaly monitor (60s auto-scan)</label>
           <button id="btn-equity-ask-only" type="button" class="btn btn-secondary btn-sm">Re-Run Goal on Current Holdings</button>
           <button id="btn-clear-equity" type="button" class="btn btn-secondary btn-sm">Clear Equity Data (DPDP)</button>
