@@ -68,6 +68,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
   <meta name="csrf-token" content="{escape_html(csrf_token)}" />
   <title>{title}</title>
   <meta name="description" content="{desc}" />

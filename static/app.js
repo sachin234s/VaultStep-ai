@@ -34,7 +34,7 @@
     if (!el) return;
     if (!pg || !pg.total) {
       el.classList.add("hidden");
-      el.innerHTML = "";
+      el.replaceChildren();
       return;
     }
     el.classList.remove("hidden");
@@ -169,6 +169,9 @@
   function applyTheme(theme) {
     const tMode = theme === "dark" ? "dark" : "light";
     document.documentElement.setAttribute("data-theme", tMode);
+    document.documentElement.style.colorScheme = tMode;
+    const csMeta = document.querySelector('meta[name="color-scheme"]');
+    if (csMeta) csMeta.setAttribute("content", tMode);
     localStorage.setItem("vs_theme", tMode);
     if (themeBtn) themeBtn.textContent = tMode === "dark" ? "☀️" : "🌙";
   }
@@ -727,17 +730,24 @@
     const panelPortFdRd = document.getElementById("panel-port-fdrd");
     const panelPortEq = document.getElementById("panel-port-equity");
     function switchPortfolioTab(tab) {
-      const isEq = tab === "equity";
-      if (tabPortFdRd) {
-        tabPortFdRd.classList.toggle("active", !isEq);
-        tabPortFdRd.setAttribute("aria-selected", isEq ? "false" : "true");
+      const applySwitch = () => {
+        const isEq = tab === "equity";
+        if (tabPortFdRd) {
+          tabPortFdRd.classList.toggle("active", !isEq);
+          tabPortFdRd.setAttribute("aria-selected", isEq ? "false" : "true");
+        }
+        if (tabPortEq) {
+          tabPortEq.classList.toggle("active", isEq);
+          tabPortEq.setAttribute("aria-selected", isEq ? "true" : "false");
+        }
+        if (panelPortFdRd) panelPortFdRd.classList.toggle("hidden", isEq);
+        if (panelPortEq) panelPortEq.classList.toggle("hidden", !isEq);
+      };
+      if (typeof document.startViewTransition === "function") {
+        document.startViewTransition(applySwitch);
+      } else {
+        applySwitch();
       }
-      if (tabPortEq) {
-        tabPortEq.classList.toggle("active", isEq);
-        tabPortEq.setAttribute("aria-selected", isEq ? "true" : "false");
-      }
-      if (panelPortFdRd) panelPortFdRd.classList.toggle("hidden", isEq);
-      if (panelPortEq) panelPortEq.classList.toggle("hidden", !isEq);
     }
     if (tabPortFdRd) tabPortFdRd.addEventListener("click", () => switchPortfolioTab("fdrd"));
     if (tabPortEq) tabPortEq.addEventListener("click", () => switchPortfolioTab("equity"));
@@ -1864,7 +1874,7 @@
   function prependHistoryItem(h) {
     const histList = document.getElementById("session-history-list");
     if (!histList || !h) return;
-    if (histList.querySelector("li.muted")) histList.innerHTML = "";
+    if (histList.querySelector("li.muted")) histList.replaceChildren();
     histList.insertAdjacentHTML("afterbegin", formatHistoryItemHtml(h));
     while (histList.children.length > 8) {
       histList.removeChild(histList.lastElementChild);
@@ -2014,7 +2024,7 @@
       nlCharCount.textContent = `${nlPrompt.value.length} / 350 chars`;
     });
     nlPrompt.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey) {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
         e.preventDefault();
         runNaturalPrompt(nlPrompt.value);
       }
@@ -2039,7 +2049,7 @@
       document.getElementById("goals_tax_slab").value = String(input.tax_slab_pct ?? 20);
       document.getElementById("goals_senior").checked = Boolean(input.senior_citizen);
       if (Array.isArray(input.goals) && input.goals.length) {
-        goalsRowsEl.innerHTML = "";
+        goalsRowsEl.replaceChildren();
         input.goals.forEach((g) => addGoalRow(g.name, g.target_amount_inr, g.cadence_years, g.inflation_pct));
       }
     }
