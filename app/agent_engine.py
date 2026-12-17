@@ -466,9 +466,14 @@ def analyze_equity_wealth_bridge(
     ]
 
     risk_flags: list[str] = []
+    abnormal_alerts: list[dict[str, str]] = []
     for sb in sector_breakdown:
         if sb["weight_pct"] > 35.0:
             risk_flags.append(f"High Sector Concentration: {sb['sector']} is {sb['weight_pct']:.1f}% of equity (>35% threshold).")
+        if sb["weight_pct"] > 40.0:
+            abnormal_alerts.append(
+                {"type": "CONCENTRATION_SPIKE", "message": f"Abnormal Sector Skew: {sb['sector']} is {sb['weight_pct']:.1f}% of your equity."}
+            )
     if total_wealth > 0 and equity_share_pct > 70.0:
         risk_flags.append(
             f"Safety Cushion Alert: Equities form {equity_share_pct:.1f}% of your combined {format_inr(total_wealth)} wealth; consider keeping >=30% in DICGC-insured FDs/RDs."
@@ -484,6 +489,22 @@ def analyze_equity_wealth_bridge(
         row["weight_pct"] = wt
         if wt > 20.0:
             risk_flags.append(f"Single-Stock Concentration: {row['symbol']} is {wt:.1f}% of equity (>20%).")
+        if wt > 25.0:
+            abnormal_alerts.append(
+                {"type": "CONCENTRATION_SPIKE", "message": f"Single-Stock Skew: {row['symbol']} is {wt:.1f}% of equity (>25%)."}
+            )
+        if row["pnl_pct"] <= -10.0:
+            abnormal_alerts.append(
+                {"type": "ABNORMAL_DRAWDOWN", "message": f"Drawdown Alert: {row['symbol']} is down {row['pnl_pct']:.1f}% ({format_inr(row['pnl_inr'])}) — review earnings/risk."}
+            )
+        elif row["pnl_pct"] >= 25.0:
+            abnormal_alerts.append(
+                {"type": "GAIN_SPIKE_REBALANCE", "message": f"Outsized Gain: {row['symbol']} is up +{row['pnl_pct']:.1f}% — consider locking partial gains into FDs."}
+            )
+        if row["tax_bucket"].startswith("STCG") and 0 < (365 - row["days_held"]) <= 30 and row["pnl_inr"] > 0:
+            abnormal_alerts.append(
+                {"type": "LTCG_WINDOW_ALERT", "message": f"Tax Window: {row['symbol']} reaches LTCG (12.5% / ₹1.25L exempt) in {365 - row['days_held']} day(s)."}
+            )
 
         if row["pnl_pct"] >= 15.0 and row["tax_bucket"].startswith("LTCG") and wt >= 15.0:
             cue = "Rebalance / Harvest LTCG -> Safe FD"
@@ -539,6 +560,7 @@ def analyze_equity_wealth_bridge(
         },
         "sector_breakdown": sector_breakdown,
         "risk_flags": list(dict.fromkeys(risk_flags)),
+        "abnormal_alerts": abnormal_alerts,
         "recommendations": recommendations,
         "holdings": analyzed_rows,
     }

@@ -776,3 +776,333 @@ input:focus, select:focus, textarea:focus { outline: 2px solid #10b981; border-c
 @media (max-width: 900px) {
   .eq-upload-grid { grid-template-columns: 1fr; }
 }
+
+/* ======================== PHASE 1: BENTO UI, DARK THEME, SVG VIZ & FLOATING COPILOT ======================== */
+.kpi strong,
+.split-card-metrics strong,
+.data-table td,
+.bar-row {
+  font-variant-numeric: tabular-nums;
+}
+
+.card,
+.kpi,
+.split-card {
+  border-radius: 16px;
+  transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.kpi:hover,
+.split-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.06);
+}
+
+.theme-toggle-btn {
+  background: rgba(15, 118, 110, 0.1);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 0.85rem;
+  cursor: pointer;
+  line-height: 1;
+}
+.theme-toggle-btn:hover {
+  border-color: var(--primary);
+}
+
+/* Strategy Canvas Sub-Tabs */
+.sub-tabs {
+  display: inline-flex;
+  gap: 6px;
+  background: #f1f5f9;
+  padding: 4px;
+  border-radius: 10px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+.sub-tab {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 0.84rem;
+  padding: 6px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.sub-tab.active {
+  background: #ffffff;
+  color: var(--ink);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+
+/* Bento SVG Visualizations */
+.bento-viz-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin: 14px 0;
+}
+.viz-card {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+}
+.viz-card h4 {
+  margin: 0 0 10px;
+  font-size: 0.86rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.donut-wrap {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.donut-svg {
+  width: 118px;
+  height: 118px;
+  flex-shrink: 0;
+}
+.donut-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.82rem;
+  display: grid;
+  gap: 5px;
+  flex: 1;
+}
+.donut-legend li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.dicgc-meter-list {
+  display: grid;
+  gap: 10px;
+}
+.dicgc-meter-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.8rem;
+  margin-bottom: 4px;
+}
+.dicgc-meter-track {
+  height: 8px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+.dicgc-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #10b981;
+  transition: width 0.35s ease;
+}
+.dicgc-meter-fill.is-warn { background: #f59e0b; }
+.dicgc-meter-fill.is-danger { background: #ef4444; }
+
+/* Floating Copilot Pill & Slide-Over Drawer */
+.copilot-fab {
+  position: fixed;
+  right: 22px;
+  bottom: 24px;
+  z-index: 950;
+  background: linear-gradient(135deg, #0f766e, #059669);
+  color: #ffffff;
+  border: none;
+  border-radius: 999px;
+  padding: 12px 18px;
+  font-weight: 700;
+  font-size: 0.9rem;
+  box-shadow: 0 10px 26px rgba(15, 118, 110, 0.34);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+.copilot-fab:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 32px rgba(15, 118, 110, 0.42);
+}
+.copilot-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 960;
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(2px);
+}
+.copilot-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(460px, 95vw);
+  z-index: 970;
+  background: var(--card, #ffffff);
+  color: var(--ink);
+  border-left: 1px solid var(--border);
+  box-shadow: -12px 0 36px rgba(15, 23, 42, 0.18);
+  padding: 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.copilot-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* Toast Notification */
+.toast-banner {
+  position: fixed;
+  left: 22px;
+  bottom: 24px;
+  z-index: 980;
+  background: #0f172a;
+  color: #f8fafc;
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.25);
+}
+
+/* Dark Theme */
+[data-theme="dark"] {
+  --bg: #0b1120;
+  --card: #111827;
+  --ink: #f1f5f9;
+  --muted: #94a3b8;
+  --border: rgba(148, 163, 184, 0.2);
+  --primary: #10b981;
+  --primary-dark: #059669;
+}
+[data-theme="dark"] body {
+  background: var(--bg);
+  color: var(--ink);
+}
+[data-theme="dark"] .site-header,
+[data-theme="dark"] .card,
+[data-theme="dark"] .split-card,
+[data-theme="dark"] .kpi,
+[data-theme="dark"] .copilot-drawer {
+  background: var(--card);
+  color: var(--ink);
+  border-color: var(--border);
+}
+[data-theme="dark"] .viz-card,
+[data-theme="dark"] .info-box,
+[data-theme="dark"] .copilot-answer-box,
+[data-theme="dark"] .sub-tabs,
+[data-theme="dark"] .empty-state {
+  background: #1e293b;
+  color: var(--ink);
+  border-color: var(--border);
+}
+[data-theme="dark"] .sub-tab.active {
+  background: #0f172a;
+  color: #ffffff;
+}
+[data-theme="dark"] input,
+[data-theme="dark"] select,
+[data-theme="dark"] textarea {
+  background: #0f172a;
+  color: #f8fafc;
+  border-color: rgba(148, 163, 184, 0.3);
+}
+[data-theme="dark"] .sebi-warning-box {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+}
+[data-theme="dark"] .dicgc-meter-track {
+  background: #334155;
+}
+[data-theme="dark"] .btn-secondary {
+  background: #1e293b;
+  color: #f8fafc;
+  border-color: rgba(148, 163, 184, 0.4);
+}
+[data-theme="dark"] .btn-secondary:hover {
+  background: #334155;
+  border-color: #6ee7b7;
+}
+[data-theme="dark"] .chip,
+[data-theme="dark"] .chip-trigger,
+[data-theme="dark"] .amt-chip,
+[data-theme="dark"] .bank-chip,
+[data-theme="dark"] .tab,
+[data-theme="dark"] .lang-btn {
+  background: #1e293b;
+  color: #f1f5f9;
+  border-color: rgba(148, 163, 184, 0.35);
+}
+[data-theme="dark"] .tab.active,
+[data-theme="dark"] .lang-btn.active {
+  background: #0f766e;
+  color: #ffffff;
+  border-color: #10b981;
+}
+[data-theme="dark"] .pill,
+[data-theme="dark"] .agent-step-pill {
+  background: rgba(16, 185, 129, 0.18);
+  color: #6ee7b7;
+  border-color: rgba(110, 231, 183, 0.35);
+}
+[data-theme="dark"] .data-table th {
+  background: #0f172a;
+  color: #e2e8f0;
+  border-bottom-color: rgba(148, 163, 184, 0.25);
+}
+[data-theme="dark"] .data-table td {
+  border-bottom-color: rgba(148, 163, 184, 0.15);
+}
+[data-theme="dark"] .banner-ok {
+  background: rgba(16, 185, 129, 0.14);
+  color: #a7f3d0;
+  border-color: rgba(16, 185, 129, 0.4);
+}
+[data-theme="dark"] .banner-warn,
+[data-theme="dark"] .alert-strip {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.45);
+}
+[data-theme="dark"] .exec-details,
+[data-theme="dark"] .alert-item,
+[data-theme="dark"] .history-list li {
+  background: #0f172a;
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.22);
+}
+[data-theme="dark"] a {
+  color: #6ee7b7;
+}
+[data-theme="dark"] .main-nav a {
+  color: #e2e8f0;
+}
+[data-theme="dark"] .main-nav a.active {
+  color: #6ee7b7;
+  border-bottom-color: #10b981;
+}
+@media (max-width: 768px) {
+  .bento-viz-grid { grid-template-columns: 1fr; }
+  .copilot-fab { bottom: 76px; right: 14px; }
+}

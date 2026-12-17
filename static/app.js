@@ -154,6 +154,162 @@
     `;
   }
 
+  // Phase 1: Toast, Theme Toggle, SVG Donut & DICGC Meters, and Global Floating Copilot Drawer
+  const toastEl = document.getElementById("toast-banner");
+  let toastTimer = null;
+  function showToast(msg) {
+    if (!toastEl || !msg) return;
+    toastEl.textContent = msg;
+    toastEl.classList.remove("hidden");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 2600);
+  }
+
+  const themeBtn = document.getElementById("theme-toggle-btn");
+  function applyTheme(theme) {
+    const tMode = theme === "dark" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", tMode);
+    localStorage.setItem("vs_theme", tMode);
+    if (themeBtn) themeBtn.textContent = tMode === "dark" ? "☀️" : "🌙";
+  }
+  const savedTheme = localStorage.getItem("vs_theme") ||
+    (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  applyTheme(savedTheme);
+  if (themeBtn) {
+    themeBtn.addEventListener("click", () => {
+      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      applyTheme(next);
+      showToast(next === "dark" ? "Dark mode enabled" : "Light mode enabled");
+    });
+  }
+
+  const VIZ_PALETTE = ["#0f766e", "#0ea5e9", "#f59e0b", "#8b5cf6", "#ec4899", "#14b8a6"];
+  function buildDonutSvg(title, slices) {
+    const valid = (slices || []).filter((s) => Number(s.value) > 0);
+    const total = valid.reduce((acc, s) => acc + Number(s.value), 0);
+    if (!total) return "";
+    const r = 42;
+    const circ = 2 * Math.PI * r;
+    let offset = 0;
+    const circles = valid
+      .map((s, idx) => {
+        const frac = Number(s.value) / total;
+        const dash = frac * circ;
+        const color = VIZ_PALETTE[idx % VIZ_PALETTE.length];
+        const seg = `<circle cx="55" cy="55" r="${r}" fill="transparent" stroke="${color}" stroke-width="14" stroke-dasharray="${dash.toFixed(2)} ${(circ - dash).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 55 55)"></circle>`;
+        offset += dash;
+        return seg;
+      })
+      .join("");
+    const legend = valid
+      .map((s, idx) => {
+        const pct = Math.round((Number(s.value) / total) * 100);
+        const color = VIZ_PALETTE[idx % VIZ_PALETTE.length];
+        return `<li><span class="legend-swatch" style="background:${color}"></span><span>${esc(s.label)}</span><strong class="muted">${pct}%</strong></li>`;
+      })
+      .join("");
+    return `
+      <div class="viz-card">
+        <h4>${esc(title)}</h4>
+        <div class="donut-wrap">
+          <svg class="donut-svg" viewBox="0 0 110 110" role="img" aria-label="${esc(title)}">
+            ${circles}
+          </svg>
+          <ul class="donut-legend">${legend}</ul>
+        </div>
+      </div>
+    `;
+  }
+
+  function buildDicgcMetersHtml(items) {
+    if (!items || !items.length) return "";
+    const cap = 500000;
+    const rows = items
+      .slice(0, 5)
+      .map((it) => {
+        const amt = Number(it.value) || 0;
+        const pct = Math.min(100, Math.round((amt / cap) * 100));
+        const cls = amt > cap ? "is-danger" : pct >= 85 ? "is-warn" : "";
+        return `
+          <div>
+            <div class="dicgc-meter-head">
+              <span>${esc(it.label)}</span>
+              <strong>${formatINR(amt)} / ₹5L</strong>
+            </div>
+            <div class="dicgc-meter-track">
+              <div class="dicgc-meter-fill ${cls}" style="width:${pct}%"></div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+    return `<div class="viz-card"><h4>DICGC ₹5L Insured Cap Meter</h4><div class="dicgc-meter-list">${rows}</div></div>`;
+  }
+
+  // Global Floating Copilot Drawer (works on every page)
+  const copilotFab = document.getElementById("copilot-fab");
+  const copilotDrawer = document.getElementById("copilot-drawer");
+  const copilotBackdrop = document.getElementById("copilot-drawer-backdrop");
+  const btnCloseCopilot = document.getElementById("btn-close-copilot");
+  const copilotForm = document.getElementById("copilot-form");
+  const copilotPrompt = document.getElementById("copilot-prompt");
+  const copilotLiveSearch = document.getElementById("copilot-live-search");
+  const copilotError = document.getElementById("copilot-error");
+  const copilotOutput = document.getElementById("copilot-output");
+  const btnCopilotAsk = document.getElementById("btn-copilot-ask");
+
+  function toggleCopilotDrawer(open) {
+    if (!copilotDrawer || !copilotBackdrop) return;
+    copilotDrawer.classList.toggle("hidden", !open);
+    copilotBackdrop.classList.toggle("hidden", !open);
+    if (open && copilotPrompt) copilotPrompt.focus();
+  }
+  if (copilotFab) copilotFab.addEventListener("click", () => toggleCopilotDrawer(true));
+  if (btnCloseCopilot) btnCloseCopilot.addEventListener("click", () => toggleCopilotDrawer(false));
+  if (copilotBackdrop) copilotBackdrop.addEventListener("click", () => toggleCopilotDrawer(false));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && copilotDrawer && !copilotDrawer.classList.contains("hidden")) {
+      toggleCopilotDrawer(false);
+    }
+  });
+
+  async function submitGlobalCopilotPrompt(text) {
+    if (!copilotOutput) return;
+    if (copilotError) copilotError.textContent = "";
+    await withButtonBusy(btnCopilotAsk, "Analyzing...", async () => {
+      copilotOutput.classList.remove("hidden");
+      copilotOutput.innerHTML = '<span class="loading-inline"><span class="spinner" aria-hidden="true"></span> Running multi-agent tools...</span>';
+      try {
+        const res = await apiFetch("/api/copilot/ask", {
+          method: "POST",
+          body: JSON.stringify({
+            prompt: text,
+            tax_slab_pct: Number((document.getElementById("lump_tax_slab") || {}).value || 20),
+            include_live_search: Boolean(copilotLiveSearch && copilotLiveSearch.checked),
+          }),
+        });
+        renderCopilotResult(copilotOutput, res.copilot);
+        showToast("Copilot analysis ready");
+      } catch (err) {
+        copilotOutput.classList.add("hidden");
+        if (copilotError) copilotError.textContent = err.message || "Enter a question for the copilot.";
+      }
+    });
+  }
+
+  if (copilotForm && copilotPrompt) {
+    copilotForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      submitGlobalCopilotPrompt(copilotPrompt.value);
+    });
+    document.querySelectorAll(".copilot-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        copilotPrompt.value = chip.dataset.cp || "";
+        submitGlobalCopilotPrompt(copilotPrompt.value);
+      });
+    });
+  }
+
   const i18n = window.VS_I18N || { getLang: () => "en", setLang: () => {}, t: (k) => k, applyTranslations: () => {} };
   const t = (k) => i18n.t(k);
 
@@ -417,11 +573,53 @@
               <ul class="exec-steps-list">${re.steps.map((st) => `<li>${esc(st)}</li>`).join("")}</ul>
             </details>
             <div class="dep-actions">
+              <button type="button" class="btn btn-secondary btn-sm btn-ics-dep" data-dep-idx="${d.id}">📅 Add to Calendar (.ics)</button>
               <button type="button" class="btn btn-secondary btn-sm btn-del-dep" data-dep-id="${d.id}">${esc(t("port_btn_remove"))}</button>
             </div>
           </div>`;
         })
         .join("");
+
+      portList.querySelectorAll(".btn-ics-dep").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const dep = (portfolio.deposits || []).find((x) => Number(x.id) === Number(btn.dataset.depIdx));
+          if (!dep) return;
+          const dt = String(dep.maturity_date || "").replace(/-/g, "");
+          if (!dt) return;
+          const ics = [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//VaultStep//FD-RD Maturity//EN",
+            "BEGIN:VEVENT",
+            `UID:vaultstep-dep-${dep.id}@vaultstep.app`,
+            `DTSTART;VALUE=DATE:${dt}`,
+            `SUMMARY:VaultStep Maturity: ${dep.bank_name} ${dep.deposit_type} (${formatINR(dep.estimated_maturity_inr)})`,
+            `DESCRIPTION:Holder: ${dep.holder_name}. Turn off auto-renew if reinvesting at higher rates.`,
+            "BEGIN:VALARM",
+            "TRIGGER:-P30D",
+            "ACTION:DISPLAY",
+            "DESCRIPTION:1-Month Maturity Notice — compare FD/RD rates on VaultStep",
+            "END:VALARM",
+            "BEGIN:VALARM",
+            "TRIGGER:-P5D",
+            "ACTION:DISPLAY",
+            "DESCRIPTION:5-Day Urgent Maturity Alert — check auto-renew status",
+            "END:VALARM",
+            "END:VEVENT",
+            "END:VCALENDAR",
+          ].join("\r\n");
+          const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = `VaultStep-${String(dep.bank_id || "deposit")}-Maturity.ics`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(url);
+          showToast("Calendar reminder (.ics) downloaded ✓");
+        });
+      });
 
       portList.querySelectorAll(".btn-del-dep").forEach((btn) => {
         btn.addEventListener("click", async () => {
@@ -515,12 +713,37 @@
     const eqFileInput = document.getElementById("equity-file");
     const eqGoalInput = document.getElementById("equity-goal");
     const eqLiveSearch = document.getElementById("equity-live-search");
+    const eqAutoMonitor = document.getElementById("equity-auto-monitor");
     const eqErr = document.getElementById("equity-error");
+    const eqAbnBanner = document.getElementById("equity-abnormal-banner");
     const eqKpis = document.getElementById("equity-kpis");
     const eqInsights = document.getElementById("equity-insights");
     const eqCopilotBox = document.getElementById("equity-copilot-box");
     const eqTableWrap = document.getElementById("equity-table-wrap");
     const eqTbody = document.querySelector("#equity-holdings-table tbody");
+
+    const tabPortFdRd = document.getElementById("tab-port-fdrd");
+    const tabPortEq = document.getElementById("tab-port-equity");
+    const panelPortFdRd = document.getElementById("panel-port-fdrd");
+    const panelPortEq = document.getElementById("panel-port-equity");
+    function switchPortfolioTab(tab) {
+      const isEq = tab === "equity";
+      if (tabPortFdRd) {
+        tabPortFdRd.classList.toggle("active", !isEq);
+        tabPortFdRd.setAttribute("aria-selected", isEq ? "false" : "true");
+      }
+      if (tabPortEq) {
+        tabPortEq.classList.toggle("active", isEq);
+        tabPortEq.setAttribute("aria-selected", isEq ? "true" : "false");
+      }
+      if (panelPortFdRd) panelPortFdRd.classList.toggle("hidden", isEq);
+      if (panelPortEq) panelPortEq.classList.toggle("hidden", !isEq);
+    }
+    if (tabPortFdRd) tabPortFdRd.addEventListener("click", () => switchPortfolioTab("fdrd"));
+    if (tabPortEq) tabPortEq.addEventListener("click", () => switchPortfolioTab("equity"));
+    if (new URLSearchParams(window.location.search).get("tab") === "equity") {
+      switchPortfolioTab("equity");
+    }
 
     function renderEquityAnalysis(analysis) {
       if (!analysis || !eqKpis || !eqTableWrap || !eqTbody) return;
@@ -529,8 +752,20 @@
         eqKpis.classList.add("hidden");
         eqInsights.classList.add("hidden");
         eqTableWrap.classList.add("hidden");
+        if (eqAbnBanner) eqAbnBanner.classList.add("hidden");
         if (eqCopilotBox) eqCopilotBox.classList.add("hidden");
         return;
+      }
+      const abn = analysis.abnormal_alerts || [];
+      if (eqAbnBanner) {
+        if (abn.length) {
+          eqAbnBanner.classList.remove("hidden");
+          eqAbnBanner.innerHTML =
+            `🚨 <strong>Real-Time Abnormal Behaviour Detected (${abn.length}):</strong><br/>` +
+            abn.map((a) => `• ${esc(a.message)}`).join("<br/>");
+        } else {
+          eqAbnBanner.classList.add("hidden");
+        }
       }
       eqKpis.classList.remove("hidden");
       eqInsights.classList.remove("hidden");
@@ -545,11 +780,21 @@
       const flags = analysis.risk_flags || [];
       const recs = analysis.recommendations || [];
       const sweepHref = s.suggested_fd_sweep_inr >= 25000
-        ? `<div class="banner-ok"><strong>Suggested Safe Rebalance:</strong> Consider sweeping ~${formatINR(s.suggested_fd_sweep_inr)} of LTCG gains into a staggered VaultStep FD/RD ladder. <a href="/">Build Profit-Lock FD Plan →</a></div>`
+        ? `<div class="banner-ok"><strong>Suggested Safe Rebalance:</strong> Consider sweeping ~${formatINR(s.suggested_fd_sweep_inr)} of LTCG gains into a staggered VaultStep FD/RD ladder. <a href="/?sweep=${Math.round(s.suggested_fd_sweep_inr)}">Build Profit-Lock FD Plan →</a></div>`
         : "";
+      const wealthViz = buildDonutSvg("Wealth Mix (Equity vs Safe FD/RD)", [
+        { label: "Equity Holdings", value: s.total_equity_inr || 0 },
+        { label: "Safe FD / RD", value: s.total_fd_rd_inr || 0 },
+      ]);
       eqInsights.innerHTML = `
+        <div class="bento-viz-grid">
+          ${wealthViz}
+          <div class="viz-card">
+            <h4>Agentic Tax &amp; Wealth-Bridge Insights</h4>
+            ${recs.map((r) => `<div>• ${esc(r)}</div>`).join("")}
+          </div>
+        </div>
         ${flags.length ? `<div class="banner-warn"><strong>Concentration &amp; Risk Alerts:</strong>${flags.map((f) => `<div>• ${esc(f)}</div>`).join("")}</div>` : ""}
-        <div class="info-box"><strong>Agentic Tax &amp; Wealth-Bridge Insights:</strong>${recs.map((r) => `<div>• ${esc(r)}</div>`).join("")}</div>
         ${sweepHref}
       `;
 
@@ -662,7 +907,26 @@
     }
 
     loadPortfolio(1);
-    apiFetch("/api/equity", { method: "GET" }).then((r) => renderEquityAnalysis(r.analysis)).catch(() => {});
+    apiFetch("/api/equity", { method: "GET" })
+      .then((r) => {
+        renderEquityAnalysis(r.analysis);
+        if (r.analysis && (r.analysis.abnormal_alerts || []).length) {
+          showToast(`🚨 ${r.analysis.abnormal_alerts.length} equity anomaly alert(s) detected`);
+        }
+      })
+      .catch(() => {});
+
+    setInterval(() => {
+      if (!eqAutoMonitor || !eqAutoMonitor.checked) return;
+      if (document.hidden) return;
+      apiFetch("/api/equity", { method: "GET" })
+        .then((r) => {
+          if (r.analysis && r.analysis.summary && r.analysis.summary.holdings_count > 0) {
+            renderEquityAnalysis(r.analysis);
+          }
+        })
+        .catch(() => {});
+    }, 60000);
     return;
   }
 
@@ -1357,12 +1621,20 @@
     if (strategy.mode === "lump_sum") {
       const s = strategy.summary;
       const feas = strategy.feasibility;
+      const lumpDonut = buildDonutSvg(
+        "Bank Allocation Split",
+        strategy.instruments.map((i) => ({ label: i.bank_name, value: i.principal_inr }))
+      );
+      const dicgcMeters = buildDicgcMetersHtml(
+        strategy.instruments.map((i) => ({ label: i.bank_name, value: i.principal_inr }))
+      );
       bodyHtml += `
         <div class="kpi-grid">
           <div class="kpi"><span>${esc(t("kpi_rate"))}</span><strong>${Number(s.weighted_avg_rate_pct).toFixed(2)}% p.a.</strong></div>
           <div class="kpi"><span>${esc(t("kpi_monthly"))}</span><strong>${formatINR(s.monthly_net_income_inr)}/mo</strong></div>
           <div class="kpi"><span>${esc(t("kpi_maturity"))}</span><strong>${formatINR(s.total_projected_maturity_inr)}</strong></div>
         </div>
+        <div class="bento-viz-grid">${lumpDonut}${dicgcMeters}</div>
         <div class="${feas.feasible_without_principal_drawdown ? "banner-ok" : "banner-warn"}">
           ${esc(feas.message)}
         </div>
@@ -1370,7 +1642,7 @@
         <div class="split-cards">
           ${strategy.instruments
             .map(
-              (i) => `<div class="split-card">
+              (i, idx) => `<div class="split-card">
                 <div class="split-card-top">
                   <div>
                     <strong>${esc(i.slot)} — ${esc(i.bank_name)} (${esc(i.tier)})</strong><br/>
@@ -1380,6 +1652,9 @@
                     <strong>${formatINR(i.principal_inr)}</strong><br/>
                     <span class="muted">${i.monthly_net_income_inr > 0 ? formatINR(i.monthly_net_income_inr) + "/mo net" : "Maturity: " + formatINR(i.projected_maturity_inr)}</span>
                   </div>
+                </div>
+                <div class="dep-actions">
+                  <button type="button" class="btn btn-secondary btn-sm btn-track-deposit" data-track-kind="fd" data-track-idx="${idx}">✓ Booked — Track in My Deposits</button>
                 </div>
                 ${i.execution_steps && i.execution_steps.length
                   ? `<details class="exec-details">
@@ -1402,12 +1677,17 @@
       const allBuckets = strategy.surplus_allocation
         ? [...strategy.goal_allocations, strategy.surplus_allocation]
         : strategy.goal_allocations;
+      const goalDonut = buildDonutSvg(
+        "Monthly Savings Deployment",
+        allBuckets.map((g) => ({ label: g.goal_name, value: g.monthly_rd_required_inr }))
+      );
       bodyHtml += `
         <div class="kpi-grid">
           <div class="kpi"><span>${esc(t("kpi_goal_rds"))}</span><strong>${formatINR(s.total_monthly_goal_rd_inr)}/mo</strong></div>
           <div class="kpi"><span>${esc(t("kpi_y1_surplus"))}</span><strong>${s.feasible_year_1 ? "+" + formatINR(s.year1_surplus_inr) + "/mo" : "-" + formatINR(s.year1_shortfall_inr) + "/mo"}</strong></div>
           <div class="kpi"><span>${esc(t("kpi_total_deployed"))}</span><strong>${formatINR(s.total_allocated_monthly_inr ?? s.total_monthly_goal_rd_inr)}/mo</strong></div>
         </div>
+        ${goalDonut ? `<div class="bento-viz-grid">${goalDonut}</div>` : ""}
         <div class="${s.feasible_year_1 ? "banner-ok" : "banner-warn"}">
           ${s.feasible_year_1
             ? `100% of ${formatINR(s.year1_monthly_savings_inr)}/mo deployed: ${formatINR(s.total_monthly_goal_rd_inr)}/mo into Goal RDs + ${formatINR(s.year1_surplus_inr)}/mo into Surplus Wealth RD (5-Yr surplus wealth ~${formatINR(s.projected_5yr_surplus_corpus_inr)}).`
@@ -1417,7 +1697,7 @@
         <div class="split-cards">
           ${allBuckets
             .map(
-              (g) => `<div class="split-card">
+              (g, idx) => `<div class="split-card">
                 <div class="split-card-top">
                   <div>
                     <strong>${esc(g.goal_name)} (Every ${g.cadence_years}Y)</strong><br/>
@@ -1427,6 +1707,9 @@
                     <strong>${formatINR(g.monthly_rd_required_inr)}/mo</strong><br/>
                     <span class="muted">${g.goal_name.includes("Surplus") ? "1Y Net Maturity: " + formatINR(g.projected_net_maturity_inr) : "Target: " + formatINR(g.future_target_inr) + " (Today: " + formatINR(g.today_target_inr) + ")"}</span>
                   </div>
+                </div>
+                <div class="dep-actions">
+                  <button type="button" class="btn btn-secondary btn-sm btn-track-deposit" data-track-kind="rd" data-track-idx="${idx}">✓ Booked — Track in My Deposits</button>
                 </div>
                 ${g.execution_steps && g.execution_steps.length
                   ? `<details class="exec-details">
@@ -1484,6 +1767,62 @@
     `;
 
     resultsContent.innerHTML = bodyHtml;
+
+    // Phase 2: 1-Click "Booked -> Track in My Deposits"
+    resultsContent.querySelectorAll(".btn-track-deposit").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const kind = btn.dataset.trackKind;
+        const idx = Number(btn.dataset.trackIdx);
+        const startDt = new Date();
+        const startIso = startDt.toISOString().slice(0, 10);
+        let payload = null;
+        if (kind === "fd" && strategy.instruments && strategy.instruments[idx]) {
+          const item = strategy.instruments[idx];
+          const matDt = new Date(startDt);
+          matDt.setMonth(matDt.getMonth() + Number(item.tenure_months || 12));
+          payload = {
+            holder_name: "Self",
+            holder_is_senior: Boolean(strategy.summary && strategy.summary.senior_citizen),
+            bank_id: item.bank_id,
+            deposit_type: "FD",
+            principal_or_monthly_inr: Number(item.principal_inr),
+            interest_rate_pct: Number(item.rate_pct),
+            start_date: startIso,
+            maturity_date: matDt.toISOString().slice(0, 10),
+            auto_renew: false,
+            notes: `Planner ${item.slot}`,
+          };
+        } else if (kind === "rd") {
+          const buckets = strategy.surplus_allocation
+            ? [...(strategy.goal_allocations || []), strategy.surplus_allocation]
+            : (strategy.goal_allocations || []);
+          const item = buckets[idx];
+          if (item) {
+            const matDt = new Date(startDt);
+            matDt.setMonth(matDt.getMonth() + Number(item.cadence_years || 1) * 12);
+            payload = {
+              holder_name: "Self",
+              holder_is_senior: false,
+              bank_id: item.bank_id,
+              deposit_type: "RD",
+              principal_or_monthly_inr: Number(item.monthly_rd_required_inr),
+              interest_rate_pct: Number(item.rd_rate_pct),
+              start_date: startIso,
+              maturity_date: matDt.toISOString().slice(0, 10),
+              auto_renew: false,
+              notes: `Goal: ${item.goal_name}`,
+            };
+          }
+        }
+        if (!payload) return;
+        await withButtonBusy(btn, "Saving...", async () => {
+          await apiFetch("/api/portfolio", { method: "POST", body: JSON.stringify(payload) });
+          btn.textContent = "Tracked in My Deposits ✓";
+          btn.disabled = true;
+          showToast("Saved to My Deposits ✓");
+        });
+      });
+    });
 
     // Bind Feedback handlers
     const fbStatus = document.getElementById("fb-status");
@@ -1806,49 +2145,13 @@
     await refreshSessionState(true);
   });
 
-  // Agentic Financial Copilot on Planner Home
-  const copilotForm = document.getElementById("copilot-form");
-  const copilotPrompt = document.getElementById("copilot-prompt");
-  const copilotLiveSearch = document.getElementById("copilot-live-search");
-  const copilotError = document.getElementById("copilot-error");
-  const copilotOutput = document.getElementById("copilot-output");
-  const btnCopilotAsk = document.getElementById("btn-copilot-ask");
-
-  async function submitCopilotPrompt(text) {
-    if (!copilotOutput) return;
-    if (copilotError) copilotError.textContent = "";
-    await withButtonBusy(btnCopilotAsk, "Analyzing...", async () => {
-      copilotOutput.classList.remove("hidden");
-      copilotOutput.innerHTML = '<span class="loading-inline"><span class="spinner" aria-hidden="true"></span> Running multi-agent tools...</span>';
-      try {
-        const res = await apiFetch("/api/copilot/ask", {
-          method: "POST",
-          body: JSON.stringify({
-            prompt: text,
-            tax_slab_pct: Number((document.getElementById("lump_tax_slab") || {}).value || 20),
-            include_live_search: Boolean(copilotLiveSearch && copilotLiveSearch.checked),
-          }),
-        });
-        renderCopilotResult(copilotOutput, res.copilot);
-      } catch (err) {
-        copilotOutput.classList.add("hidden");
-        if (copilotError) copilotError.textContent = err.message || "Enter a question for the copilot.";
-      }
-    });
-  }
-
-  if (copilotForm && copilotPrompt) {
-    copilotForm.addEventListener("submit", (e) => {
-      e.preventDefault();
-      submitCopilotPrompt(copilotPrompt.value);
-    });
-    document.querySelectorAll(".copilot-chip").forEach((chip) => {
-      chip.addEventListener("click", () => {
-        copilotPrompt.value = chip.dataset.cp || "";
-        submitCopilotPrompt(copilotPrompt.value);
-      });
-    });
-  }
-
   refreshSessionState();
+  const sweepAmt = Number(new URLSearchParams(window.location.search).get("sweep") || 0);
+  if (sweepAmt >= 5000 && corpusInput) {
+    corpusInput.value = String(sweepAmt);
+    setLumpPurpose("growth");
+    switchMode("lump_sum");
+    lumpForm.dispatchEvent(new Event("submit", { cancelable: true }));
+    showToast(`Pre-filled ${formatINR(sweepAmt)} profit-sweep FD plan ✓`);
+  }
 })();
