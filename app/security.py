@@ -629,3 +629,47 @@ def security_headers() -> dict[str, str]:
         "Cross-Origin-Resource-Policy": "same-origin",
         "X-Permitted-Cross-Domain-Policies": "none",
     }
+
+
+def generate_totp_secret() -> str:
+    """Generate a 160-bit Base32 TOTP secret (RFC 6238)."""
+    import base64
+    return base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
+
+
+def generate_totp_code(secret: str, for_time: int | None = None, step: int = 30, digits: int = 6) -> str:
+    """Compute an RFC 6238 6-digit TOTP code using HMAC-SHA1."""
+    import base64
+    import struct
+    clean = (secret or "").strip().upper().replace(" ", "")
+    if not clean:
+        return ""
+    pad = (-len(clean)) % 8
+    key = base64.b32decode(clean + ("=" * pad), casefold=True)
+    counter = int((for_time if for_time is not None else time.time()) // step)
+    msg = struct.pack(">Q", counter)
+    digest = hmac.new(key, msg, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code_int = struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF
+    return str(code_int % (10**digits)).zfill(digits)
+
+
+def verify_totp_code(secret: str, code: str, window: int = 1, step: int = 30) -> bool:
+    """Verify a 6-digit TOTP code with ±window time-step tolerance (constant-time)."""
+    clean_code = re.sub(r"\s+", "", str(code or ""))
+    if not re.fullmatch(r"\d{6}", clean_code):
+        return False
+    now = int(time.time())
+    for delta in range(-window, window + 1):
+        expected = generate_totp_code(secret, for_time=now + delta * step, step=step)
+        if expected and hmac.compare_digest(expected, clean_code):
+            return True
+    return False
+
+
+def build_totp_uri(secret: str, username: str, issuer: str = "VaultStep") -> str:
+    """Build an otpauth://totp/... URI compatible with Google Authenticator / Authy."""
+    from urllib.parse import quote
+
+    label = quote(f"{issuer}:{username}")
+    return f"otpauth://totp/{label}?secret={quote(secret)}&issuer={quote(issuer)}&algorithm=SHA1&digits=6&period=30"

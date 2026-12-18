@@ -829,6 +829,10 @@ def render_account_page(csrf_token: str) -> str:
             <input id="login_password" type="password" maxlength="128" required />
             <span class="field-error" data-err="password"></span>
           </div>
+          <div id="login-totp-row" class="form-field hidden">
+            <label for="login_totp_code">6-Digit Authenticator Code (MFA)</label>
+            <input id="login_totp_code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="123456" />
+          </div>
           <div id="login-form-error" class="form-alert hidden" role="alert"></div>
           <button type="submit" class="btn btn-primary btn-block" data-i18n="acc_btn_signin">Sign In</button>
         </form>
@@ -958,6 +962,25 @@ def render_account_page(csrf_token: str) -> str:
       </div>
     </section>
 
+    <section id="mfa-settings-panel" class="card hidden">
+      <div class="card-header">
+        <div>
+          <h2>Two-Factor Authentication (Authenticator App / TOTP)</h2>
+          <p id="mfa-status-text" class="muted">Protect your VaultStep account with a 6-digit TOTP authenticator app (Google Authenticator / Authy).</p>
+        </div>
+        <button id="btn-mfa-setup" type="button" class="btn btn-primary btn-sm">Setup Authenticator MFA</button>
+        <button id="btn-mfa-disable" type="button" class="btn btn-secondary btn-sm hidden">Disable MFA</button>
+      </div>
+      <div id="mfa-setup-box" class="info-box hidden">
+        <p><strong>Step 1:</strong> Add this secret key to your Authenticator app: <code id="mfa-secret-code"></code></p>
+        <div class="input-row">
+          <input id="mfa-verify-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="Enter 6-digit code to verify" />
+          <button id="btn-mfa-verify" type="button" class="btn btn-primary btn-sm">Verify &amp; Enable</button>
+        </div>
+        <div id="mfa-setup-error" class="field-error" role="alert"></div>
+      </div>
+    </section>
+
     <section id="superadmin-dashboard-panel" class="card hidden">
       <div class="card-header">
         <div>
@@ -965,6 +988,16 @@ def render_account_page(csrf_token: str) -> str:
           <p id="superadmin-dash-sub" class="muted">Loading platform summary &amp; per-user activity...</p>
         </div>
         <button id="btn-refresh-superadmin" type="button" class="btn btn-secondary btn-sm" data-i18n="btn_refresh_act">Refresh Activity</button>
+      </div>
+      <div id="superadmin-mfa-policy-bar" class="info-box">
+        <strong>Platform MFA Policy:</strong>
+        <select id="superadmin-mfa-policy" aria-label="Platform MFA Policy">
+          <option value="off">Off (Disabled globally)</option>
+          <option value="optional">Optional (Users can enable TOTP)</option>
+          <option value="required">Required (Enforce TOTP for all users)</option>
+        </select>
+        <button id="btn-save-mfa-policy" type="button" class="btn btn-secondary btn-sm">Save MFA Policy</button>
+        <span id="superadmin-mfa-status" class="muted"></span>
       </div>
       <div id="superadmin-kpi-grid" class="kpi-grid"></div>
       <h3 class="superadmin-sub-heading" data-i18n="super_user_h">User-Specific Activity Summary</h3>

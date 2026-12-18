@@ -1335,6 +1335,8 @@
     }
 
     const loginFormEl = document.getElementById("login-form");
+    const loginTotpRow = document.getElementById("login-totp-row");
+    const loginTotpInput = document.getElementById("login_totp_code");
     loginFormEl.addEventListener("submit", async (e) => {
       e.preventDefault();
       const errBox = document.getElementById("login-form-error");
@@ -1348,8 +1350,17 @@
             body: JSON.stringify({
               username: document.getElementById("login_username").value,
               password: document.getElementById("login_password").value,
+              totp_code: loginTotpInput ? loginTotpInput.value.trim() : "",
             }),
           });
+          if (res.mfa_required) {
+            if (loginTotpRow) loginTotpRow.classList.remove("hidden");
+            if (loginTotpInput) loginTotpInput.focus();
+            showToast("Enter your 6-digit authenticator code");
+            return;
+          }
+          if (loginTotpRow) loginTotpRow.classList.add("hidden");
+          if (loginTotpInput) loginTotpInput.value = "";
           updateCsrfToken(res.csrf_token);
           await refreshAccountStatus(true);
         } catch (err) {
@@ -1357,6 +1368,71 @@
         }
       });
     });
+
+    const btnMfaSetup = document.getElementById("btn-mfa-setup");
+    const btnMfaDisable = document.getElementById("btn-mfa-disable");
+    const btnMfaVerify = document.getElementById("btn-mfa-verify");
+    const mfaSetupBox = document.getElementById("mfa-setup-box");
+    const mfaSecretCode = document.getElementById("mfa-secret-code");
+    const mfaVerifyInput = document.getElementById("mfa-verify-code");
+    const mfaSetupErr = document.getElementById("mfa-setup-error");
+    if (btnMfaSetup) {
+      btnMfaSetup.addEventListener("click", async () => {
+        try {
+          const res = await apiFetch("/api/auth/mfa/setup", { method: "POST", body: JSON.stringify({}) });
+          if (mfaSecretCode) mfaSecretCode.textContent = res.secret || "";
+          if (mfaSetupBox) mfaSetupBox.classList.remove("hidden");
+          if (mfaVerifyInput) mfaVerifyInput.focus();
+        } catch (err) {
+          showToast(err.message || "Unable to start MFA setup.");
+        }
+      });
+    }
+    if (btnMfaVerify) {
+      btnMfaVerify.addEventListener("click", async () => {
+        if (mfaSetupErr) mfaSetupErr.textContent = "";
+        try {
+          await apiFetch("/api/auth/mfa/verify-setup", {
+            method: "POST",
+            body: JSON.stringify({ totp_code: mfaVerifyInput ? mfaVerifyInput.value.trim() : "" }),
+          });
+          if (mfaSetupBox) mfaSetupBox.classList.add("hidden");
+          if (mfaVerifyInput) mfaVerifyInput.value = "";
+          showToast("Authenticator MFA enabled");
+          await refreshAccountStatus(true);
+        } catch (err) {
+          if (mfaSetupErr) mfaSetupErr.textContent = err.message || "Invalid code.";
+        }
+      });
+    }
+    if (btnMfaDisable) {
+      btnMfaDisable.addEventListener("click", async () => {
+        try {
+          await apiFetch("/api/auth/mfa/disable", { method: "POST", body: JSON.stringify({}) });
+          showToast("Authenticator MFA disabled");
+          await refreshAccountStatus(true);
+        } catch (err) {
+          showToast(err.message || "Unable to disable MFA.");
+        }
+      });
+    }
+    const btnSaveMfaPolicy = document.getElementById("btn-save-mfa-policy");
+    const superMfaSelect = document.getElementById("superadmin-mfa-policy");
+    const superMfaStatus = document.getElementById("superadmin-mfa-status");
+    if (btnSaveMfaPolicy && superMfaSelect) {
+      btnSaveMfaPolicy.addEventListener("click", async () => {
+        try {
+          const res = await apiFetch("/api/superadmin/mfa-policy", {
+            method: "POST",
+            body: JSON.stringify({ mfa_policy: superMfaSelect.value }),
+          });
+          if (superMfaStatus) superMfaStatus.textContent = `Saved: ${res.mfa_policy}`;
+          showToast(`Platform MFA policy set to ${res.mfa_policy}`);
+        } catch (err) {
+          showToast(err.message || "Failed to update MFA policy.");
+        }
+      });
+    }
 
     const registerFormEl = document.getElementById("register-form");
     registerFormEl.addEventListener("submit", async (e) => {
@@ -1910,9 +1986,59 @@
     }
   }
 
+  let idleWarnTimer = null;
+  let idleLogoutTimer = null;
+  let idleListenersBound = false;
+  function resetIdleTimers(timeoutSec) {
+    if (idleWarnTimer) clearTimeout(idleWarnTimer);
+    if (idleLogoutTimer) clearTimeout(idleLogoutTimer);
+    if (!timeoutSec) return;
+    const ms = Math.max(60, Number(timeoutSec)) * 1000;
+    if (ms > 65000) {
+      idleWarnTimer = setTimeout(() => {
+        showToast("Session idle — signing out in 60s");
+      }, ms - 60000);
+    }
+    idleLogoutTimer = setTimeout(async () => {
+      try {
+        await apiFetch("/api/auth/logout", { method: "POST", body: JSON.stringify({}) });
+      } catch (_) {}
+      window.location.href = "/account";
+    }, ms);
+  }
+
   async function refreshSessionState(forceRefresh = false) {
     const data = await getSessionSnapshot(forceRefresh);
     const isLoggedIn = Boolean(data.current_user);
+    if (isLoggedIn) {
+      const idleSec = Number(data.idle_timeout_seconds || 900);
+      resetIdleTimers(idleSec);
+      if (!idleListenersBound) {
+        idleListenersBound = true;
+        ["mousemove", "keydown", "click", "touchstart"].forEach((evt) => {
+          document.addEventListener(evt, () => resetIdleTimers(idleSec), { passive: true });
+        });
+      }
+    } else {
+      resetIdleTimers(0);
+    }
+    const mfaPanel = document.getElementById("mfa-settings-panel");
+    if (mfaPanel) {
+      mfaPanel.classList.toggle("hidden", !isLoggedIn);
+      const mfaOn = Boolean(data.current_user && data.current_user.mfa_enabled);
+      const btnSetup = document.getElementById("btn-mfa-setup");
+      const btnDisable = document.getElementById("btn-mfa-disable");
+      const mfaStatusText = document.getElementById("mfa-status-text");
+      if (btnSetup) btnSetup.classList.toggle("hidden", mfaOn);
+      if (btnDisable) btnDisable.classList.toggle("hidden", !mfaOn);
+      if (mfaStatusText) {
+        mfaStatusText.textContent = mfaOn
+          ? `TOTP MFA is ENABLED (Platform policy: ${data.mfa_policy || "off"}).`
+          : `TOTP MFA is not enabled yet (Platform policy: ${data.mfa_policy || "off"}).`;
+      }
+    }
+    const superMfaSelect = document.getElementById("superadmin-mfa-policy");
+    if (superMfaSelect && data.mfa_policy) superMfaSelect.value = data.mfa_policy;
     const isSuper = Boolean(data.current_user && data.current_user.role === "superadmin");
     const hasByok = isLoggedIn && Boolean(sessionStorage.getItem("vs_byok_gemini_key"));
     if (byokBox) byokBox.classList.toggle("hidden", !isLoggedIn || isSuper);

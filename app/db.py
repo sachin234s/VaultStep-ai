@@ -1,3 +1,4 @@
+
 """SQLite persistence layer with parameterized queries."""
 
 from __future__ import annotations
@@ -149,7 +150,15 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 phone TEXT NOT NULL DEFAULT '',
                 notify_channel TEXT NOT NULL DEFAULT 'IN_APP',
                 password_hash TEXT NOT NULL,
+                totp_secret TEXT NOT NULL DEFAULT '',
+                mfa_enabled INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS notification_outbox (
@@ -1336,20 +1345,80 @@ def detach_user_from_session(session_id: str, db_path: Path = DB_PATH) -> str:
 
 
 def resolve_owner_key(session_id: str, db_path: Path = DB_PATH) -> tuple[str, dict[str, Any] | None]:
+    import os
+    idle_limit = max(60, int(os.environ.get("VAULTSTEP_IDLE_TIMEOUT_SECONDS", "900")))
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
     with get_connection(db_path) as conn:
         row = conn.execute(
             """
-            SELECT u.id, u.username, u.display_name, u.role, u.email, u.phone, u.notify_channel, u.created_at
+            SELECT u.id, u.username, u.display_name, u.role, u.email, u.phone, u.notify_channel,
+                   u.mfa_enabled, u.created_at, s.last_seen_at
             FROM sessions s
             JOIN users u ON u.id = s.user_id
             WHERE s.session_id = ?
             """,
             (session_id,),
         ).fetchone()
-    if row:
-        user = dict(row)
-        return f"user:{user['id']}", user
+        if row:
+            data = dict(row)
+            last_seen_raw = data.pop("last_seen_at", "")
+            expired = False
+            if last_seen_raw:
+                try:
+                    last_dt = datetime.fromisoformat(last_seen_raw.replace("Z", "+00:00"))
+                    if (now_dt - last_dt).total_seconds() > idle_limit:
+                        expired = True
+                except ValueError:
+                    pass
+            if expired:
+                conn.execute("UPDATE sessions SET user_id = NULL WHERE session_id = ?", (session_id,))
+                return f"sess:{session_id}", None
+            conn.execute("UPDATE sessions SET last_seen_at = ? WHERE session_id = ?", (now_iso, session_id))
+            return f"user:{data['id']}", data
     return f"sess:{session_id}", None
+
+
+def get_mfa_policy(db_path: Path = DB_PATH) -> str:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = 'mfa_policy'").fetchone()
+    val = (row["value"] if row else "off").lower()
+    return val if val in {"off", "optional", "required"} else "off"
+
+
+def set_mfa_policy(policy: str, db_path: Path = DB_PATH) -> str:
+    clean = (policy or "off").strip().lower()
+    if clean not in {"off", "optional", "required"}:
+        raise ValueError("mfa_policy must be 'off', 'optional', or 'required'.")
+    now = utc_now_iso()
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value, updated_at) VALUES ('mfa_policy', ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            (clean, now),
+        )
+    return clean
+
+
+def set_user_totp_secret(user_id: int, secret: str, db_path: Path = DB_PATH) -> None:
+    with get_connection(db_path) as conn:
+        conn.execute("UPDATE users SET totp_secret = ? WHERE id = ?", (secret, user_id))
+
+
+def set_user_mfa_enabled(user_id: int, enabled: bool, db_path: Path = DB_PATH) -> None:
+    with get_connection(db_path) as conn:
+        conn.execute("UPDATE users SET mfa_enabled = ? WHERE id = ?", (1 if enabled else 0, user_id))
+
+
+def get_user_mfa_state(user_id: int, db_path: Path = DB_PATH) -> dict[str, Any]:
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, username, role, totp_secret, mfa_enabled FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    return dict(row) if row else {}
 
 
 def add_user_deposit(

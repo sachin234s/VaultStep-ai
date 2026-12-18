@@ -46,6 +46,7 @@ from app.db import (
     ensure_session,
     get_admin_and_superadmin_counts,
     get_global_feedback_stats,
+    get_mfa_policy,
     get_preferences,
     get_preferences_with_owner,
     get_rate_alerts,
@@ -53,6 +54,10 @@ from app.db import (
     get_session_feedback,
     get_session_history,
     get_session_public_stats,
+    get_user_mfa_state,
+    set_mfa_policy,
+    set_user_mfa_enabled,
+    set_user_totp_secret,
     get_user_by_id,
     get_user_by_username,
     init_db,
@@ -531,6 +536,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             )
             return
         if path == "/api/session":
+            import os
             bundle = get_session_bundle(sid, self.db_path)
             portfolio_info = enrich_portfolio(bundle["deposits"], db_path=self.db_path)
             notifs = bundle["notifications"]
@@ -551,6 +557,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 {
                     "csrf_token": csrf,
                     "current_user": bundle["current_user"],
+                    "mfa_policy": get_mfa_policy(self.db_path),
+                    "idle_timeout_seconds": max(60, int(os.environ.get("VAULTSTEP_IDLE_TIMEOUT_SECONDS", "900"))),
                     "has_admin": bundle["has_admin"],
                     "has_superadmin": bundle["has_superadmin"],
                     "consent_analytics": bundle["consent_analytics"],
@@ -926,13 +934,76 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 _LOG.warning("Authentication failed for login attempt", extra={"event": "auth.login_failed", "status": 401})
                 self._send_json(401, {"error": "Invalid username or password."}, sid, is_new)
                 return
+            mfa_policy = get_mfa_policy(self.db_path)
+            user_mfa_on = bool(user_row.get("mfa_enabled")) and mfa_policy != "off"
+            if user_mfa_on and user_row.get("totp_secret"):
+                totp_code = str(data.get("totp_code", "")).strip()
+                if not totp_code:
+                    self._send_json(200, {"mfa_required": True, "username": user_row["username"]}, sid, is_new)
+                    return
+                from app.security import verify_totp_code
+                if not verify_totp_code(user_row["totp_secret"], totp_code):
+                    self._send_json(401, {"error": "Invalid 6-digit authenticator code."}, sid, is_new)
+                    return
             new_sid = attach_user_to_session(sid, int(user_row["id"]), db_path=self.db_path)
             _LOG.info("User authenticated role=%s", user_row["role"], extra={"event": "auth.login", "status": 200})
             safe_user = {
                 k: user_row[k]
-                for k in ("id", "username", "display_name", "role", "email", "phone", "notify_channel", "created_at")
+                for k in ("id", "username", "display_name", "role", "email", "phone", "notify_channel", "mfa_enabled", "created_at")
             }
             self._send_json(200, {"user": safe_user, "csrf_token": generate_csrf_token(new_sid)}, new_sid, True)
+            return
+
+        if path == "/api/auth/mfa/setup":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user:
+                self._send_json(401, {"error": "Sign in to configure MFA."}, sid, is_new)
+                return
+            from app.security import build_totp_uri, generate_totp_secret
+            secret = generate_totp_secret()
+            set_user_totp_secret(int(current_user["id"]), secret, db_path=self.db_path)
+            self._send_json(200, {"secret": secret, "otpauth_uri": build_totp_uri(secret, current_user["username"])}, sid, is_new)
+            return
+
+        if path == "/api/auth/mfa/verify-setup":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user:
+                self._send_json(401, {"error": "Sign in to verify MFA."}, sid, is_new)
+                return
+            from app.security import verify_totp_code
+            mfa_state = get_user_mfa_state(int(current_user["id"]), db_path=self.db_path)
+            totp_code = str(data.get("totp_code", "")).strip()
+            if not mfa_state.get("totp_secret") or not verify_totp_code(mfa_state["totp_secret"], totp_code):
+                self._send_json(422, {"error": "Invalid 6-digit authenticator code."}, sid, is_new)
+                return
+            set_user_mfa_enabled(int(current_user["id"]), True, db_path=self.db_path)
+            self._send_json(200, {"mfa_enabled": True}, sid, is_new)
+            return
+
+        if path == "/api/auth/mfa/disable":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user:
+                self._send_json(401, {"error": "Sign in to manage MFA."}, sid, is_new)
+                return
+            if get_mfa_policy(self.db_path) == "required" and current_user["role"] != "superadmin":
+                self._send_json(403, {"error": "SuperAdmin requires MFA for all accounts."}, sid, is_new)
+                return
+            set_user_mfa_enabled(int(current_user["id"]), False, db_path=self.db_path)
+            set_user_totp_secret(int(current_user["id"]), "", db_path=self.db_path)
+            self._send_json(200, {"mfa_enabled": False}, sid, is_new)
+            return
+
+        if path == "/api/superadmin/mfa-policy":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user or current_user["role"] != "superadmin":
+                self._send_json(403, {"error": "SuperAdmin role required."}, sid, is_new)
+                return
+            try:
+                policy = set_mfa_policy(str(data.get("mfa_policy", "off")), db_path=self.db_path)
+            except ValueError as exc:
+                self._send_json(422, {"error": str(exc)}, sid, is_new)
+                return
+            self._send_json(200, {"mfa_policy": policy}, sid, is_new)
             return
 
         if path == "/api/account/notifications":
