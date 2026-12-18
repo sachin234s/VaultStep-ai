@@ -185,6 +185,24 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
             );
 
+            CREATE TABLE IF NOT EXISTS user_passkeys (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                credential_id TEXT UNIQUE NOT NULL,
+                public_key TEXT NOT NULL,
+                sign_count INTEGER NOT NULL DEFAULT 0,
+                label TEXT NOT NULL DEFAULT 'Passkey',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS webauthn_challenges (
+                session_id TEXT PRIMARY KEY,
+                challenge TEXT NOT NULL,
+                user_id INTEGER,
+                created_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS learned_preferences (
                 session_id TEXT PRIMARY KEY,
                 owner_key TEXT NOT NULL DEFAULT '',
@@ -1380,10 +1398,13 @@ def resolve_owner_key(session_id: str, db_path: Path = DB_PATH) -> tuple[str, di
 
 
 def get_mfa_policy(db_path: Path = DB_PATH) -> str:
-    with get_connection(db_path) as conn:
-        row = conn.execute("SELECT value FROM app_settings WHERE key = 'mfa_policy'").fetchone()
-    val = (row["value"] if row else "off").lower()
-    return val if val in {"off", "optional", "required"} else "off"
+    try:
+        with get_connection(db_path) as conn:
+            row = conn.execute("SELECT value FROM app_settings WHERE key = 'mfa_policy'").fetchone()
+        val = (row["value"] if row else "off").lower()
+        return val if val in {"off", "optional", "required"} else "off"
+    except Exception:
+        return "off"
 
 
 def set_mfa_policy(policy: str, db_path: Path = DB_PATH) -> str:
@@ -1410,6 +1431,88 @@ def set_user_totp_secret(user_id: int, secret: str, db_path: Path = DB_PATH) -> 
 def set_user_mfa_enabled(user_id: int, enabled: bool, db_path: Path = DB_PATH) -> None:
     with get_connection(db_path) as conn:
         conn.execute("UPDATE users SET mfa_enabled = ? WHERE id = ?", (1 if enabled else 0, user_id))
+
+
+def save_webauthn_challenge(session_id: str, challenge: str, user_id: int | None = None, db_path: Path = DB_PATH) -> None:
+    now = utc_now_iso()
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO webauthn_challenges (session_id, challenge, user_id, created_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(session_id) DO UPDATE SET
+                challenge = excluded.challenge,
+                user_id = excluded.user_id,
+                created_at = excluded.created_at
+            """,
+            (session_id, challenge, user_id, now),
+        )
+
+
+def pop_webauthn_challenge(session_id: str, db_path: Path = DB_PATH) -> tuple[str, int | None] | None:
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT challenge, user_id FROM webauthn_challenges WHERE session_id = ?",
+            (session_id,),
+        ).fetchone()
+        if not row:
+            return None
+        conn.execute("DELETE FROM webauthn_challenges WHERE session_id = ?", (session_id,))
+        return str(row["challenge"]), (int(row["user_id"]) if row["user_id"] is not None else None)
+
+
+def save_user_passkey(
+    user_id: int,
+    credential_id: str,
+    public_key: str,
+    sign_count: int = 0,
+    label: str = "Passkey",
+    db_path: Path = DB_PATH,
+) -> None:
+    now = utc_now_iso()
+    with get_connection(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO user_passkeys (user_id, credential_id, public_key, sign_count, label, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (user_id, credential_id, public_key, int(sign_count), label or "Passkey", now),
+        )
+
+
+def get_user_passkeys(user_id: int, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, credential_id, public_key, sign_count, label, created_at FROM user_passkeys WHERE user_id = ? ORDER BY id DESC",
+            (user_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_passkey_by_credential_id(credential_id: str, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, user_id, credential_id, public_key, sign_count, label, created_at FROM user_passkeys WHERE credential_id = ?",
+            (credential_id,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def update_passkey_sign_count(credential_id: str, sign_count: int, db_path: Path = DB_PATH) -> None:
+    with get_connection(db_path) as conn:
+        conn.execute(
+            "UPDATE user_passkeys SET sign_count = ? WHERE credential_id = ?",
+            (int(sign_count), credential_id),
+        )
+
+
+def delete_user_passkey(user_id: int, passkey_id: int, db_path: Path = DB_PATH) -> bool:
+    with get_connection(db_path) as conn:
+        cur = conn.execute(
+            "DELETE FROM user_passkeys WHERE id = ? AND user_id = ?",
+            (int(passkey_id), int(user_id)),
+        )
+        return cur.rowcount > 0
 
 
 def get_user_mfa_state(user_id: int, db_path: Path = DB_PATH) -> dict[str, Any]:

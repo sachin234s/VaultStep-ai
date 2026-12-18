@@ -42,11 +42,14 @@ from app.db import (
     count_superadmins,
     create_user_with_bootstrap,
     delete_user_deposit,
+    delete_user_passkey,
     detach_user_from_session,
     ensure_session,
     get_admin_and_superadmin_counts,
+    get_connection,
     get_global_feedback_stats,
     get_mfa_policy,
+    get_passkey_by_credential_id,
     get_preferences,
     get_preferences_with_owner,
     get_rate_alerts,
@@ -55,9 +58,14 @@ from app.db import (
     get_session_history,
     get_session_public_stats,
     get_user_mfa_state,
+    get_user_passkeys,
+    pop_webauthn_challenge,
+    save_user_passkey,
+    save_webauthn_challenge,
     set_mfa_policy,
     set_user_mfa_enabled,
     set_user_totp_secret,
+    update_passkey_sign_count,
     get_user_by_id,
     get_user_by_username,
     init_db,
@@ -951,13 +959,26 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 k: user_row[k]
                 for k in ("id", "username", "display_name", "role", "email", "phone", "notify_channel", "mfa_enabled", "created_at")
             }
-            self._send_json(200, {"user": safe_user, "csrf_token": generate_csrf_token(new_sid)}, new_sid, True)
+            self._send_json(
+                200,
+                {
+                    "user": safe_user,
+                    "csrf_token": generate_csrf_token(new_sid),
+                    "mfa_setup_required": mfa_policy == "required" and not bool(user_row.get("mfa_enabled")),
+                },
+                new_sid,
+                True,
+            )
             return
 
         if path == "/api/auth/mfa/setup":
             _, current_user = resolve_owner_key(sid, self.db_path)
             if not current_user:
                 self._send_json(401, {"error": "Sign in to configure MFA."}, sid, is_new)
+                return
+            mfa_state = get_user_mfa_state(int(current_user["id"]), db_path=self.db_path)
+            if mfa_state and mfa_state.get("mfa_enabled"):
+                self._send_json(409, {"error": "MFA is already enabled. Disable it first to re-enroll."}, sid, is_new)
                 return
             from app.security import build_totp_uri, generate_totp_secret
             secret = generate_totp_secret()
@@ -969,6 +990,10 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             _, current_user = resolve_owner_key(sid, self.db_path)
             if not current_user:
                 self._send_json(401, {"error": "Sign in to verify MFA."}, sid, is_new)
+                return
+            ok_ip, retry_ip = self.auth_rate_limiter.allow(f"mfa-verify:{client_ip}:{current_user['id']}")
+            if not ok_ip:
+                self._send_json(429, {"error": f"Too many verification attempts. Retry in {retry_ip}s."}, sid, is_new)
                 return
             from app.security import verify_totp_code
             mfa_state = get_user_mfa_state(int(current_user["id"]), db_path=self.db_path)
@@ -988,6 +1013,13 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             if get_mfa_policy(self.db_path) == "required" and current_user["role"] != "superadmin":
                 self._send_json(403, {"error": "SuperAdmin requires MFA for all accounts."}, sid, is_new)
                 return
+            mfa_state = get_user_mfa_state(int(current_user["id"]), db_path=self.db_path)
+            if mfa_state and mfa_state.get("mfa_enabled") and mfa_state.get("totp_secret"):
+                totp_code = str(data.get("totp_code", "")).strip()
+                from app.security import verify_totp_code
+                if not verify_totp_code(mfa_state["totp_secret"], totp_code):
+                    self._send_json(422, {"error": "Enter your current 6-digit authenticator code to disable MFA."}, sid, is_new)
+                    return
             set_user_mfa_enabled(int(current_user["id"]), False, db_path=self.db_path)
             set_user_totp_secret(int(current_user["id"]), "", db_path=self.db_path)
             self._send_json(200, {"mfa_enabled": False}, sid, is_new)
@@ -1004,6 +1036,159 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 self._send_json(422, {"error": str(exc)}, sid, is_new)
                 return
             self._send_json(200, {"mfa_policy": policy}, sid, is_new)
+            return
+
+        if path == "/api/auth/passkey/list":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user:
+                self._send_json(401, {"error": "Sign in to view passkeys."}, sid, is_new)
+                return
+            rows = get_user_passkeys(int(current_user["id"]), db_path=self.db_path)
+            self._send_json(
+                200,
+                {"passkeys": [{"id": r["id"], "label": r["label"], "created_at": r["created_at"]} for r in rows]},
+                sid,
+                is_new,
+            )
+            return
+
+        if path == "/api/auth/passkey/register-options":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user:
+                self._send_json(401, {"error": "Sign in to register a passkey."}, sid, is_new)
+                return
+            from webauthn import generate_registration_options, options_to_json
+            from webauthn.helpers import bytes_to_base64url
+            from webauthn.helpers.structs import AuthenticatorSelectionCriteria, UserVerificationRequirement
+
+            host = (self.headers.get("Host") or "localhost").split(":")[0]
+            existing = get_user_passkeys(int(current_user["id"]), db_path=self.db_path)
+            options = generate_registration_options(
+                rp_id=host,
+                rp_name="VaultStep",
+                user_id=str(current_user["id"]).encode("utf-8"),
+                user_name=current_user["username"],
+                user_display_name=current_user.get("display_name") or current_user["username"],
+                authenticator_selection=AuthenticatorSelectionCriteria(
+                    user_verification=UserVerificationRequirement.PREFERRED,
+                ),
+            )
+            save_webauthn_challenge(sid, bytes_to_base64url(options.challenge), int(current_user["id"]), db_path=self.db_path)
+            opts_dict = json.loads(options_to_json(options))
+            opts_dict["excludeCredentials"] = [
+                {"id": p["credential_id"], "type": "public-key"} for p in existing
+            ]
+            self._send_json(200, {"options": opts_dict}, sid, is_new)
+            return
+
+        if path == "/api/auth/passkey/register-verify":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user:
+                self._send_json(401, {"error": "Sign in to verify passkey."}, sid, is_new)
+                return
+            chal = pop_webauthn_challenge(sid, db_path=self.db_path)
+            if not chal or chal[1] != int(current_user["id"]):
+                self._send_json(400, {"error": "Passkey registration challenge expired or missing."}, sid, is_new)
+                return
+            from webauthn import verify_registration_response
+            from webauthn.helpers import base64url_to_bytes, bytes_to_base64url
+
+            host = (self.headers.get("Host") or "localhost").split(":")[0]
+            origin = self.headers.get("Origin") or f"{'https' if self._is_https() else 'http'}://{self.headers.get('Host') or 'localhost'}"
+            try:
+                verification = verify_registration_response(
+                    credential=data.get("credential"),
+                    expected_challenge=base64url_to_bytes(chal[0]),
+                    expected_rp_id=host,
+                    expected_origin=origin,
+                )
+            except Exception as exc:
+                self._send_json(422, {"error": f"Passkey verification failed: {exc}"}, sid, is_new)
+                return
+            label = sanitize_text(data.get("label") or "Device Passkey", max_len=60) or "Device Passkey"
+            save_user_passkey(
+                user_id=int(current_user["id"]),
+                credential_id=bytes_to_base64url(verification.credential_id),
+                public_key=bytes_to_base64url(verification.credential_public_key),
+                sign_count=verification.sign_count,
+                label=label,
+                db_path=self.db_path,
+            )
+            self._send_json(200, {"registered": True, "label": label}, sid, is_new)
+            return
+
+        if path == "/api/auth/passkey/login-options":
+            ok_ip, retry_ip = self.auth_rate_limiter.allow(f"passkey-opt:{client_ip}")
+            if not ok_ip:
+                self._send_json(429, {"error": f"Too many attempts. Retry in {retry_ip}s."}, sid, is_new)
+                return
+            from webauthn import generate_authentication_options, options_to_json
+            from webauthn.helpers import bytes_to_base64url
+            from webauthn.helpers.structs import UserVerificationRequirement
+
+            host = (self.headers.get("Host") or "localhost").split(":")[0]
+            options = generate_authentication_options(
+                rp_id=host,
+                user_verification=UserVerificationRequirement.PREFERRED,
+            )
+            save_webauthn_challenge(sid, bytes_to_base64url(options.challenge), None, db_path=self.db_path)
+            self._send_json(200, {"options": json.loads(options_to_json(options))}, sid, is_new)
+            return
+
+        if path == "/api/auth/passkey/login-verify":
+            ok_ip, retry_ip = self.auth_rate_limiter.allow(f"passkey-login:{client_ip}")
+            if not ok_ip:
+                self._send_json(429, {"error": f"Too many attempts. Retry in {retry_ip}s."}, sid, is_new)
+                return
+            chal = pop_webauthn_challenge(sid, db_path=self.db_path)
+            if not chal:
+                self._send_json(400, {"error": "Passkey login challenge expired or missing."}, sid, is_new)
+                return
+            cred = data.get("credential") or {}
+            cred_id = str(cred.get("id") or "").strip()
+            passkey_row = get_passkey_by_credential_id(cred_id, db_path=self.db_path)
+            if not passkey_row:
+                self._send_json(401, {"error": "Unknown passkey credential."}, sid, is_new)
+                return
+            from webauthn import verify_authentication_response
+            from webauthn.helpers import base64url_to_bytes
+
+            host = (self.headers.get("Host") or "localhost").split(":")[0]
+            origin = self.headers.get("Origin") or f"{'https' if self._is_https() else 'http'}://{self.headers.get('Host') or 'localhost'}"
+            try:
+                verification = verify_authentication_response(
+                    credential=cred,
+                    expected_challenge=base64url_to_bytes(chal[0]),
+                    expected_rp_id=host,
+                    expected_origin=origin,
+                    credential_public_key=base64url_to_bytes(passkey_row["public_key"]),
+                    credential_current_sign_count=int(passkey_row["sign_count"]),
+                )
+            except Exception as exc:
+                self._send_json(401, {"error": f"Passkey authentication failed: {exc}"}, sid, is_new)
+                return
+            update_passkey_sign_count(cred_id, verification.new_sign_count, db_path=self.db_path)
+            with get_connection(self.db_path) as conn:
+                urow = conn.execute(
+                    "SELECT id, username, display_name, role, email, phone, notify_channel, mfa_enabled, created_at FROM users WHERE id = ?",
+                    (int(passkey_row["user_id"]),),
+                ).fetchone()
+            if not urow:
+                self._send_json(401, {"error": "Account not found."}, sid, is_new)
+                return
+            user_dict = dict(urow)
+            new_sid = attach_user_to_session(sid, int(user_dict["id"]), db_path=self.db_path)
+            _LOG.info("User authenticated via passkey role=%s", user_dict["role"], extra={"event": "auth.login_passkey", "status": 200})
+            self._send_json(200, {"user": user_dict, "csrf_token": generate_csrf_token(new_sid)}, new_sid, True)
+            return
+
+        if path == "/api/auth/passkey/delete":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user:
+                self._send_json(401, {"error": "Sign in to manage passkeys."}, sid, is_new)
+                return
+            deleted = delete_user_passkey(int(current_user["id"]), int(data.get("id") or 0), db_path=self.db_path)
+            self._send_json(200, {"deleted": deleted}, sid, is_new)
             return
 
         if path == "/api/account/notifications":

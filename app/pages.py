@@ -196,6 +196,11 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
     <div class="sebi-warning-box" role="note">
       <strong>SEBI Educational &amp; Simulation Warning:</strong> VaultStep Copilot provides deterministic tax/break-even math and educational portfolio risk scenarios only—never SEBI-registered Buy/Sell investment advice.
     </div>
+    <div class="input-row" aria-label="Proactive FD, RD &amp; Equity questions">
+      <button type="button" class="btn btn-secondary btn-sm copilot-chip" data-q="Should I break my 6.5% FD for an 8.2% FD?">Break vs Hold FD?</button>
+      <button type="button" class="btn btn-secondary btn-sm copilot-chip" data-q="Audit my FD/RD portfolio for DICGC ₹5L bank exposure and TDS risk">Audit DICGC &amp; TDS</button>
+      <button type="button" class="btn btn-secondary btn-sm copilot-chip" data-q="Compare my equity holdings vs FD returns">Equity vs FD Bridge</button>
+    </div>
     <form id="copilot-form" class="nl-form" novalidate>
       <div class="nl-row">
         <input id="copilot-prompt" type="text" maxlength="450" placeholder="e.g. Break ₹4L FD @ 6.5% (6M left) for 8.2%? Or audit TDS" aria-label="Ask VaultStep Agentic Copilot" />
@@ -835,6 +840,7 @@ def render_account_page(csrf_token: str) -> str:
           </div>
           <div id="login-form-error" class="form-alert hidden" role="alert"></div>
           <button type="submit" class="btn btn-primary btn-block" data-i18n="acc_btn_signin">Sign In</button>
+          <button id="btn-passkey-login" type="button" class="btn btn-secondary btn-block">Sign in with Passkey / Fingerprint</button>
         </form>
       </div>
 
@@ -966,18 +972,30 @@ def render_account_page(csrf_token: str) -> str:
       <div class="card-header">
         <div>
           <h2>Two-Factor Authentication (Authenticator App / TOTP)</h2>
-          <p id="mfa-status-text" class="muted">Protect your VaultStep account with a 6-digit TOTP authenticator app (Google Authenticator / Authy).</p>
+          <p id="mfa-status-text" class="muted" aria-live="polite">Protect your VaultStep account with a 6-digit TOTP authenticator app (Google Authenticator / Authy).</p>
         </div>
         <button id="btn-mfa-setup" type="button" class="btn btn-primary btn-sm">Setup Authenticator MFA</button>
         <button id="btn-mfa-disable" type="button" class="btn btn-secondary btn-sm hidden">Disable MFA</button>
       </div>
       <div id="mfa-setup-box" class="info-box hidden">
-        <p><strong>Step 1:</strong> Add this secret key to your Authenticator app: <code id="mfa-secret-code"></code></p>
+        <p>
+          <strong>Step 1:</strong> Add this secret key to your Authenticator app:
+          <code id="mfa-secret-code"></code>
+          <button id="btn-mfa-copy" type="button" class="btn btn-secondary btn-sm">Copy Key</button>
+        </p>
         <div class="input-row">
           <input id="mfa-verify-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="Enter 6-digit code to verify" />
           <button id="btn-mfa-verify" type="button" class="btn btn-primary btn-sm">Verify &amp; Enable</button>
         </div>
         <div id="mfa-setup-error" class="field-error" role="alert"></div>
+      </div>
+      <div id="mfa-disable-box" class="info-box hidden">
+        <p><strong>Confirm Disable MFA:</strong> Enter your current 6-digit authenticator code to disable two-factor authentication.</p>
+        <div class="input-row">
+          <input id="mfa-disable-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="Current 6-digit code" />
+          <button id="btn-mfa-disable-confirm" type="button" class="btn btn-primary btn-sm">Confirm Disable</button>
+        </div>
+        <div id="mfa-disable-error" class="field-error" role="alert"></div>
       </div>
     </section>
 
@@ -997,7 +1015,7 @@ def render_account_page(csrf_token: str) -> str:
           <option value="required">Required (Enforce TOTP for all users)</option>
         </select>
         <button id="btn-save-mfa-policy" type="button" class="btn btn-secondary btn-sm">Save MFA Policy</button>
-        <span id="superadmin-mfa-status" class="muted"></span>
+        <span id="superadmin-mfa-status" class="muted" aria-live="polite"></span>
       </div>
       <div id="superadmin-kpi-grid" class="kpi-grid"></div>
       <h3 class="superadmin-sub-heading" data-i18n="super_user_h">User-Specific Activity Summary</h3>

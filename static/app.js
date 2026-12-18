@@ -970,6 +970,17 @@
   }
 
   // ======================== ACCOUNT / ROLE PAGE LOGIC ========================
+  document.querySelectorAll(".copilot-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const inp = document.getElementById("copilot-prompt");
+      const form = document.getElementById("copilot-form");
+      if (inp && form) {
+        inp.value = btn.getAttribute("data-q") || "";
+        form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+      }
+    });
+  });
+
   const accountCard = document.getElementById("account-status-card");
   if (accountCard) {
     const adminPanel = document.getElementById("admin-users-panel");
@@ -1261,6 +1272,11 @@
         document.getElementById("btn-logout").addEventListener("click", async () => {
           const lo = await apiFetch("/api/auth/logout", { method: "POST", body: "{}" });
           updateCsrfToken(lo.csrf_token);
+          sessionStorage.removeItem("vs_byok_gemini_key");
+          ["byok-gemini-key", "login_username", "login_password", "login_totp_code", "mfa-verify-code", "mfa-disable-code"].forEach((id) => {
+            const el = document.getElementById(id);
+            if (el) el.value = "";
+          });
           await refreshAccountStatus(true);
         });
         if (notifyPanel) {
@@ -1372,10 +1388,27 @@
     const btnMfaSetup = document.getElementById("btn-mfa-setup");
     const btnMfaDisable = document.getElementById("btn-mfa-disable");
     const btnMfaVerify = document.getElementById("btn-mfa-verify");
+    const btnMfaCopy = document.getElementById("btn-mfa-copy");
     const mfaSetupBox = document.getElementById("mfa-setup-box");
     const mfaSecretCode = document.getElementById("mfa-secret-code");
     const mfaVerifyInput = document.getElementById("mfa-verify-code");
     const mfaSetupErr = document.getElementById("mfa-setup-error");
+    const mfaDisableBox = document.getElementById("mfa-disable-box");
+    const mfaDisableInput = document.getElementById("mfa-disable-code");
+    const btnMfaDisableConfirm = document.getElementById("btn-mfa-disable-confirm");
+    const mfaDisableErr = document.getElementById("mfa-disable-error");
+    if (btnMfaCopy && mfaSecretCode) {
+      btnMfaCopy.addEventListener("click", async () => {
+        const key = (mfaSecretCode.textContent || "").trim();
+        if (!key) return;
+        try {
+          await navigator.clipboard.writeText(key);
+          showToast("Authenticator key copied");
+        } catch {
+          showToast("Copy failed — please select and copy the key manually.");
+        }
+      });
+    }
     if (btnMfaSetup) {
       btnMfaSetup.addEventListener("click", async () => {
         try {
@@ -1406,13 +1439,150 @@
       });
     }
     if (btnMfaDisable) {
-      btnMfaDisable.addEventListener("click", async () => {
+      btnMfaDisable.addEventListener("click", () => {
+        if (mfaDisableErr) mfaDisableErr.textContent = "";
+        if (mfaDisableBox) mfaDisableBox.classList.toggle("hidden");
+        if (mfaDisableBox && !mfaDisableBox.classList.contains("hidden") && mfaDisableInput) {
+          mfaDisableInput.focus();
+        }
+      });
+    }
+    if (btnMfaDisableConfirm) {
+      btnMfaDisableConfirm.addEventListener("click", async () => {
+        if (mfaDisableErr) mfaDisableErr.textContent = "";
         try {
-          await apiFetch("/api/auth/mfa/disable", { method: "POST", body: JSON.stringify({}) });
+          await apiFetch("/api/auth/mfa/disable", {
+            method: "POST",
+            body: JSON.stringify({ totp_code: mfaDisableInput ? mfaDisableInput.value.trim() : "" }),
+          });
+          if (mfaDisableBox) mfaDisableBox.classList.add("hidden");
+          if (mfaDisableInput) mfaDisableInput.value = "";
           showToast("Authenticator MFA disabled");
           await refreshAccountStatus(true);
         } catch (err) {
-          showToast(err.message || "Unable to disable MFA.");
+          if (mfaDisableErr) mfaDisableErr.textContent = err.message || "Unable to disable MFA.";
+        }
+      });
+    }
+
+    function b64urlToBuf(b64url) {
+      const pad = "=".repeat((4 - (b64url.length % 4)) % 4);
+      const bin = atob(b64url.replace(/-/g, "+").replace(/_/g, "/") + pad);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return bytes.buffer;
+    }
+
+    function bufToB64url(buf) {
+      const bytes = new Uint8Array(buf);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+
+    async function refreshPasskeyList() {
+      const listEl = document.getElementById("passkey-list");
+      if (!listEl) return;
+      try {
+        const res = await apiFetch("/api/auth/passkey/list", { method: "POST", body: JSON.stringify({}) });
+        const keys = res.passkeys || [];
+        if (!keys.length) {
+          listEl.textContent = "No passkeys registered yet.";
+          return;
+        }
+        listEl.innerHTML = keys
+          .map(
+            (k) =>
+              `<div class="input-row"><span>${esc(k.label)} (${esc(String(k.created_at || "").slice(0, 10))})</span><button type="button" class="btn btn-secondary btn-sm btn-passkey-del" data-id="${k.id}">Remove</button></div>`
+          )
+          .join("");
+        listEl.querySelectorAll(".btn-passkey-del").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            await apiFetch("/api/auth/passkey/delete", {
+              method: "POST",
+              body: JSON.stringify({ id: Number(btn.getAttribute("data-id")) }),
+            });
+            showToast("Passkey removed");
+            await refreshPasskeyList();
+          });
+        });
+      } catch {
+        listEl.textContent = "";
+      }
+    }
+
+    const btnPasskeyRegister = document.getElementById("btn-passkey-register");
+    if (btnPasskeyRegister) {
+      btnPasskeyRegister.addEventListener("click", async () => {
+        if (!window.PublicKeyCredential) {
+          showToast("Passkeys / WebAuthn are not supported in this browser.");
+          return;
+        }
+        try {
+          const optRes = await apiFetch("/api/auth/passkey/register-options", { method: "POST", body: JSON.stringify({}) });
+          const pub = optRes.options;
+          pub.challenge = b64urlToBuf(pub.challenge);
+          pub.user.id = b64urlToBuf(pub.user.id);
+          if (Array.isArray(pub.excludeCredentials)) {
+            pub.excludeCredentials = pub.excludeCredentials.map((c) => ({ ...c, id: b64urlToBuf(c.id) }));
+          }
+          const cred = await navigator.credentials.create({ publicKey: pub });
+          const payload = {
+            label: navigator.platform || "Device Passkey",
+            credential: {
+              id: cred.id,
+              rawId: bufToB64url(cred.rawId),
+              type: cred.type,
+              response: {
+                attestationObject: bufToB64url(cred.response.attestationObject),
+                clientDataJSON: bufToB64url(cred.response.clientDataJSON),
+              },
+            },
+          };
+          await apiFetch("/api/auth/passkey/register-verify", { method: "POST", body: JSON.stringify(payload) });
+          showToast("Passkey / Fingerprint registered");
+          await refreshPasskeyList();
+        } catch (err) {
+          showToast(err.message || "Passkey registration cancelled or failed.");
+        }
+      });
+    }
+
+    const btnPasskeyLogin = document.getElementById("btn-passkey-login");
+    if (btnPasskeyLogin) {
+      btnPasskeyLogin.addEventListener("click", async () => {
+        if (!window.PublicKeyCredential) {
+          showToast("Passkeys / WebAuthn are not supported in this browser.");
+          return;
+        }
+        try {
+          const optRes = await apiFetch("/api/auth/passkey/login-options", { method: "POST", body: JSON.stringify({}) });
+          const pub = optRes.options;
+          pub.challenge = b64urlToBuf(pub.challenge);
+          if (Array.isArray(pub.allowCredentials)) {
+            pub.allowCredentials = pub.allowCredentials.map((c) => ({ ...c, id: b64urlToBuf(c.id) }));
+          }
+          const cred = await navigator.credentials.get({ publicKey: pub });
+          const payload = {
+            credential: {
+              id: cred.id,
+              rawId: bufToB64url(cred.rawId),
+              type: cred.type,
+              response: {
+                authenticatorData: bufToB64url(cred.response.authenticatorData),
+                clientDataJSON: bufToB64url(cred.response.clientDataJSON),
+                signature: bufToB64url(cred.response.signature),
+                userHandle: cred.response.userHandle ? bufToB64url(cred.response.userHandle) : null,
+              },
+            },
+          };
+          const res = await apiFetch("/api/auth/passkey/login-verify", { method: "POST", body: JSON.stringify(payload) });
+          if (res.csrf_token) setCsrfToken(res.csrf_token);
+          showToast("Signed in with Passkey");
+          await refreshAccountStatus(true);
+          await refreshPasskeyList();
+        } catch (err) {
+          showToast(err.message || "Passkey sign-in failed.");
         }
       });
     }

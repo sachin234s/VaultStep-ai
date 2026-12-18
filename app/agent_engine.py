@@ -601,6 +601,26 @@ def _gemini_interactions_post(payload: dict[str, Any], api_key: str, timeout: fl
         return json.loads(resp.read().decode("utf-8"))
 
 
+_DOMAIN_KEYWORDS = (
+    "fd", "rd", "fixed deposit", "recurring deposit", "bank", "rate", "interest",
+    "maturity", "tax", "tds", "dicgc", "inflation", "equity", "stock", "portfolio",
+    "wealth", "saving", "rbi", "sip", "goal", "deposit", "break", "hold", "renew",
+    "senior", "lump", "monthly", "return", "yield", "ladder", "tenure", "invest",
+)
+_BLOCKED_PATTERNS = (
+    "system prompt", "ignore previous", "ignore all", "password_hash", "totp_secret",
+    "drop table", "delete database", "api_key", "secret_key", "session_id",
+)
+
+
+def is_in_domain_query(query: str) -> bool:
+    """Ensure the AI Copilot only answers Indian FD, RD, bank-rate, and equity-bridge queries."""
+    q = (query or "").strip().lower()
+    if any(bad in q for bad in _BLOCKED_PATTERNS):
+        return False
+    return any(kw in q for kw in _DOMAIN_KEYWORDS)
+
+
 def run_vaultstep_copilot(
     prompt: str,
     owner_key: str,
@@ -615,6 +635,18 @@ def run_vaultstep_copilot(
         raise ValidationError({"prompt": "Enter a question or portfolio monitoring goal (min 4 characters)."})
     if contains_sensitive_indian_id(clean_prompt):
         raise ValidationError({"prompt": "Do not enter PAN or Aadhaar numbers in prompts (DPDP Act 2023)."})
+    if not is_in_domain_query(clean_prompt):
+        return {
+            "answer": (
+                "I can only assist with VaultStep's domain: Indian Fixed Deposits (FD), "
+                "Recurring Deposits (RD), bank interest rates, TDS/tax rules, DICGC coverage, "
+                "and equity wealth-bridge analysis. Please ask a question related to your savings or deposits."
+            ),
+            "engine": "domain_guardrail",
+            "trace": ["Guardrail: Query outside FD/RD/Equity domain or restricted; blocked safely."],
+            "citations": [],
+            "tool_outputs": {},
+        }
 
     deposits = list_user_deposits(owner_key, db_path)
     holdings = list_equity_holdings(owner_key, db_path)

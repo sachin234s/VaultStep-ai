@@ -396,6 +396,9 @@ input:not([type="checkbox"]):not([type="radio"]), select, textarea {
   min-height: 40px;
 }
 input:focus, select:focus, textarea:focus { outline: 2px solid #10b981; border-color: var(--primary); }
+.input-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.input-row > input, .input-row > select { flex: 1 1 200px; min-width: 0; }
+input[type="checkbox"], input[type="radio"] { width: 16px; height: 16px; accent-color: var(--primary); flex-shrink: 0; margin: 0; }
 .checkboxes { justify-content: center; gap: 8px; font-size: 0.85rem; }
 .checkboxes label, .tier-group label { display: flex; align-items: center; gap: 6px; font-weight: 500; cursor: pointer; }
 .tier-group { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 10px 0 6px; font-size: 0.86rem; }
