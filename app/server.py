@@ -507,6 +507,10 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         if path == "/":
             self._send_html(200, render_home_page(csrf), sid, is_new)
             return
+        if path == "/plan":
+            from app.pages import render_plan_wizard_page
+            self._send_html(200, render_plan_wizard_page(csrf), sid, is_new)
+            return
         if path == "/portfolio":
             self._send_html(200, render_portfolio_page(csrf), sid, is_new)
             return

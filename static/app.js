@@ -165,6 +165,30 @@
     toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 2600);
   }
 
+  const btnSettingsMenu = document.getElementById("btn-settings-menu");
+  const settingsDropdown = document.getElementById("settings-dropdown");
+  if (btnSettingsMenu && settingsDropdown) {
+    btnSettingsMenu.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const open = settingsDropdown.classList.toggle("hidden");
+      btnSettingsMenu.setAttribute("aria-expanded", String(!open));
+    });
+    document.addEventListener("click", () => {
+      if (!settingsDropdown.classList.contains("hidden")) {
+        settingsDropdown.classList.add("hidden");
+        btnSettingsMenu.setAttribute("aria-expanded", "false");
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !settingsDropdown.classList.contains("hidden")) {
+        settingsDropdown.classList.add("hidden");
+        btnSettingsMenu.setAttribute("aria-expanded", "false");
+        btnSettingsMenu.focus();
+      }
+    });
+    settingsDropdown.addEventListener("click", (e) => e.stopPropagation());
+  }
+
   const themeBtn = document.getElementById("theme-toggle-btn");
   function applyTheme(theme) {
     const tMode = theme === "dark" ? "dark" : "light";
@@ -970,17 +994,6 @@
   }
 
   // ======================== ACCOUNT / ROLE PAGE LOGIC ========================
-  document.querySelectorAll(".copilot-chip").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const inp = document.getElementById("copilot-prompt");
-      const form = document.getElementById("copilot-form");
-      if (inp && form) {
-        inp.value = btn.getAttribute("data-q") || "";
-        form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
-      }
-    });
-  });
-
   const accountCard = document.getElementById("account-status-card");
   if (accountCard) {
     const adminPanel = document.getElementById("admin-users-panel");
@@ -1722,6 +1735,398 @@
   // ======================== HOME PLANNER LOGIC ========================
   const lumpForm = document.getElementById("lump-form");
   const goalsForm = document.getElementById("goals-form");
+  /* Phase 2: /plan 4-Step Wizard */
+(function initPlanWizard() {
+  const shell = document.querySelector(".wizard-shell");
+  if (!shell) return;
+
+  const state = {
+    step: 1,
+    goal: "income",
+    amount: 1000000,
+    stepUp: 10,
+    months: 36,
+    senior: false,
+    tax: 20,
+    policy: "NEUTRAL",
+    banks: [],
+  };
+
+  function compactINR(n) {
+    const v = Number(n || 0);
+    if (v >= 10000000) return `₹${(v / 10000000).toFixed(2)}Cr`;
+    if (v >= 100000) return `₹${(v / 100000).toFixed(1)}L`;
+    if (v >= 1000) return `₹${Math.round(v / 1000)}k`;
+    return `₹${Math.round(v).toLocaleString("en-IN")}`;
+  }
+
+  function trackFunnel(eventName, stepNum) {
+    if (localStorage.getItem("dl_analytics_consent") !== "yes") return;
+    fetch("/api/analytics", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken || "" },
+      body: JSON.stringify({ event: eventName, step: Number(stepNum) }),
+    }).catch(() => {});
+  }
+
+  function syncUrlAndStorage(push = true) {
+    sessionStorage.setItem("vs_wizard_state", JSON.stringify(state));
+    const qs = new URLSearchParams({
+      goal: state.goal,
+      amt: String(state.amount),
+      dur: String(state.months),
+      sr: state.senior ? "1" : "0",
+      step: String(state.step),
+    });
+    const url = `/plan?${qs.toString()}`;
+    if (push) history.pushState({ step: state.step }, "", url);
+    else history.replaceState({ step: state.step }, "", url);
+  }
+
+  function showStep(stepNum, push = true) {
+    state.step = Math.max(1, Math.min(4, Number(stepNum) || 1));
+    [1, 2, 3, 4].forEach((n) => {
+      const el = document.getElementById(`wiz-step-${n}`);
+      if (el) el.classList.toggle("hidden", n !== state.step);
+    });
+    const fill = document.getElementById("wizard-progress-fill");
+    const bar = document.querySelector(".wizard-progress-bar");
+    const live = document.getElementById("wizard-live-status");
+    const labels = ["Goal", "Amount", "Duration", "Your Plan"];
+    if (fill) fill.style.width = `${state.step * 25}%`;
+    if (bar) bar.setAttribute("aria-valuenow", String(state.step));
+    if (live) live.textContent = `Step ${state.step} of 4 · ${labels[state.step - 1]}`;
+    syncUrlAndStorage(push);
+    trackFunnel("wizard_step_viewed", state.step);
+    const activeH1 = document.querySelector(`#wiz-step-${state.step} h1`);
+    if (activeH1) activeH1.focus();
+  }
+
+  // Step 1: Goal cards
+  document.querySelectorAll(".wizard-goal-card").forEach((card) => {
+    card.addEventListener("click", () => {
+      document.querySelectorAll(".wizard-goal-card").forEach((c) => {
+        c.classList.remove("active");
+        c.setAttribute("aria-pressed", "false");
+      });
+      card.classList.add("active");
+      card.setAttribute("aria-pressed", "true");
+      state.goal = card.dataset.goal || "income";
+      const stepUpWrap = document.getElementById("wiz-stepup-wrap");
+      const amtTitle = document.getElementById("wiz-amt-title");
+      const amtLabel = document.getElementById("wiz-amt-label");
+      const amtInp = document.getElementById("wiz-amount-input");
+      const amtSlider = document.getElementById("wiz-amount-slider");
+      if (state.goal === "goals") {
+        if (stepUpWrap) stepUpWrap.classList.remove("hidden");
+        if (amtTitle) amtTitle.textContent = "How much can you save each month?";
+        if (amtLabel) amtLabel.textContent = "Monthly Savings (₹)";
+        if (amtInp && Number(amtInp.value) > 200000) {
+          state.amount = 35000;
+          amtInp.value = "35000";
+          if (amtSlider) { amtSlider.min = "5000"; amtSlider.max = "200000"; amtSlider.step = "5000"; amtSlider.value = "35000"; }
+        }
+      } else {
+        if (stepUpWrap) stepUpWrap.classList.add("hidden");
+        if (amtTitle) amtTitle.textContent = "How much are you planning to invest?";
+        if (amtLabel) amtLabel.textContent = "Amount (₹)";
+        if (amtSlider) { amtSlider.min = "50000"; amtSlider.max = "5000000"; amtSlider.step = "50000"; }
+      }
+      const badge = document.getElementById("wiz-amount-compact");
+      if (badge) badge.textContent = compactINR(state.amount);
+    });
+  });
+
+  // Step 2: Amount + Slider + Senior
+  const amtInp = document.getElementById("wiz-amount-input");
+  const amtSlider = document.getElementById("wiz-amount-slider");
+  const amtBadge = document.getElementById("wiz-amount-compact");
+  const stepUpInp = document.getElementById("wiz-stepup-input");
+  const stepUpVal = document.getElementById("wiz-stepup-val");
+  const seniorToggle = document.getElementById("wiz-senior-toggle");
+
+  if (amtInp && amtSlider) {
+    amtInp.addEventListener("input", () => {
+      state.amount = Math.max(5000, Number(amtInp.value || 5000));
+      amtSlider.value = String(Math.min(Number(amtSlider.max), state.amount));
+      if (amtBadge) amtBadge.textContent = compactINR(state.amount);
+    });
+    amtSlider.addEventListener("input", () => {
+      state.amount = Number(amtSlider.value);
+      amtInp.value = String(state.amount);
+      if (amtBadge) amtBadge.textContent = compactINR(state.amount);
+    });
+  }
+  if (stepUpInp) {
+    stepUpInp.addEventListener("input", () => {
+      state.stepUp = Number(stepUpInp.value || 0);
+      if (stepUpVal) stepUpVal.textContent = `${state.stepUp}%`;
+    });
+  }
+  if (seniorToggle) {
+    seniorToggle.addEventListener("change", () => {
+      state.senior = Boolean(seniorToggle.checked);
+    });
+  }
+
+  // Step 3: Duration
+  const customMonths = document.getElementById("wiz-months-custom");
+  document.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".seg-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.months = Number(btn.dataset.months || 36);
+      if (customMonths) customMonths.value = String(state.months);
+    });
+  });
+  if (customMonths) {
+    customMonths.addEventListener("input", () => {
+      state.months = Math.max(6, Math.min(120, Number(customMonths.value || 36)));
+    });
+  }
+
+  // Step Navigation
+  document.getElementById("wiz-next-1")?.addEventListener("click", () => showStep(2));
+  document.getElementById("wiz-back-2")?.addEventListener("click", () => showStep(1));
+  document.getElementById("wiz-next-2")?.addEventListener("click", () => showStep(3));
+  document.getElementById("wiz-back-3")?.addEventListener("click", () => showStep(2));
+  document.getElementById("btn-wiz-restart")?.addEventListener("click", () => showStep(1));
+
+  function renderResults(raw) {
+    const data = (raw && raw.strategy) ? raw.strategy : (raw || {});
+    const skel = document.getElementById("wiz-skeleton");
+    const body = document.getElementById("wiz-results-body");
+    const errCard = document.getElementById("res-error-card");
+    if (skel) skel.classList.add("hidden");
+    if (body) body.classList.remove("hidden");
+    if (errCard) errCard.classList.add("hidden");
+
+    const s = data.summary || {};
+    const heroNum = document.getElementById("res-hero-number");
+    const heroCap = document.getElementById("res-hero-caption");
+    const assump = document.getElementById("res-assumptions-text");
+    if (state.goal === "income") {
+      if (heroNum) heroNum.textContent = `₹${Math.round(s.monthly_net_income_inr || 0).toLocaleString("en-IN")} / mo after tax`;
+      if (heroCap) heroCap.textContent = `Projected maturity ${compactINR(s.total_projected_maturity_inr)} at ${s.weighted_avg_rate_pct || 0}% avg`;
+    } else if (state.goal === "growth") {
+      if (heroNum) heroNum.textContent = `${compactINR(s.total_projected_maturity_inr)} at maturity`;
+      if (heroCap) heroCap.textContent = `${s.weighted_avg_rate_pct || 0}% weighted rate over ${state.months} months`;
+    } else {
+      if (heroNum) heroNum.textContent = `${compactINR(s.projected_5yr_surplus_corpus_inr || s.total_allocated_monthly_inr)} projected`;
+      if (heroCap) heroCap.textContent = `${state.stepUp}% yearly step-up · ${state.months} months`;
+    }
+    if (assump) {
+      assump.textContent = `${state.tax}% tax · ${state.senior ? "Senior 60+" : "Standard"} · ${state.policy.replace(/_/g, " ")} · ${state.banks.length ? `${state.banks.length} banks` : "Auto banks"}`;
+    }
+
+    const isGoals = state.goal === "goals";
+    document.getElementById("res-visuals-lump")?.classList.toggle("hidden", isGoals);
+    document.getElementById("res-visuals-goals")?.classList.toggle("hidden", !isGoals);
+
+    const inst = data.instruments || [];
+    const donut = document.getElementById("res-donut-chart");
+    if (donut && !isGoals) {
+      const total = inst.reduce((a, b) => a + Number(b.principal_inr || b.amount_inr || 0), 0) || 1;
+      const colors = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)"];
+      let offset = 0;
+      const segs = inst.slice(0, 4).map((x, i) => {
+        const val = Number(x.principal_inr || x.amount_inr || 0);
+        const pct = (val / total) * 100;
+        const dash = `${pct} ${100 - pct}`;
+        const el = `<circle r="15.9" cx="21" cy="21" fill="transparent" stroke="${colors[i % 4]}" stroke-width="6" stroke-dasharray="${dash}" stroke-dashoffset="${-offset}"></circle>`;
+        offset += pct;
+        return el;
+      }).join("");
+      donut.innerHTML = `<svg viewBox="0 0 42 42" width="120" height="120" role="img" aria-label="Bank allocation donut chart">${segs}</svg>`;
+    }
+
+    const ladder = document.getElementById("res-ladder-chart");
+    if (ladder && !isGoals) {
+      ladder.innerHTML = inst.slice(0, 4).map((x) => {
+        const amt = compactINR(x.principal_inr || x.amount_inr || 0);
+        return `<div class="input-row"><span>${esc(x.bank_name || "Bank")} (${x.tenure_months || state.months}m)</span><strong class="tabular-nums">${amt}</strong></div>`;
+      }).join("");
+    }
+
+    const stepChart = document.getElementById("res-stepup-chart");
+    if (stepChart && isGoals) {
+      stepChart.innerHTML = `<svg viewBox="0 0 240 80" width="100%" height="80" role="img" aria-label="Step-up savings chart"><rect x="10" y="45" width="40" height="30" fill="var(--chart-1)" rx="4"/><rect x="65" y="30" width="40" height="45" fill="var(--chart-2)" rx="4"/><rect x="120" y="15" width="40" height="60" fill="var(--chart-3)" rx="4"/><rect x="175" y="5" width="40" height="70" fill="var(--chart-4)" rx="4"/></svg>`;
+    }
+
+    const checklist = document.getElementById("res-checklist");
+    if (checklist) {
+      const rawSteps = Array.isArray(data.action_guide)
+        ? data.action_guide
+        : (data.action_guide && Array.isArray(data.action_guide.steps) ? data.action_guide.steps : []);
+      const steps = rawSteps.slice(0, 3);
+      checklist.innerHTML = (steps.length ? steps : ["Open FDs in the recommended banks", "Submit Form 15G/15H if eligible", "Set maturity reminders in My Deposits"])
+        .map((t, i) => `<details><summary><strong>${i + 1}.</strong> ${esc(typeof t === "string" ? t : (t.title || t.step || "Next step"))}</summary><p class="muted">Complete via NetBanking or branch.</p></details>`)
+        .join("");
+    }
+
+    const cards = document.getElementById("res-deposit-cards");
+    if (cards) {
+      cards.innerHTML = inst.map((x) => {
+        const amt = compactINR(x.principal_inr || x.amount_inr || 0);
+        const isSfb = x.tier === "SFB";
+        return `<details class="card"><summary class="input-row"><strong>${esc(x.bank_name || "Bank")}</strong><span class="tabular-nums">${amt} · ${x.rate_pct ?? x.interest_rate_pct ?? 0}%</span><span class="pill">${isSfb ? "⚠ SFB" : "🛡 DICGC"}</span></summary><p class="muted">Tenure: ${x.tenure_months || state.months} months · Tier: ${esc(x.tier || "PSU")}</p></details>`;
+      }).join("");
+    }
+
+    const mathPanel = document.getElementById("res-math-panel");
+    if (mathPanel) {
+      mathPanel.textContent = `Quarterly compounding · Tax slab ${state.tax}% · ${state.senior ? "Senior 60+ (+0.50%)" : "Standard rates"}`;
+    }
+  }
+
+  async function runPlan() {
+    showStep(4);
+    const skel = document.getElementById("wiz-skeleton");
+    const body = document.getElementById("wiz-results-body");
+    const errCard = document.getElementById("res-error-card");
+    if (skel) skel.classList.remove("hidden");
+    if (body) body.classList.add("hidden");
+    try {
+      const endpoint = state.goal === "goals" ? "/api/plan/monthly-goals" : "/api/plan/lump-sum";
+      const payload = state.goal === "goals"
+        ? {
+            monthly_savings_inr: state.amount,
+            annual_step_up_pct: state.stepUp,
+            tax_slab_pct: state.tax,
+            senior_citizen: state.senior,
+            policy_outlook: state.policy,
+            selected_banks: state.banks,
+            goals: [{ name: "Target Goal", target_amount_inr: state.amount * 12, cadence_years: Math.max(1, Math.round(state.months / 12)), inflation_pct: 7.0 }],
+          }
+        : {
+            corpus_inr: state.amount,
+            expected_monthly_income_inr: state.goal === "income" ? Math.round((state.amount * 0.065) / 12) : 0,
+            horizon_months: state.months,
+            tax_slab_pct: state.tax,
+            senior_citizen: state.senior,
+            policy_outlook: state.policy,
+            selected_banks: state.banks,
+          };
+      const data = await apiFetch(endpoint, { method: "POST", body: JSON.stringify(payload) });
+      renderResults(data);
+      trackFunnel("wizard_completed", 4);
+      trackFunnel("result_viewed", 4);
+    } catch (err) {
+      if (skel) skel.classList.add("hidden");
+      if (body) body.classList.remove("hidden");
+      if (errCard) errCard.classList.remove("hidden");
+      const msg = document.getElementById("res-error-msg");
+      if (msg) msg.textContent = err.message || "No eligible banks or invalid inputs.";
+    }
+  }
+
+  document.getElementById("wiz-submit")?.addEventListener("click", runPlan);
+  document.getElementById("btn-reset-filters")?.addEventListener("click", () => {
+    state.banks = [];
+    runPlan();
+  });
+
+  // Save Plan
+  document.getElementById("btn-wiz-save")?.addEventListener("click", () => {
+    trackFunnel("plan_saved", 4);
+    showToast("Saved on this device only — create an account to sync across devices");
+  });
+
+  // Sheets (NL, Tune, Info)
+  function bindSheet(openId, sheetId, backdropId, closeId) {
+    const sheet = document.getElementById(sheetId);
+    const backdrop = document.getElementById(backdropId);
+    const openBtn = document.getElementById(openId);
+    const closeBtn = document.getElementById(closeId);
+    const close = () => {
+      sheet?.classList.add("hidden");
+      backdrop?.classList.add("hidden");
+      openBtn?.focus();
+    };
+    openBtn?.addEventListener("click", () => {
+      sheet?.classList.remove("hidden");
+      backdrop?.classList.remove("hidden");
+      closeBtn?.focus();
+    });
+    closeBtn?.addEventListener("click", close);
+    backdrop?.addEventListener("click", close);
+    return close;
+  }
+
+  const closeNl = bindSheet("btn-open-nl-sheet", "nl-sheet", "nl-sheet-backdrop", "btn-close-nl-sheet");
+  const closeTune = bindSheet("btn-wiz-tune", "tune-sheet", "tune-sheet-backdrop", "btn-close-tune-sheet");
+  document.getElementById("btn-tune-inline")?.addEventListener("click", () => document.getElementById("btn-wiz-tune")?.click());
+
+  document.getElementById("wiz-nl-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const txt = (document.getElementById("wiz-nl-input")?.value || "").trim();
+    const errEl = document.getElementById("wiz-nl-error");
+    if (errEl) errEl.textContent = "";
+    try {
+      const res = await apiFetch("/api/plan/natural", { method: "POST", body: JSON.stringify({ prompt: txt }) });
+      closeNl();
+      showStep(4);
+      renderResults(res);
+    } catch (err) {
+      if (errEl) errEl.textContent = err.message || "Could not parse goal. Try including an amount and duration.";
+    }
+  });
+
+  document.getElementById("btn-apply-tune")?.addEventListener("click", () => {
+    state.tax = Number(document.getElementById("tune-tax")?.value || 20);
+    state.policy = document.getElementById("tune-policy")?.value || "NEUTRAL";
+    state.banks = Array.from(document.querySelectorAll('input[name="tune_banks"]:checked')).map((c) => c.value);
+    closeTune();
+    runPlan();
+  });
+
+  const infoCopy = {
+    dicgc: ["₹5 Lakh DICGC Cap", "RBI's DICGC insures up to ₹5,00,000 (principal + interest) per bank per depositor."],
+    tds: ["Section 194A TDS", "Banks deduct 10% TDS if annual FD interest exceeds ₹50,000 (₹1,00,000 for Seniors 60+). Submit Form 15G/15H if eligible."],
+    compounding: ["Quarterly Compounding", "Indian bank FDs compound interest every quarter, increasing your effective annual yield."],
+    disclaimer: ["Educational Estimate", "VaultStep provides deterministic math and educational scenarios only, not SEBI-registered investment advice."],
+  };
+  document.querySelectorAll(".info-trigger").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const [t, b] = infoCopy[btn.dataset.info] || ["Info", ""];
+      const titleEl = document.getElementById("info-sheet-title");
+      const bodyEl = document.getElementById("info-sheet-body");
+      if (titleEl) titleEl.textContent = t;
+      if (bodyEl) bodyEl.textContent = b;
+      document.getElementById("info-sheet")?.classList.remove("hidden");
+      document.getElementById("info-sheet-backdrop")?.classList.remove("hidden");
+    });
+  });
+  document.getElementById("btn-close-info-sheet")?.addEventListener("click", () => {
+    document.getElementById("info-sheet")?.classList.add("hidden");
+    document.getElementById("info-sheet-backdrop")?.classList.add("hidden");
+  });
+  document.getElementById("info-sheet-backdrop")?.addEventListener("click", () => {
+    document.getElementById("info-sheet")?.classList.add("hidden");
+    document.getElementById("info-sheet-backdrop")?.classList.add("hidden");
+  });
+
+  // Restore from URL query string
+  const params = new URLSearchParams(window.location.search);
+  if (params.has("step")) {
+    const g = params.get("goal");
+    if (g && ["income", "growth", "goals"].includes(g)) state.goal = g;
+    const a = Number(params.get("amt"));
+    if (a >= 5000 && a <= 100000000) state.amount = a;
+    const d = Number(params.get("dur"));
+    if (d >= 6 && d <= 120) state.months = d;
+    state.senior = params.get("sr") === "1";
+    const st = Number(params.get("step"));
+    if (st === 4) runPlan();
+    else showStep(st, false);
+  } else {
+    showStep(1, false);
+  }
+  window.addEventListener("popstate", (e) => {
+    if (e.state && e.state.step) showStep(e.state.step, false);
+  });
+})();
+
   if (!lumpForm || !goalsForm) return;
 
   const loadingPill = document.getElementById("loading-pill");

@@ -112,14 +112,19 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
         <a href="/portfolio" data-i18n="nav_portfolio" class="{'active' if path == '/portfolio' else ''}">Portfolio (FD/RD &amp; Equity)</a>
         <a href="/rates" data-i18n="nav_rates" class="{'active' if path == '/rates' else ''}">Bank Rates</a>
         <a href="/account" data-i18n="nav_account" class="{'active' if path == '/account' else ''}">Account</a>
-        <a href="/privacy" data-i18n="nav_privacy" class="{'active' if path == '/privacy' else ''}">Privacy</a>
-        <a href="/terms" data-i18n="nav_terms" class="{'active' if path == '/terms' else ''}">Terms</a>
       </nav>
-      <div class="lang-switch" role="group" aria-label="Language selector">
-        <button type="button" class="lang-btn active" data-lang="en">English</button>
-        <button type="button" class="lang-btn" data-lang="hi">हिन्दी</button>
-        <button type="button" class="lang-btn" data-lang="kn">ಕನ್ನಡ</button>
-        <button id="theme-toggle-btn" type="button" class="theme-toggle-btn" aria-label="Toggle dark or light theme">🌙</button>
+      <div class="settings-menu">
+        <button id="btn-settings-menu" type="button" class="btn btn-secondary btn-sm" aria-haspopup="true" aria-expanded="false" aria-label="Language and theme settings">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+        <div id="settings-dropdown" class="settings-dropdown hidden" role="menu">
+          <div class="lang-switch" role="group" aria-label="Language selector">
+            <button type="button" class="lang-btn active" data-lang="en">EN</button>
+            <button type="button" class="lang-btn" data-lang="hi">हिं</button>
+            <button type="button" class="lang-btn" data-lang="kn">ಕ</button>
+          </div>
+          <button id="theme-toggle-btn" type="button" class="btn btn-secondary btn-sm" aria-label="Toggle dark or light theme">Toggle Theme</button>
+        </div>
       </div>
     </div>
   </header>
@@ -182,45 +187,40 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
     </div>
   </div>
 
-  <!-- Global Floating Agentic Copilot Pill, Drawer & Toast -->
-  <button id="copilot-fab" type="button" class="copilot-fab" aria-haspopup="dialog" aria-controls="copilot-drawer">
-    <span>✨ Ask VaultStep AI</span>
+  <!-- Global Floating Copilot, Drawer & Toast -->
+  <button id="copilot-fab" type="button" class="copilot-fab" aria-haspopup="dialog" aria-controls="copilot-drawer" aria-label="Ask VaultStep">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+    <span>Ask VaultStep</span>
   </button>
   <div id="copilot-drawer-backdrop" class="copilot-drawer-backdrop hidden" aria-hidden="true"></div>
-  <aside id="copilot-drawer" class="copilot-drawer hidden" role="dialog" aria-modal="true" aria-label="VaultStep Agentic Wealth Copilot">
+  <aside id="copilot-drawer" class="copilot-drawer hidden" role="dialog" aria-modal="true" aria-label="Ask VaultStep">
     <div class="copilot-drawer-head">
-      <h2 data-i18n="copilot_h">Agentic Wealth Copilot</h2>
+      <h2 data-i18n="copilot_h">Ask VaultStep</h2>
       <button id="btn-close-copilot" type="button" class="btn btn-secondary btn-sm" aria-label="Close Copilot">✕</button>
     </div>
-    <p class="muted" data-i18n="copilot_sub">Ask any question—our multi-agent tools check your saved FDs/RDs, break-even math, Section 194A TDS, and uploaded equity mix in real time.</p>
-    <div class="sebi-warning-box" role="note">
-      <strong>SEBI Educational &amp; Simulation Warning:</strong> VaultStep Copilot provides deterministic tax/break-even math and educational portfolio risk scenarios only—never SEBI-registered Buy/Sell investment advice.
-    </div>
-    <div class="input-row" aria-label="Proactive FD, RD &amp; Equity questions">
-      <button type="button" class="btn btn-secondary btn-sm copilot-chip" data-q="Should I break my 6.5% FD for an 8.2% FD?">Break vs Hold FD?</button>
-      <button type="button" class="btn btn-secondary btn-sm copilot-chip" data-q="Audit my FD/RD portfolio for DICGC ₹5L bank exposure and TDS risk">Audit DICGC &amp; TDS</button>
-      <button type="button" class="btn btn-secondary btn-sm copilot-chip" data-q="Compare my equity holdings vs FD returns">Equity vs FD Bridge</button>
+    <p class="muted" data-i18n="copilot_sub">Ask about your FDs, RDs, TDS, or equity bridge.</p>
+    <div class="input-row" aria-label="Contextual prompts">
+      <button type="button" class="btn btn-secondary btn-sm copilot-chip" data-cp="Should I break my 6.5% FD for an 8.2% FD?">Break vs Hold FD?</button>
+      <button type="button" class="btn btn-secondary btn-sm copilot-chip" data-cp="Audit my FD/RD portfolio for DICGC ₹5L bank exposure and TDS risk">Audit DICGC &amp; TDS</button>
+      <button type="button" class="btn btn-secondary btn-sm copilot-chip" data-cp="Compare my equity holdings vs FD returns">Equity vs FD Bridge</button>
     </div>
     <form id="copilot-form" class="nl-form" novalidate>
       <div class="nl-row">
-        <input id="copilot-prompt" type="text" maxlength="450" placeholder="e.g. Break ₹4L FD @ 6.5% (6M left) for 8.2%? Or audit TDS" aria-label="Ask VaultStep Agentic Copilot" />
-        <button id="btn-copilot-ask" type="submit" class="btn btn-primary" data-i18n="copilot_btn">Ask Agentic Copilot</button>
+        <input id="copilot-prompt" type="text" maxlength="450" placeholder="Ask about FD, RD, TDS, or DICGC..." aria-label="Ask VaultStep" />
+        <button id="btn-copilot-ask" type="submit" class="btn btn-primary" data-i18n="copilot_btn">Ask</button>
       </div>
-      <div class="copilot-controls">
-        <div class="chip-row">
-          <button type="button" class="chip copilot-chip" data-cp="Should I break my ₹4L FD @ 6.5% with 6 months left and 0.5% penalty to move to 8.2%?">Break-vs-Hold ₹4L FD?</button>
-          <button type="button" class="chip copilot-chip" data-cp="Audit my saved FDs and RDs for DICGC ₹5L limits, Section 194A TDS, Form 15G/15H, and maturities.">Audit DICGC &amp; TDS</button>
-          <button type="button" class="chip copilot-chip" data-cp="Analyze my uploaded equity holdings and tell me if I should harvest LTCG gains into safe FDs.">Equity → FD Bridge</button>
-        </div>
-        <label class="muted"><input type="checkbox" id="copilot-live-search" disabled /> Ground with live RBI / NSE web search (SuperAdmin or BYOK)</label>
-        <div id="byok-box" class="byok-box hidden">
-          <div class="input-row">
-            <input id="byok-gemini-key" type="password" maxlength="90" autocomplete="off" spellcheck="false" placeholder="Optional BYOK Gemini API key (sessionStorage only)" aria-label="Optional BYOK Gemini API key" />
-            <button id="btn-clear-byok" type="button" class="btn btn-secondary btn-sm">Clear</button>
+      <details class="guide-toggle">
+        <summary>Advanced</summary>
+        <div class="copilot-controls">
+          <label class="muted"><input type="checkbox" id="copilot-live-search" disabled /> Ground with live RBI / NSE web search (SuperAdmin or BYOK)</label>
+          <div id="byok-box" class="byok-box hidden">
+            <div class="input-row">
+              <input id="byok-gemini-key" type="password" maxlength="90" autocomplete="off" spellcheck="false" placeholder="Optional BYOK Gemini API key (sessionStorage only)" aria-label="Optional BYOK Gemini API key" />
+              <button id="btn-clear-byok" type="button" class="btn btn-secondary btn-sm">Clear</button>
+            </div>
           </div>
-          <small class="muted">Stored only in browser sessionStorage (cleared on tab close). Use a quota-capped key.</small>
         </div>
-      </div>
+      </details>
       <div id="copilot-error" class="field-error" role="alert"></div>
     </form>
     <div id="copilot-output" class="hidden" aria-live="polite"></div>
@@ -234,367 +234,257 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
 
 
 def render_home_page(csrf_token: str) -> str:
-    lump_banks_html = _bank_checkboxes_html("lump_banks")
-    goals_banks_html = _bank_checkboxes_html("goals_banks")
-    alert_bank_options = _bank_options_html(use_short=False)
-    body = f"""
-    <section class="hero">
-      <div class="hero-copy">
-        <span class="pill" data-i18n="hero_pill">India-First • ₹5L DICGC Insured Cap • Section 194A TDS Aware</span>
-        <h1 data-i18n="hero_title">Turn Your Savings Into a Clear, Step-by-Step FD &amp; RD Plan</h1>
+    body = """
+    <section class="landing-hero">
+      <div class="landing-copy">
+        <h1 data-i18n="hero_title">Smart FD &amp; RD Wealth Planner</h1>
         <p class="lead" data-i18n="hero_lead">
-          Pick your trusted banks (optional), optimize a lump sum for steady monthly income, or plan annual salary increments for recurring Travel &amp; Jewellery goals — explained in plain language.
+          Turn your savings into a tax-aware, DICGC-safe Indian bank plan in 30 seconds.
         </p>
-        <div class="hero-cta-row">
-          <a href="#planner-workspace" data-i18n="hero_cta_primary" class="btn btn-primary btn-lg">Create My Step-by-Step Plan</a>
-          <a href="/rates" data-i18n="hero_cta_secondary" class="btn btn-secondary btn-lg">Explore Bank Interest Rates</a>
+        <div class="landing-cta">
+          <a href="/plan" class="btn btn-primary btn-lg" data-i18n="hero_cta_primary">Plan my money</a>
         </div>
-        <div class="hero-metrics">
-          <div class="metric-chip"><strong data-i18n="chip_compound_t">Quarterly Compounding</strong><span data-i18n="chip_compound_s">Indian Bank Standard</span></div>
-          <div class="metric-chip"><strong data-i18n="chip_tds_t">₹50k / ₹1L TDS Rules</strong><span data-i18n="chip_tds_s">Sec 194A + Form 15G/15H</span></div>
-          <div class="metric-chip"><strong data-i18n="chip_ai_t">Plain-English Steps</strong><span data-i18n="chip_ai_s">Learns From Feedback</span></div>
+        <div class="trust-strip" aria-label="Safety and compliance highlights">
+          <span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            ₹5L DICGC Cap
+          </span>
+          <span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+            Sec 194A TDS Aware
+          </span>
+          <span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            Private &amp; Zero Ads
+          </span>
         </div>
-      </div>
-      <div class="hero-visual">
-        <img src="/og-image.png" alt="VaultStep visual preview showing ascending FD and RD step-up returns" class="hero-card-img" width="600" height="315" />
-      </div>
-    </section>
-
-    <!-- Collapsible 30-Second Guide (does not crowd the planner) -->
-    <details class="guide-toggle">
-      <summary data-i18n="guide_toggle_summary">New to Indian FD &amp; RD rules? Tap for a 30-second plain-English guide ▾</summary>
-      <div class="guide-grid">
-        <div class="guide-card">
-          <strong data-i18n="g1_t">1. ₹5 Lakh DICGC Safety Cap</strong>
-          <p data-i18n="g1_b">RBI's DICGC insures up to ₹5,00,000 (principal + interest) per bank. VaultStep automatically splits larger amounts across banks.</p>
-        </div>
-        <div class="guide-card">
-          <strong data-i18n="g2_t">2. Monthly Income vs. Growth</strong>
-          <p data-i18n="g2_b">Non-cumulative FDs pay monthly income directly to your bank account; cumulative FDs compound quarterly to grow your lump sum.</p>
-        </div>
-        <div class="guide-card">
-          <strong data-i18n="g3_t">3. Section 194A TDS Limits</strong>
-          <p data-i18n="g3_b">Banks deduct 10% TDS if annual interest exceeds ₹50,000 (₹1,00,000 for Senior Citizens 60+). Eligible savers can submit Form 15G/15H.</p>
-        </div>
-        <div class="guide-card">
-          <strong data-i18n="g4_t">4. Split-RD Emergency Trick</strong>
-          <p data-i18n="g4_b">Instead of one big RD for Jewellery or Travel, splitting into two smaller RDs lets you break only one in an emergency.</p>
-        </div>
-      </div>
-    </details>
-
-    <!-- 1-Click Starter Goal Cards -->
-    <section class="starter-section" aria-label="Quick start scenarios">
-      <div class="starter-grid">
-        <button type="button" class="starter-card chip-trigger" data-preset="lump">
-          <span class="starter-badge">Lump Sum</span>
-          <strong data-i18n="sc1_t">Earn Monthly Income from ₹10L</strong>
-          <span class="muted" data-i18n="sc1_s">Safe multi-bank FD split + liquidity ladder</span>
-        </button>
-        <button type="button" class="starter-card chip-trigger" data-preset="goals">
-          <span class="starter-badge">Monthly + Step-Up</span>
-          <strong data-i18n="sc2_t">Save Monthly for Travel &amp; Jewellery</strong>
-          <span class="muted" data-i18n="sc2_s">₹35k/mo + 10% raise → 1Y Travel &amp; 3Y Jewellery</span>
-        </button>
-        <button type="button" class="starter-card chip-trigger" data-preset="senior">
-          <span class="starter-badge">Senior 60+</span>
-          <strong data-i18n="sc3_t">Safe PSU Monthly Income (₹15L)</strong>
-          <span class="muted" data-i18n="sc3_s">+0.50% senior rate &amp; ₹1L TDS protection</span>
-        </button>
-      </div>
-    </section>
-
-    <section id="alert-banner-area" class="alert-strip hidden" aria-live="polite"></section>
-
-    <section id="planner-workspace" class="planner-grid">
-      <div class="card">
-        <div class="card-header">
-          <h2 data-i18n="sec1_title">1. Tell Us Your Goal or Choose Inputs</h2>
-          <button id="btn-reset-session" type="button" class="btn-link" data-i18n="btn_reset" title="Clear session history and learned preferences">Reset Session Data</button>
-        </div>
-
-        <!-- Natural Language AI Prompt -->
-        <form id="nl-form" class="nl-box" novalidate>
-          <label for="nl-prompt" data-i18n="nl_label">Ask in plain language (we automatically extract amounts, goals &amp; timelines):</label>
-          <textarea id="nl-prompt" name="prompt" rows="2" maxlength="350"
-            data-i18n-placeholder="nl_placeholder"
-            placeholder="e.g. I have 10 lakh and need constant monthly income"></textarea>
-          <div class="nl-actions-row">
-            <small id="nl-char-count" class="muted">0 / 350 chars</small>
-            <button id="btn-nl-submit" type="submit" class="btn btn-primary btn-sm" data-i18n="btn_auto_plan">Build Plan Automatically</button>
-          </div>
-          <span id="nl-error" class="field-error" role="alert"></span>
-          <div class="preset-chips">
-            <span class="muted" data-i18n="try_scenarios">Quick examples:</span>
-            <button type="button" class="chip" data-preset="lump" data-i18n="preset_lump">₹10L Lump Sum + Monthly Income</button>
-            <button type="button" class="chip" data-preset="goals" data-i18n="preset_goals">₹35k/mo + 10% Increment (Travel 1Y + Jewellery 3Y)</button>
-            <button type="button" class="chip" data-preset="senior" data-i18n="preset_senior">Senior Citizen ₹15L Safe PSU Income</button>
-          </div>
-        </form>
-
-        <!-- Mode Switcher Tabs -->
-        <div class="tabs" role="tablist" aria-label="Planning mode">
-          <button id="tab-lump" type="button" role="tab" aria-selected="true" class="tab active" data-mode="lump_sum" data-i18n="tab_lump">
-            Lump-Sum Income &amp; Safety Ladder
-          </button>
-          <button id="tab-goals" type="button" role="tab" aria-selected="false" class="tab" data-mode="monthly_goals" data-i18n="tab_goals">
-            Monthly Savings + Increment Goals
-          </button>
-        </div>
-
-        <!-- Mode A Form -->
-        <form id="lump-form" class="mode-form" novalidate>
-          <div class="form-field">
-            <div class="label-with-hint">
-              <label for="corpus_inr" data-i18n="lbl_corpus">1. How much do you want to invest? (₹)</label>
-              <span class="hint-badge" id="corpus_hint">₹10,00,000 (10.00 Lakhs)</span>
-            </div>
-            <input id="corpus_inr" name="corpus_inr" type="number" min="5000" max="100000000" step="1000" value="1000000" required />
-            <div class="amt-row">
-              <span class="muted quick-lbl" data-i18n="lbl_quick_pick">Quick pick:</span>
-              <div class="amt-chips">
-                <button type="button" class="chip amt-chip" data-target="corpus_inr" data-val="200000">₹2L</button>
-                <button type="button" class="chip amt-chip" data-target="corpus_inr" data-val="500000">₹5L</button>
-                <button type="button" class="chip amt-chip" data-target="corpus_inr" data-val="1000000">₹10L</button>
-                <button type="button" class="chip amt-chip" data-target="corpus_inr" data-val="2500000">₹25L</button>
-              </div>
-            </div>
-            <span class="field-error" data-err="corpus_inr"></span>
-          </div>
-
-          <div class="form-field">
-            <label data-i18n="lbl_lump_goal">2. What do you want from this money?</label>
-            <div class="purpose-toggle" role="radiogroup" aria-label="Lump sum goal">
-              <button type="button" id="btn-purpose-income" class="purpose-btn active" data-purpose="income">
-                <strong data-i18n="purpose_income_t">Monthly Income</strong>
-                <span data-i18n="purpose_income_s">Fixed payout every month</span>
-              </button>
-              <button type="button" id="btn-purpose-growth" class="purpose-btn" data-purpose="growth">
-                <strong data-i18n="purpose_growth_t">Grow My Money</strong>
-                <span data-i18n="purpose_growth_s">Reinvest all interest for max returns</span>
-              </button>
-            </div>
-          </div>
-
-          <div id="monthly-income-box" class="form-field">
-            <div class="label-with-hint">
-              <label for="expected_monthly_income_inr" data-i18n="lbl_expected_income">Target Monthly Income (₹/month)</label>
-              <span class="hint-badge" id="income_hint">₹5,500/mo</span>
-            </div>
-            <input id="expected_monthly_income_inr" name="expected_monthly_income_inr" type="number" min="0" max="10000000" step="500" value="5500" />
-            <div class="amt-row">
-              <span class="muted quick-lbl" id="income_realistic_note">Realistic pure interest on ₹10.00 Lakhs: up to ~₹6,000/mo</span>
-              <div class="amt-chips">
-                <button type="button" class="chip amt-chip" data-target="expected_monthly_income_inr" data-val="3000">₹3k</button>
-                <button type="button" class="chip amt-chip" data-target="expected_monthly_income_inr" data-val="5500">₹5.5k</button>
-                <button type="button" class="chip amt-chip" data-target="expected_monthly_income_inr" data-val="10000">₹10k</button>
-              </div>
-            </div>
-            <span class="field-error" data-err="expected_monthly_income_inr"></span>
-          </div>
-
-          <div id="growth-mode-note" class="info-box hidden" data-i18n="growth_mode_note">
-            All interest compounds quarterly inside your FDs so you get maximum wealth at maturity (no monthly withdrawal).
-          </div>
-
-          <div class="form-field">
-            <div class="label-with-hint">
-              <label for="horizon_months" data-i18n="lbl_horizon">3. For how long? (Duration in Months)</label>
-              <span class="hint-badge" id="horizon_hint">36 months (3.0 Years)</span>
-            </div>
-            <input id="horizon_months" name="horizon_months" type="number" min="6" max="120" value="36" required />
-            <div class="amt-row">
-              <span class="muted quick-lbl" data-i18n="lbl_quick_pick">Quick pick:</span>
-              <div class="amt-chips">
-                <button type="button" class="chip amt-chip" data-target="horizon_months" data-val="12">1 Yr</button>
-                <button type="button" class="chip amt-chip" data-target="horizon_months" data-val="24">2 Yrs</button>
-                <button type="button" class="chip amt-chip" data-target="horizon_months" data-val="36">3 Yrs</button>
-                <button type="button" class="chip amt-chip" data-target="horizon_months" data-val="60">5 Yrs</button>
-              </div>
-            </div>
-            <span class="field-error" data-err="horizon_months"></span>
-          </div>
-
-          <details class="adv-settings">
-            <summary data-i18n="adv_summary">Optional: Choose Specific Banks, Tax Bracket, Senior Citizen &amp; RBI Outlook ▾</summary>
-            <div class="adv-body">
-              <div class="form-grid">
-                <div class="form-field">
-                  <label for="lump_tax_slab" data-i18n="lbl_tax_slab">Your Tax Bracket</label>
-                  <select id="lump_tax_slab" name="tax_slab_pct">
-                    <option value="0">0% (Exempt / Nil Tax)</option>
-                    <option value="5">5%</option>
-                    <option value="10">10%</option>
-                    <option value="15">15%</option>
-                    <option value="20" selected>20%</option>
-                    <option value="30">30%</option>
-                  </select>
-                </div>
-                <div class="form-field">
-                  <label for="lump_policy" data-i18n="lbl_policy">Expected Interest Rate Trend (RBI)</label>
-                  <select id="lump_policy" name="policy_stance">
-                    <option value="RATE_CUT_EXPECTED" selected>Rate-Cut Expected (Lock Longer Tenures)</option>
-                    <option value="HOLD_NEUTRAL">Neutral / Hold (Capture 400D–444D Specials)</option>
-                    <option value="RATE_HIKE_EXPECTED">Rate-Hike Expected (Stay Short &amp; Liquid)</option>
-                  </select>
-                </div>
-              </div>
-              <div class="form-field checkboxes">
-                <label><input type="checkbox" name="senior_citizen" id="lump_senior" /> <span data-i18n="lbl_senior">Senior Citizen (Age 60+: +0.50% extra rate &amp; ₹1L TDS limit)</span></label>
-                <label><input type="checkbox" name="reinvest_interest" id="lump_reinvest" checked /> <span data-i18n="lbl_reinvest">Auto-sweep spare monthly interest into a Recurring Deposit (RD)</span></label>
-              </div>
-              <div class="tier-group">
-                <span class="tier-label" data-i18n="lbl_tiers">Allowed Bank Types:</span>
-                <label><input type="checkbox" name="lump_tiers" value="PSU" checked /> PSU (SBI, BoB, PNB, Canara)</label>
-                <label><input type="checkbox" name="lump_tiers" value="PRIVATE" checked /> Private (HDFC, ICICI, Axis, Kotak)</label>
-                <label><input type="checkbox" name="lump_tiers" value="SFB" checked /> Small Finance Banks (≤₹5L DICGC)</label>
-              </div>
-              <div class="bank-picker">
-                <span class="tier-label" data-i18n="lbl_banks_opt">Optional: Prefer Specific Banks / Institutions (leave unchecked for best rates across allowed tiers):</span>
-                <div class="bank-chips">
-{lump_banks_html}
-                </div>
-              </div>
-            </div>
-          </details>
-          <span class="field-error" data-err="allowed_bank_tiers"></span>
-          <div id="lump-form-error" class="form-alert hidden" role="alert"></div>
-          <button id="btn-lump-submit" type="submit" class="btn btn-primary btn-block" data-i18n="btn_calc_lump">Show My Lump-Sum Step-by-Step Plan</button>
-        </form>
-
-        <!-- Mode B Form -->
-        <form id="goals-form" class="mode-form hidden" novalidate>
-          <div class="form-grid">
-            <div class="form-field">
-              <label for="monthly_savings_inr" data-i18n="lbl_monthly_savings">How Much Can You Save Per Month Today? (₹)</label>
-              <input id="monthly_savings_inr" name="monthly_savings_inr" type="number" min="500" max="10000000" step="500" value="35000" required />
-              <div class="amt-chips">
-                <button type="button" class="chip amt-chip" data-target="monthly_savings_inr" data-val="15000">₹15k</button>
-                <button type="button" class="chip amt-chip" data-target="monthly_savings_inr" data-val="35000">₹35k</button>
-                <button type="button" class="chip amt-chip" data-target="monthly_savings_inr" data-val="50000">₹50k</button>
-                <button type="button" class="chip amt-chip" data-target="monthly_savings_inr" data-val="75000">₹75k</button>
-              </div>
-              <span class="field-error" data-err="monthly_savings_inr"></span>
-            </div>
-            <div class="form-field">
-              <label for="annual_step_up_pct" data-i18n="lbl_step_up">Expected Annual Salary / Savings Increment (%)</label>
-              <input id="annual_step_up_pct" name="annual_step_up_pct" type="number" min="0" max="50" step="1" value="10" required />
-              <span class="field-error" data-err="annual_step_up_pct"></span>
-            </div>
-          </div>
-
-          <div class="goals-list-header">
-            <h3 data-i18n="goals_header">Your Recurring Life Goals (Travel, Jewellery, Gadgets, Education)</h3>
-            <button id="btn-add-goal" type="button" class="btn btn-secondary btn-sm" data-i18n="btn_add_goal">+ Add Another Goal</button>
-          </div>
-          <div id="goals-rows"></div>
-          <span class="field-error" data-err="goals"></span>
-
-          <details class="adv-settings">
-            <summary data-i18n="adv_summary">Optional: Choose Specific Banks, Tax Bracket, Senior Citizen &amp; RBI Outlook ▾</summary>
-            <div class="adv-body">
-              <div class="form-grid">
-                <div class="form-field">
-                  <label for="goals_tax_slab" data-i18n="lbl_tax_slab">Your Tax Bracket</label>
-                  <select id="goals_tax_slab" name="tax_slab_pct">
-                    <option value="0">0%</option>
-                    <option value="5">5%</option>
-                    <option value="10">10%</option>
-                    <option value="15">15%</option>
-                    <option value="20" selected>20%</option>
-                    <option value="30">30%</option>
-                  </select>
-                </div>
-                <div class="form-field">
-                  <label for="goals_policy" data-i18n="lbl_policy">Expected Interest Rate Trend (RBI)</label>
-                  <select id="goals_policy" name="policy_stance">
-                    <option value="RATE_CUT_EXPECTED" selected>Rate-Cut Expected</option>
-                    <option value="HOLD_NEUTRAL">Neutral / Hold</option>
-                    <option value="RATE_HIKE_EXPECTED">Rate-Hike Expected</option>
-                  </select>
-                </div>
-              </div>
-              <div class="form-field checkboxes">
-                <label><input type="checkbox" id="goals_inflation" checked /> <span data-i18n="lbl_inflation">Adjust future goal cost for inflation (recommended for Gold &amp; Travel)</span></label>
-                <label><input type="checkbox" id="goals_senior" /> <span data-i18n="lbl_senior">Senior Citizen (Age 60+: +0.50% extra rate &amp; ₹1L TDS limit)</span></label>
-              </div>
-              <div class="tier-group">
-                <span class="tier-label" data-i18n="lbl_tiers">Allowed Bank Types:</span>
-                <label><input type="checkbox" name="goals_tiers" value="PSU" checked /> PSU</label>
-                <label><input type="checkbox" name="goals_tiers" value="PRIVATE" checked /> Private</label>
-                <label><input type="checkbox" name="goals_tiers" value="SFB" checked /> SFB</label>
-              </div>
-              <div class="bank-picker">
-                <span class="tier-label" data-i18n="lbl_banks_opt">Optional: Prefer Specific Banks / Institutions (leave unchecked for best rates across allowed tiers):</span>
-                <div class="bank-chips">
-{goals_banks_html}
-                </div>
-              </div>
-            </div>
-          </details>
-          <div id="goals-form-error" class="form-alert hidden" role="alert"></div>
-          <button id="btn-goals-submit" type="submit" class="btn btn-primary btn-block" data-i18n="btn_calc_goals">Show My Increment &amp; Goal Plan</button>
-        </form>
-      </div>
-
-      <!-- Results & Intelligence Column -->
-      <div class="card results-card">
-        <div class="card-header">
-          <h2 data-i18n="sec2_title">2. Your Personalized Strategy &amp; Execution Playbook</h2>
-          <span id="loading-pill" class="loading-pill hidden"><span class="spinner spinner-sm" aria-hidden="true"></span> Computing exact ₹ math...</span>
-        </div>
-
-        <div id="results-empty" class="empty-state">
-          <p data-i18n="empty_state">Choose a quick-start card above or enter your numbers on the left to see exact deposit splits, post-tax monthly cashflows, and expandable step-by-step booking instructions.</p>
-          <button type="button" class="btn btn-secondary btn-sm chip-trigger" data-preset="lump" data-i18n="btn_try_sample">Try Sample ₹10 Lakh Plan</button>
-        </div>
-
-        <div id="results-content" class="hidden" aria-live="polite"></div>
-      </div>
-    </section>
-
-    <!-- Learned Preferences, Rate Alert Quick Form & Session History -->
-    <section class="lower-grid">
-      <div class="card">
-        <h2 data-i18n="sec3_title">Your Adaptive Profile &amp; Recent Searches</h2>
-        <div id="learned-profile-box" class="info-box"><span class="loading-inline"><span class="spinner" aria-hidden="true"></span> Loading session preferences...</span></div>
-        <h3 data-i18n="sec3_history">Saved Plans in This Session</h3>
-        <ul id="session-history-list" class="history-list">
-          <li class="muted">No saved requests yet in this session.</li>
-        </ul>
-      </div>
-
-      <div class="card">
-        <h2 data-i18n="sec4_title">Get Notified When Bank Rates Change</h2>
-        <p class="muted" data-i18n="sec4_desc">Set a target interest rate. We alert you here whenever your selected bank moves above or below it.</p>
-        <form id="quick-alert-form" class="alert-form" novalidate>
-          <div class="form-field">
-            <label for="alert_bank_id" data-i18n="lbl_bank">Bank</label>
-            <select id="alert_bank_id" name="bank_id">
-{alert_bank_options}
-            </select>
-          </div>
-          <div class="form-grid-2">
-            <div class="form-field">
-              <label for="alert_direction" data-i18n="lbl_trigger_cond">Trigger Condition</label>
-              <select id="alert_direction" name="direction">
-                <option value="ABOVE_OR_EQUAL">Rate rises ≥ target</option>
-                <option value="BELOW_OR_EQUAL">Rate drops ≤ target</option>
-              </select>
-            </div>
-            <div class="form-field">
-              <label for="alert_target_rate" data-i18n="lbl_target_fd_rate">Target FD Rate (% p.a.)</label>
-              <input id="alert_target_rate" name="target_rate" type="number" step="0.05" min="3" max="12" value="7.50" required />
-            </div>
-          </div>
-          <div id="alert-form-error" class="field-error" role="alert"></div>
-          <button id="btn-alert-submit" type="submit" class="btn btn-secondary btn-block" data-i18n="btn_create_alert">Save Rate Alert</button>
-        </form>
-        <div id="active-alerts-box" class="alerts-list"></div>
       </div>
     </section>
     """
     return _layout("/", csrf_token, body)
+
+
+def render_plan_wizard_page(csrf_token: str) -> str:
+    lump_banks_html = _bank_checkboxes_html("tune_banks")
+    body = f"""
+    <section class="wizard-shell" aria-label="FD and RD Planning Wizard">
+      <div class="wizard-progress-wrap">
+        <div class="wizard-progress-bar" role="progressbar" aria-valuemin="1" aria-valuemax="4" aria-valuenow="1" aria-label="Planning progress">
+          <div id="wizard-progress-fill" class="wizard-progress-fill"></div>
+        </div>
+        <div id="wizard-live-status" class="muted tabular-nums" aria-live="polite">Step 1 of 4 · Goal</div>
+      </div>
+
+      <!-- Step 1: Goal -->
+      <section id="wiz-step-1" class="wizard-step card" data-step="1">
+        <h1 tabindex="-1" class="wizard-h1">What do you want your money to do?</h1>
+        <div class="wizard-goal-grid" role="radiogroup" aria-label="Choose your financial goal">
+          <button type="button" class="wizard-goal-card active" data-goal="income" aria-pressed="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+            <strong>Monthly income</strong>
+            <span class="muted">Steady monthly payout from a lump sum</span>
+          </button>
+          <button type="button" class="wizard-goal-card" data-goal="growth" aria-pressed="false">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+            <strong>Grow my money</strong>
+            <span class="muted">Compound quarterly for max maturity</span>
+          </button>
+          <button type="button" class="wizard-goal-card" data-goal="goals" aria-pressed="false">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            <strong>Save for goals</strong>
+            <span class="muted">Monthly savings + yearly step-up</span>
+          </button>
+        </div>
+        <div class="wizard-actions">
+          <button id="wiz-next-1" type="button" class="btn btn-primary btn-lg">Continue</button>
+          <button id="btn-open-nl-sheet" type="button" class="btn-link">Describe it instead</button>
+        </div>
+      </section>
+
+      <!-- Step 2: Amount -->
+      <section id="wiz-step-2" class="wizard-step card hidden" data-step="2">
+        <h1 tabindex="-1" class="wizard-h1" id="wiz-amt-title">How much are you planning to invest?</h1>
+        <div class="form-field">
+          <div class="label-with-hint">
+            <label for="wiz-amount-input" id="wiz-amt-label">Amount (₹)</label>
+            <span id="wiz-amount-compact" class="hint-badge tabular-nums">₹10.0L</span>
+          </div>
+          <input id="wiz-amount-input" type="number" class="tabular-nums wizard-big-input" min="5000" max="100000000" step="5000" value="1000000" />
+          <input id="wiz-amount-slider" type="range" min="50000" max="5000000" step="50000" value="1000000" aria-label="Amount slider" />
+        </div>
+        <div id="wiz-stepup-wrap" class="form-field hidden">
+          <div class="label-with-hint">
+            <label for="wiz-stepup-input">Yearly savings increment (%)</label>
+            <span id="wiz-stepup-val" class="hint-badge tabular-nums">10%</span>
+          </div>
+          <input id="wiz-stepup-input" type="range" min="0" max="30" step="5" value="10" aria-label="Yearly increment percentage" />
+        </div>
+        <label class="senior-toggle">
+          <input id="wiz-senior-toggle" type="checkbox" />
+          <span>I'm 60 or older (+0.50% senior rate &amp; ₹1L TDS limit)</span>
+        </label>
+        <div class="wizard-actions">
+          <button id="wiz-back-2" type="button" class="btn btn-secondary">Back</button>
+          <button id="wiz-next-2" type="button" class="btn btn-primary btn-lg">Continue</button>
+        </div>
+      </section>
+
+      <!-- Step 3: Duration -->
+      <section id="wiz-step-3" class="wizard-step card hidden" data-step="3">
+        <h1 tabindex="-1" class="wizard-h1">For how long?</h1>
+        <div class="segmented-group" role="radiogroup" aria-label="Duration">
+          <button type="button" class="seg-btn" data-months="12">1Y</button>
+          <button type="button" class="seg-btn" data-months="24">2Y</button>
+          <button type="button" class="seg-btn active" data-months="36">3Y</button>
+          <button type="button" class="seg-btn" data-months="60">5Y</button>
+        </div>
+        <div class="form-field">
+          <label for="wiz-months-custom">Or custom months (6–120)</label>
+          <input id="wiz-months-custom" type="number" class="tabular-nums" min="6" max="120" value="36" />
+        </div>
+        <div class="wizard-actions">
+          <button id="wiz-back-3" type="button" class="btn btn-secondary">Back</button>
+          <button id="wiz-submit" type="button" class="btn btn-primary btn-lg">See my plan</button>
+        </div>
+      </section>
+
+      <!-- Step 4: Results -->
+      <section id="wiz-step-4" class="wizard-step hidden" data-step="4">
+        <div id="wiz-skeleton" class="card hidden" aria-hidden="true">
+          <div class="skeleton-line skeleton-lg"></div>
+          <div class="skeleton-line skeleton-md"></div>
+          <div class="skeleton-line skeleton-chart"></div>
+        </div>
+
+        <div id="wiz-results-body" class="hidden">
+          <div class="card hero-result-card">
+            <h1 tabindex="-1" id="res-hero-number" class="hero-number tabular-nums">₹0</h1>
+            <p id="res-hero-caption" class="muted"></p>
+            <p id="res-assumptions-line" class="assumptions-line muted">
+              <span id="res-assumptions-text">20% tax · Standard · Neutral RBI · Auto banks</span>
+              <button id="btn-tune-inline" type="button" class="btn-link">Tune</button>
+            </p>
+            <p class="muted disclaimer-line">
+              Educational estimate, not investment advice
+              <button type="button" class="info-trigger" data-info="disclaimer" aria-label="About this estimate">ⓘ</button>
+            </p>
+          </div>
+
+          <div id="res-error-card" class="card hidden" role="alert">
+            <strong id="res-error-title">Unable to generate plan</strong>
+            <p id="res-error-msg" class="muted"></p>
+            <button id="btn-reset-filters" type="button" class="btn btn-secondary btn-sm">Reset filters &amp; retry</button>
+          </div>
+
+          <div id="res-visuals-lump" class="visuals-grid">
+            <div class="card">
+              <div class="card-header">
+                <h2>Bank Split <button type="button" class="info-trigger" data-info="dicgc" aria-label="DICGC ₹5L cap info">ⓘ</button></h2>
+              </div>
+              <div id="res-donut-chart" class="chart-wrap"></div>
+            </div>
+            <div class="card">
+              <div class="card-header">
+                <h2>Maturity Ladder <button type="button" class="info-trigger" data-info="compounding" aria-label="Quarterly compounding info">ⓘ</button></h2>
+              </div>
+              <div id="res-ladder-chart" class="chart-wrap"></div>
+            </div>
+          </div>
+
+          <div id="res-visuals-goals" class="card hidden">
+            <div class="card-header">
+              <h2>Deposits vs. Inflation-Adjusted Goals</h2>
+            </div>
+            <div id="res-stepup-chart" class="chart-wrap"></div>
+          </div>
+
+          <div class="card">
+            <h2>Do this next</h2>
+            <div id="res-checklist" class="checklist-wrap"></div>
+          </div>
+
+          <div class="card">
+            <h2>Deposits</h2>
+            <div id="res-deposit-cards" class="deposit-summary-list"></div>
+          </div>
+
+          <details class="guide-toggle">
+            <summary>Show the math <button type="button" class="info-trigger" data-info="tds" aria-label="TDS 194A info">ⓘ</button></summary>
+            <div id="res-math-panel" class="muted"></div>
+          </details>
+        </div>
+
+        <div class="sticky-action-bar">
+          <button id="btn-wiz-save" type="button" class="btn btn-primary">Save plan</button>
+          <button id="btn-wiz-tune" type="button" class="btn btn-secondary">Tune</button>
+          <button id="btn-wiz-restart" type="button" class="btn-link">Start over</button>
+        </div>
+      </section>
+    </section>
+
+    <!-- Describe It Instead Sheet -->
+    <div id="nl-sheet-backdrop" class="sheet-backdrop hidden" aria-hidden="true"></div>
+    <div id="nl-sheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-label="Describe your goal">
+      <div class="sheet-head">
+        <h2>Describe your goal</h2>
+        <button id="btn-close-nl-sheet" type="button" class="btn btn-secondary btn-sm" aria-label="Close">✕</button>
+      </div>
+      <form id="wiz-nl-form" novalidate>
+        <textarea id="wiz-nl-input" rows="3" maxlength="350" placeholder="e.g. Invest ₹10 lakh for 3 years for monthly income"></textarea>
+        <div id="wiz-nl-error" class="field-error" role="alert"></div>
+        <button type="submit" class="btn btn-primary btn-block">Build plan</button>
+      </form>
+    </div>
+
+    <!-- Tune Plan Sheet -->
+    <div id="tune-sheet-backdrop" class="sheet-backdrop hidden" aria-hidden="true"></div>
+    <div id="tune-sheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-label="Tune plan assumptions">
+      <div class="sheet-head">
+        <h2>Tune plan</h2>
+        <button id="btn-close-tune-sheet" type="button" class="btn btn-secondary btn-sm" aria-label="Close">✕</button>
+      </div>
+      <div class="form-field">
+        <label for="tune-tax">Tax Bracket (%)</label>
+        <select id="tune-tax">
+          <option value="0">0% (Exempt)</option>
+          <option value="5">5%</option>
+          <option value="10">10%</option>
+          <option value="20" selected>20%</option>
+          <option value="30">30%</option>
+        </select>
+      </div>
+      <div class="form-field">
+        <label for="tune-policy">RBI Rate Outlook</label>
+        <select id="tune-policy">
+          <option value="NEUTRAL" selected>Neutral</option>
+          <option value="RATE_CUT_EXPECTED">Rate Cut Expected</option>
+          <option value="RATE_HIKE_EXPECTED">Rate Hike Expected</option>
+        </select>
+      </div>
+      <div class="form-field">
+        <label>Filter Banks (optional)</label>
+        <div class="tier-select-row">
+          <button type="button" class="btn btn-secondary btn-sm tune-tier-all" data-tier="PSU">All PSU</button>
+          <button type="button" class="btn btn-secondary btn-sm tune-tier-all" data-tier="PRIVATE">All Private</button>
+          <button type="button" class="btn btn-secondary btn-sm tune-tier-all" data-tier="SFB">All SFB</button>
+        </div>
+        <div class="bank-grid">{lump_banks_html}</div>
+      </div>
+      <button id="btn-apply-tune" type="button" class="btn btn-primary btn-block">Apply &amp; Recalculate</button>
+    </div>
+
+    <!-- Info Sheet -->
+    <div id="info-sheet-backdrop" class="sheet-backdrop hidden" aria-hidden="true"></div>
+    <div id="info-sheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-label="Financial rule details">
+      <div class="sheet-head">
+        <h2 id="info-sheet-title">Details</h2>
+        <button id="btn-close-info-sheet" type="button" class="btn btn-secondary btn-sm" aria-label="Close">✕</button>
+      </div>
+      <p id="info-sheet-body" class="muted"></p>
+    </div>
+    """
+    return _layout("/plan", csrf_token, body)
+
 
 
 def render_rates_page(csrf_token: str) -> str:
