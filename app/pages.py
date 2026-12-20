@@ -26,6 +26,10 @@ PAGE_META: dict[str, dict[str, str]] = {
         "title": f"{APP_NAME} — Indian FD, RD & Equity AI Wealth Planner",
         "description": "Plan Indian Fixed Deposits & Recurring Deposits in real time. Optimize monthly income, multi-year jewellery & travel step-up goals, RBI policy timing, TDS, and DICGC safety.",
     },
+    "/plan": {
+        "title": f"Plan My Money | {APP_NAME}",
+        "description": "Step-by-step Indian FD & RD strategy wizard.",
+    },
     "/portfolio": {
         "title": f"My Existing FDs, RDs & Maturity Alerts | {APP_NAME}",
         "description": "Track your existing Indian bank FDs and RDs, receive 5-day and 1-month maturity alerts, check per-holder ₹5L DICGC safety, and get AI reinvestment strategies.",
@@ -84,7 +88,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=15" />
+  <link rel="stylesheet" href="/static/styles.css?v=16" />
 </head>
 <body data-page="{escape_html(path)}">
   <div id="top-load-bar" class="top-load-bar{' is-active' if path in ('/', '/portfolio', '/rates', '/account') else ''}" role="progressbar" aria-label="Loading page content" aria-hidden="true"></div>
@@ -210,8 +214,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </aside>
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=12" defer></script>
-  <script src="/static/app.js?v=19" defer></script>
+  <script src="/static/i18n.js?v=13" defer></script>
+  <script src="/static/app.js?v=24" defer></script>
 </body>
 </html>"""
 
@@ -260,33 +264,33 @@ def render_plan_wizard_page(csrf_token: str) -> str:
 
       <!-- Step 1: Goal -->
       <section id="wiz-step-1" class="wizard-step card" data-step="1">
-        <h1 tabindex="-1" class="wizard-h1">What do you want your money to do?</h1>
+        <h1 tabindex="-1" class="wizard-h1" data-i18n="wiz_s1_h">What do you want your money to do?</h1>
         <div class="wizard-goal-grid" role="radiogroup" aria-label="Choose your financial goal">
           <button type="button" class="wizard-goal-card active" data-goal="income" aria-pressed="true">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
-            <strong>Monthly income</strong>
-            <span class="muted">Steady monthly payout from a lump sum</span>
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a4 4 0 0 0 0-8"/></svg>
+            <strong data-i18n="wiz_goal_income_t">Monthly income</strong>
+            <span class="muted" data-i18n="wiz_goal_income_s">Steady monthly payout from a lump sum</span>
           </button>
           <button type="button" class="wizard-goal-card" data-goal="growth" aria-pressed="false">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
-            <strong>Grow my money</strong>
-            <span class="muted">Compound quarterly for max maturity</span>
+            <strong data-i18n="wiz_goal_growth_t">Grow my money</strong>
+            <span class="muted" data-i18n="wiz_goal_growth_s">Compound quarterly for max maturity</span>
           </button>
           <button type="button" class="wizard-goal-card" data-goal="goals" aria-pressed="false">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-            <strong>Save for goals</strong>
-            <span class="muted">Monthly savings + yearly step-up</span>
+            <strong data-i18n="wiz_goal_goals_t">Save for goals</strong>
+            <span class="muted" data-i18n="wiz_goal_goals_s">Monthly savings + yearly step-up</span>
           </button>
         </div>
         <div class="wizard-actions">
-          <button id="wiz-next-1" type="button" class="btn btn-primary btn-lg">Continue</button>
-          <button id="btn-open-nl-sheet" type="button" class="btn-link">Describe it instead</button>
+          <button id="wiz-next-1" type="button" class="btn btn-primary btn-lg" data-i18n="wiz_continue">Continue</button>
+          <button id="btn-open-nl-sheet" type="button" class="btn-link" data-i18n="wiz_describe">Describe it instead</button>
         </div>
       </section>
 
       <!-- Step 2: Amount -->
       <section id="wiz-step-2" class="wizard-step card hidden" data-step="2">
-        <h1 tabindex="-1" class="wizard-h1" id="wiz-amt-title">How much are you planning to invest?</h1>
+        <h1 tabindex="-1" class="wizard-h1" id="wiz-amt-title" data-i18n="wiz_s2_h">How much are you planning to invest?</h1>
         <div class="form-field">
           <div class="label-with-hint">
             <label for="wiz-amount-input" id="wiz-amt-label">Amount (₹)</label>
@@ -294,6 +298,13 @@ def render_plan_wizard_page(csrf_token: str) -> str:
           </div>
           <input id="wiz-amount-input" type="number" class="tabular-nums wizard-big-input" min="5000" max="100000000" step="5000" value="1000000" />
           <input id="wiz-amount-slider" type="range" min="50000" max="5000000" step="50000" value="1000000" aria-label="Amount slider" />
+        </div>
+        <div id="wiz-target-income-wrap" class="form-field">
+          <div class="label-with-hint">
+            <label for="wiz-target-income">Target monthly income after tax (₹, optional)</label>
+            <span id="wiz-income-hint" class="hint-badge tabular-nums">Auto: highest sustainable</span>
+          </div>
+          <input id="wiz-target-income" type="number" class="tabular-nums" min="0" max="10000000" step="500" placeholder="Auto: highest sustainable income" />
         </div>
         <div id="wiz-stepup-wrap" class="form-field hidden">
           <div class="label-with-hint">
@@ -304,17 +315,43 @@ def render_plan_wizard_page(csrf_token: str) -> str:
         </div>
         <label class="senior-toggle">
           <input id="wiz-senior-toggle" type="checkbox" />
-          <span>I'm 60 or older (+0.50% senior rate &amp; ₹1L TDS limit)</span>
+          <span data-i18n="wiz_senior">I'm 60 or older (+0.50% senior rate &amp; ₹1L TDS limit)</span>
         </label>
         <div class="wizard-actions">
-          <button id="wiz-back-2" type="button" class="btn btn-secondary">Back</button>
-          <button id="wiz-next-2" type="button" class="btn btn-primary btn-lg">Continue</button>
+          <button id="wiz-back-2" type="button" class="btn btn-secondary" data-i18n="wiz_back">Back</button>
+          <button id="wiz-next-2" type="button" class="btn btn-primary btn-lg" data-i18n="wiz_continue">Continue</button>
+        </div>
+      </section>
+
+      <!-- Step 3 (Goals): Your goals -->
+      <section id="wiz-step-goals" class="wizard-step card hidden" data-step="goals">
+        <h1 tabindex="-1" class="wizard-h1">Your goals (max 3)</h1>
+        <div class="label-with-hint">
+          <span class="muted">Each goal uses its own recurring cycle.</span>
+          <button id="btn-add-goal" type="button" class="btn btn-secondary btn-sm">+ Add goal</button>
+        </div>
+        <div id="wiz-goals-list" class="checklist-grid">
+          <div class="input-row wiz-goal-row">
+            <input type="text" class="wg-name" value="Travel" placeholder="Goal name" aria-label="Goal name" />
+            <input type="number" class="wg-amt tabular-nums" value="120000" min="5000" step="5000" placeholder="Cost ₹" aria-label="Goal cost" />
+            <select class="wg-yrs" aria-label="Every N years">
+              <option value="1" selected>Every 1Y</option>
+              <option value="2">Every 2Y</option>
+              <option value="3">Every 3Y</option>
+              <option value="5">Every 5Y</option>
+            </select>
+          </div>
+        </div>
+        <div id="wiz-goals-error" class="field-error" role="alert"></div>
+        <div class="wizard-actions">
+          <button id="wiz-back-goals" type="button" class="btn btn-secondary">Back</button>
+          <button id="wiz-submit-goals" type="button" class="btn btn-primary btn-lg">See my plan</button>
         </div>
       </section>
 
       <!-- Step 3: Duration -->
       <section id="wiz-step-3" class="wizard-step card hidden" data-step="3">
-        <h1 tabindex="-1" class="wizard-h1">For how long?</h1>
+        <h1 tabindex="-1" class="wizard-h1" data-i18n="wiz_s3_h">For how long?</h1>
         <div class="segmented-group" role="radiogroup" aria-label="Duration">
           <button type="button" class="seg-btn" data-months="12">1Y</button>
           <button type="button" class="seg-btn" data-months="24">2Y</button>
@@ -325,9 +362,12 @@ def render_plan_wizard_page(csrf_token: str) -> str:
           <label for="wiz-months-custom">Or custom months (6–120)</label>
           <input id="wiz-months-custom" type="number" class="tabular-nums" min="6" max="120" value="36" />
         </div>
+        <div class="form-field">
+          <button id="btn-step3-banks" type="button" class="btn btn-secondary btn-block">Banks: Best rates for you (auto) ›</button>
+        </div>
         <div class="wizard-actions">
-          <button id="wiz-back-3" type="button" class="btn btn-secondary">Back</button>
-          <button id="wiz-submit" type="button" class="btn btn-primary btn-lg">See my plan</button>
+          <button id="wiz-back-3" type="button" class="btn btn-secondary" data-i18n="wiz_back">Back</button>
+          <button id="wiz-submit" type="button" class="btn btn-primary btn-lg" data-i18n="wiz_see_plan">See my plan</button>
         </div>
       </section>
 
@@ -362,13 +402,15 @@ def render_plan_wizard_page(csrf_token: str) -> str:
           <div id="res-visuals-lump" class="visuals-grid">
             <div class="card">
               <div class="card-header">
-                <h2>Bank Split <button type="button" class="info-trigger" data-info="dicgc" aria-label="DICGC ₹5L cap info">ⓘ</button></h2>
+                <h2>Where your money goes <button type="button" class="info-trigger" data-info="dicgc" aria-label="DICGC ₹5L cap info">ⓘ</button></h2>
+                <p id="res-where-sub" class="muted"></p>
               </div>
               <div id="res-donut-chart" class="chart-wrap"></div>
             </div>
             <div class="card">
               <div class="card-header">
-                <h2>Maturity Ladder <button type="button" class="info-trigger" data-info="compounding" aria-label="Quarterly compounding info">ⓘ</button></h2>
+                <h2>When you get it back <button type="button" class="info-trigger" data-info="compounding" aria-label="Quarterly compounding info">ⓘ</button></h2>
+                <p id="res-when-sub" class="muted"></p>
               </div>
               <div id="res-ladder-chart" class="chart-wrap"></div>
             </div>
@@ -376,7 +418,7 @@ def render_plan_wizard_page(csrf_token: str) -> str:
 
           <div id="res-visuals-goals" class="card hidden">
             <div class="card-header">
-              <h2>Deposits vs. Inflation-Adjusted Goals</h2>
+              <h2>Monthly deposit vs goal cost</h2>
             </div>
             <div id="res-stepup-chart" class="chart-wrap"></div>
           </div>
@@ -400,7 +442,11 @@ def render_plan_wizard_page(csrf_token: str) -> str:
         <div class="sticky-action-bar">
           <button id="btn-wiz-save" type="button" class="btn btn-primary">Save plan</button>
           <button id="btn-wiz-tune" type="button" class="btn btn-secondary">Tune</button>
-          <button id="btn-wiz-restart" type="button" class="btn-link">Start over</button>
+          <button id="btn-wiz-restart" type="button" class="btn-link btn-danger-link">Start over</button>
+          <span id="restart-confirm-bar" class="hidden">
+            <button id="btn-wiz-restart-yes" type="button" class="btn btn-secondary btn-sm">Confirm</button>
+            <button id="btn-wiz-restart-no" type="button" class="btn-link btn-sm">Cancel</button>
+          </span>
         </div>
       </section>
     </section>
@@ -445,7 +491,16 @@ def render_plan_wizard_page(csrf_token: str) -> str:
         </select>
       </div>
       <div class="form-field">
-        <label>Filter Banks (optional)</label>
+        <label for="bank-search-input">Filter Banks (optional)</label>
+        <div class="tier-select-row" role="group" aria-label="Bank presets">
+          <button type="button" class="btn btn-secondary btn-sm bank-preset-btn" data-bpreset="safest">Safest (PSU)</button>
+          <button type="button" class="btn btn-secondary btn-sm bank-preset-btn" data-bpreset="balanced">Balanced</button>
+          <button type="button" class="btn btn-secondary btn-sm bank-preset-btn" data-bpreset="best">Best rates</button>
+        </div>
+        <input id="bank-search-input" type="search" placeholder="Search banks (e.g. sbi, hd, bob, sfb)..." aria-label="Search banks" />
+        <div id="bank-search-live" class="muted" aria-live="polite"></div>
+        <div id="bank-selected-chips" class="input-row"></div>
+        <div id="bank-dicgc-warn" class="field-error hidden" role="alert"></div>
         <div class="tier-select-row">
           <button type="button" class="btn btn-secondary btn-sm tune-tier-all" data-tier="PSU">All PSU</button>
           <button type="button" class="btn btn-secondary btn-sm tune-tier-all" data-tier="PRIVATE">All Private</button>
@@ -453,7 +508,10 @@ def render_plan_wizard_page(csrf_token: str) -> str:
         </div>
         <div class="bank-grid">{lump_banks_html}</div>
       </div>
-      <button id="btn-apply-tune" type="button" class="btn btn-primary btn-block">Apply &amp; Recalculate</button>
+      <div class="input-row">
+        <button id="btn-reset-tune" type="button" class="btn btn-secondary">Reset</button>
+        <button id="btn-apply-tune" type="button" class="btn btn-primary">Done</button>
+      </div>
     </div>
 
     <!-- Info Sheet -->
