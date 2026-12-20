@@ -215,7 +215,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
   <script src="/static/i18n.js?v=13" defer></script>
-  <script src="/static/app.js?v=24" defer></script>
+  <script src="/static/app.js?v=28" defer></script>
 </body>
 </html>"""
 
@@ -238,7 +238,7 @@ def render_home_page(csrf_token: str) -> str:
           </span>
           <span>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-            Sec 194A TDS Aware
+            Sec 194A (now 393(1)) TDS Aware
           </span>
           <span>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
@@ -330,6 +330,13 @@ def render_plan_wizard_page(csrf_token: str) -> str:
           <span class="muted">Each goal uses its own recurring cycle.</span>
           <button id="btn-add-goal" type="button" class="btn btn-secondary btn-sm">+ Add goal</button>
         </div>
+        <div class="tier-select-row" aria-label="Quick-add goal types">
+          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Travel" data-gamt="120000" data-gyrs="1">Travel</button>
+          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Jewellery" data-gamt="500000" data-gyrs="3">Jewellery</button>
+          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Gadgets" data-gamt="100000" data-gyrs="2">Gadgets</button>
+          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Education" data-gamt="300000" data-gyrs="3">Education</button>
+          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Custom" data-gamt="150000" data-gyrs="2">Custom</button>
+        </div>
         <div id="wiz-goals-list" class="checklist-grid">
           <div class="input-row wiz-goal-row">
             <input type="text" class="wg-name" value="Travel" placeholder="Goal name" aria-label="Goal name" />
@@ -341,8 +348,21 @@ def render_plan_wizard_page(csrf_token: str) -> str:
               <option value="5">Every 5Y</option>
             </select>
           </div>
+          <div class="input-row wiz-goal-row">
+            <input type="text" class="wg-name" value="Jewellery" placeholder="Goal name" aria-label="Goal name" />
+            <input type="number" class="wg-amt tabular-nums" value="500000" min="5000" step="5000" placeholder="Cost ₹" aria-label="Goal cost" />
+            <select class="wg-yrs" aria-label="Every N years">
+              <option value="1">Every 1Y</option>
+              <option value="2">Every 2Y</option>
+              <option value="3" selected>Every 3Y</option>
+              <option value="5">Every 5Y</option>
+            </select>
+          </div>
         </div>
         <div id="wiz-goals-error" class="field-error" role="alert"></div>
+        <div class="form-field">
+          <button id="btn-goals-banks" type="button" class="btn btn-secondary btn-block">Banks: Best rates for you (auto) ›</button>
+        </div>
         <div class="wizard-actions">
           <button id="wiz-back-goals" type="button" class="btn btn-secondary">Back</button>
           <button id="wiz-submit-goals" type="button" class="btn btn-primary btn-lg">See my plan</button>
@@ -387,6 +407,7 @@ def render_plan_wizard_page(csrf_token: str) -> str:
               <span id="res-assumptions-text">20% tax · Standard · Neutral RBI · Auto banks</span>
               <button id="btn-tune-inline" type="button" class="btn-link">Tune</button>
             </p>
+            <p id="res-choices-changed" class="muted"></p>
             <p class="muted disclaimer-line">
               Educational estimate, not investment advice
               <button type="button" class="info-trigger" data-info="disclaimer" aria-label="About this estimate">ⓘ</button>
@@ -425,12 +446,7 @@ def render_plan_wizard_page(csrf_token: str) -> str:
 
           <div class="card">
             <h2>Do this next</h2>
-            <div id="res-checklist" class="checklist-wrap"></div>
-          </div>
-
-          <div class="card">
-            <h2>Deposits</h2>
-            <div id="res-deposit-cards" class="deposit-summary-list"></div>
+            <div id="res-checklist" class="checklist-grid"></div>
           </div>
 
           <details class="guide-toggle">

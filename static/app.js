@@ -1861,10 +1861,29 @@
   });
 
   if (amtInp && amtSlider) {
+    let hintTimer = null;
     const syncIncomeHint = () => {
-      const hint = document.getElementById("wiz-income-hint");
-      if (hint) hint.textContent = `Realistic interest: up to ~₹${Math.round((state.amount * 0.072) / 12).toLocaleString("en-IN")}/mo`;
+      if (state.goal !== "income") return;
+      clearTimeout(hintTimer);
+      hintTimer = setTimeout(async () => {
+        const hint = document.getElementById("wiz-income-hint");
+        const tVal = Number((document.getElementById("wiz-target-income")?.value || "").trim() || 0);
+        try {
+          const r = await apiFetch("/api/plan/feasibility", {
+            method: "POST",
+            body: JSON.stringify({ corpus_inr: state.amount, expected_monthly_income_inr: tVal, horizon_months: state.months, tax_slab_pct: state.tax, senior_citizen: state.senior }),
+          });
+          const f = r.feasibility || {};
+          const maxSus = Math.round(f.max_pure_interest_net_inr || 0);
+          if (hint) {
+            hint.textContent = tVal > maxSus && maxSus > 0
+              ? `Max sustainable ~₹${maxSus.toLocaleString("en-IN")}/mo (target exceeds pure interest)`
+              : `Sustainable: up to ~₹${maxSus.toLocaleString("en-IN")}/mo`;
+          }
+        } catch {}
+      }, 350);
     };
+    document.getElementById("wiz-target-income")?.addEventListener("input", syncIncomeHint);
     amtInp.addEventListener("input", () => {
       state.amount = Math.max(5000, Number(amtInp.value || 5000));
       amtSlider.value = String(Math.min(Number(amtSlider.max), state.amount));
@@ -1909,7 +1928,32 @@
   // Step Navigation
   document.getElementById("wiz-next-1")?.addEventListener("click", () => showStep(2));
   document.getElementById("wiz-back-2")?.addEventListener("click", () => showStep(1));
-  document.getElementById("wiz-next-2")?.addEventListener("click", () => showStep(3));
+  document.getElementById("wiz-next-2")?.addEventListener("click", () => {
+    if (state.goal === "goals") {
+      document.getElementById("wiz-step-2")?.classList.add("hidden");
+      document.getElementById("wiz-step-goals")?.classList.remove("hidden");
+      document.querySelector("#wiz-step-goals h1")?.focus();
+    } else {
+      showStep(3);
+    }
+  });
+  document.getElementById("wiz-back-goals")?.addEventListener("click", () => {
+    document.getElementById("wiz-step-goals")?.classList.add("hidden");
+    showStep(2);
+  });
+  document.getElementById("wiz-submit-goals")?.addEventListener("click", () => {
+    const errEl = document.getElementById("wiz-goals-error");
+    if (errEl) errEl.textContent = "";
+    const rows = Array.from(document.querySelectorAll(".wiz-goal-row"));
+    for (const r of rows) {
+      const nm = (r.querySelector(".wg-name")?.value || "").trim();
+      const amt = Number(r.querySelector(".wg-amt")?.value || 0);
+      if (!nm) { if (errEl) errEl.textContent = "Enter a name for every goal."; return; }
+      if (amt < 5000) { if (errEl) errEl.textContent = "Each goal cost must be at least ₹5,000."; return; }
+    }
+    document.getElementById("wiz-step-goals")?.classList.add("hidden");
+    runPlan();
+  });
   document.getElementById("wiz-back-3")?.addEventListener("click", () => showStep(2));
   document.getElementById("btn-wiz-restart")?.addEventListener("click", () => {
     document.getElementById("restart-confirm-bar")?.classList.remove("hidden");
@@ -1938,12 +1982,19 @@
     if (state.goal === "income") {
       if (heroNum) heroNum.textContent = `₹${Math.round(s.monthly_net_income_inr || 0).toLocaleString("en-IN")} / mo after tax`;
       if (heroCap) heroCap.textContent = `Projected maturity ${compactINR(s.total_projected_maturity_inr)} at ${s.weighted_avg_rate_pct || 0}% avg`;
+      const recEl = document.getElementById("res-reconcile-line");
+      if (recEl && s.monthly_gross_income_inr) {
+        const gross = Math.round(s.monthly_gross_income_inr);
+        const net = Math.round(s.monthly_net_income_inr || 0);
+        const taxAmt = Math.max(0, gross - net);
+        recEl.textContent = `Gross ₹${gross.toLocaleString("en-IN")} − tax ₹${taxAmt.toLocaleString("en-IN")} = ₹${net.toLocaleString("en-IN")}/mo`;
+      }
     } else if (state.goal === "growth") {
       if (heroNum) heroNum.textContent = `${compactINR(s.total_projected_maturity_inr)} at maturity`;
       if (heroCap) heroCap.textContent = `${s.weighted_avg_rate_pct || 0}% weighted rate over ${state.months} months`;
-    } else {
-      if (heroNum) heroNum.textContent = `${compactINR(s.projected_5yr_surplus_corpus_inr || s.total_allocated_monthly_inr)} projected`;
-      if (heroCap) heroCap.textContent = `${state.stepUp}% yearly step-up · ${state.months} months`;
+    } else if (state.goal === "goals") {
+      if (heroNum) heroNum.textContent = `${compactINR(s.projected_5yr_surplus_corpus_inr || s.total_allocated_monthly_inr)} 5-yr surplus`;
+      if (heroCap) heroCap.textContent = `${state.stepUp}% yearly step-up · over 5 years`;
     }
     if (assump) {
       const rbiMap = { NEUTRAL: "neutral", RATE_CUT_EXPECTED: "rate cut", RATE_HIKE_EXPECTED: "rate hike" };
@@ -1971,6 +2022,7 @@
       tenure: Number(x.tenure_months || x.cadence_months || state.months),
       rate: Number(x.rate_pct ?? x.rd_rate_pct ?? x.interest_rate_pct ?? 0),
       payout: state.goal === "income" ? "Monthly" : state.goal === "goals" ? "Monthly RD" : "Cumulative",
+      goalName: x.goal_name || x.name || "",
     }));
 
     const whereSub = document.getElementById("res-where-sub");
@@ -2012,7 +2064,7 @@
     const checklist = document.getElementById("res-checklist");
     if (checklist) {
       checklist.innerHTML = planDeposits.map((d, i) => {
-        return `<details class="card" data-dep="${d.letter}"><summary><strong>${d.letter} · Open FD · ${esc(d.bank)}</strong><div class="muted tabular-nums">${compactINR(d.amount)} | ${d.tenure} mo | ${d.rate.toFixed(2)}%</div></summary><p class="muted">Payout: ${d.payout} · Tier: ${esc(d.tier)}</p><button type="button" class="btn btn-secondary btn-sm btn-copy-dep" data-copy="${esc(d.bank)} | ${compactINR(d.amount)} | ${d.tenure}m | ${d.rate.toFixed(2)}%">Copy details</button></details>`;
+        return `<details class="card" data-dep="${d.letter}"><summary><strong>${d.goalName ? `${d.letter} · Open RD for ${esc(d.goalName)} · ${esc(d.bank)}` : `${d.letter} · Open FD · ${esc(d.bank)}`}</strong><div class="muted tabular-nums">${compactINR(d.amount)} | ${d.tenure} mo | ${d.rate.toFixed(2)}%</div></summary><p class="muted">Payout: ${d.payout} · Tier: ${esc(d.tier)}</p><button type="button" class="btn btn-secondary btn-sm btn-copy-dep" data-copy="${esc(d.bank)} | ${compactINR(d.amount)} | ${d.tenure}m | ${d.rate.toFixed(2)}%">Copy details</button></details>`;
       }).join("");
       checklist.querySelectorAll(".btn-copy-dep").forEach((b) => {
         b.addEventListener("click", async () => {
@@ -2044,7 +2096,10 @@
 
     const mathPanel = document.getElementById("res-math-panel");
     if (mathPanel) {
-      mathPanel.textContent = `Quarterly compounding · Tax slab ${state.tax}% · ${state.senior ? "Senior 60+ (+0.50%)" : "Standard rates"}`;
+      const rateStr = s.weighted_avg_rate_pct ? `${s.weighted_avg_rate_pct}% avg rate` : "Engine-optimized RD rates";
+      const taxStr = `${state.tax}% tax slab (${state.senior ? "Senior 60+: ₹1L TDS threshold" : "Under 60: ₹50k TDS threshold"})`;
+      const matStr = s.total_projected_maturity_inr ? `Projected maturity: ${compactINR(s.total_projected_maturity_inr)}` : `5-yr surplus: ${compactINR(s.projected_5yr_surplus_corpus_inr || 0)}`;
+      mathPanel.innerHTML = `<div class="checklist-grid"><div><strong>Compounding:</strong> Quarterly (Indian Bank Standard)</div><div><strong>Rate:</strong> ${rateStr}</div><div><strong>Tax &amp; TDS:</strong> ${taxStr}</div><div><strong>Outcome:</strong> ${matStr}</div></div>`;
     }
   }
 
@@ -2129,10 +2184,40 @@
     return close;
   }
 
+  document.querySelectorAll(".btn-wiz-fb").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await apiFetch("/api/feedback", { method: "POST", body: JSON.stringify({ helpful: btn.dataset.helpful === "true", comment: "" }) });
+        showToast("Thanks for your feedback");
+      } catch {}
+    });
+  });
+
+  const closeHistory = bindSheet("btn-open-history", "history-sheet", "history-sheet-backdrop", "btn-close-history-sheet");
+  document.getElementById("btn-open-history")?.addEventListener("click", async () => {
+    const body = document.getElementById("history-sheet-body");
+    if (body) body.textContent = "Loading...";
+    try {
+      const sess = await apiFetch("/api/session");
+      const hist = (sess.history || []).slice(0, 3);
+      if (body) {
+        body.innerHTML = hist.length
+          ? hist.map((h) => `<div class="card"><strong>${esc(h.mode || "Plan")}</strong> · <span class="muted">${esc(String(h.created_at || "").slice(0, 10))}</span></div>`).join("")
+          : `<p class="muted">No saved plans yet.</p>`;
+      }
+    } catch {
+      if (body) body.textContent = "Unable to load history.";
+    }
+  });
+  document.getElementById("btn-history-reset")?.addEventListener("click", async () => {
+    await apiFetch("/api/session/reset", { method: "POST", body: "{}" });
+    closeHistory();
+    showToast("Session data cleared");
+  });
   const closeNl = bindSheet("btn-open-nl-sheet", "nl-sheet", "nl-sheet-backdrop", "btn-close-nl-sheet");
   const closeTune = bindSheet("btn-wiz-tune", "tune-sheet", "tune-sheet-backdrop", "btn-close-tune-sheet");
   document.getElementById("btn-tune-inline")?.addEventListener("click", () => document.getElementById("btn-wiz-tune")?.click());
-  document.getElementById("btn-step3-banks")?.addEventListener("click", () => {
+  document.getElementById("btn-goals-banks")?.addEventListener("click", () => {
     document.getElementById("tune-sheet")?.classList.remove("hidden");
     document.getElementById("tune-sheet-backdrop")?.classList.remove("hidden");
     document.getElementById("bank-search-input")?.focus();
@@ -2211,7 +2296,7 @@
 
   const infoCopy = {
     dicgc: ["₹5 Lakh DICGC Cap", "RBI's DICGC insures up to ₹5,00,000 (principal + interest) per bank per depositor."],
-    tds: ["Section 194A TDS", "Banks deduct 10% TDS if annual FD interest exceeds ₹50,000 (₹1,00,000 for Seniors 60+). Submit Form 15G/15H if eligible."],
+    tds: ["Section 194A (now 393(1)) TDS", "Banks deduct 10% TDS if annual FD interest exceeds ₹50,000 (₹1,00,000 for Seniors 60+). Submit Form 15G/15H if eligible."],
     compounding: ["Quarterly Compounding", "Indian bank FDs compound interest every quarter, increasing your effective annual yield."],
     disclaimer: ["Educational Estimate", "VaultStep provides deterministic math and educational scenarios only, not SEBI-registered investment advice."],
   };
