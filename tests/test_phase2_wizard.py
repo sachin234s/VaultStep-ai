@@ -24,6 +24,8 @@ class TestPhase2Wizard(unittest.TestCase):
         landing = render_home_page("csrf-1")
         self.assertIn("Plan my money", landing)
         self.assertNotIn("New to Indian FD", landing)
+        self.assertNotIn("sticky-mobile-cta", landing)
+        self.assertNotIn("Quick Presets", landing)
 
         wizard = render_plan_wizard_page("csrf-1")
         self.assertIn('role="progressbar"', wizard)

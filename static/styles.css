@@ -1213,3 +1213,30 @@ input[type="checkbox"], input[type="radio"] { width: 16px; height: 16px; accent-
 .skeleton-md { height: 20px; width: 85%; }
 .skeleton-chart { height: 140px; width: 100%; }
 @media (max-width: 720px) { .copilot-fab { bottom: 72px; } }
+
+/* Phase 2 Polish: Single-Row Mobile Header, Bottom Tab Bar, Stacking & Visuals */
+.site-header { border-bottom: 1px solid var(--border) !important; }
+.btn-link { color: var(--primary) !important; }
+.hero-result-card { background: var(--success-soft); border: 1px solid var(--primary); }
+.donut-layout { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; justify-content: center; }
+.donut-legend { display: flex; flex-direction: column; gap: 8px; flex: 1 1 200px; }
+.legend-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.875rem; }
+.legend-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
+.ladder-row { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.ladder-meta { display: flex; justify-content: space-between; font-size: 0.85rem; }
+.ladder-track { height: 10px; background: var(--surface-2); border-radius: 999px; overflow: hidden; }
+.ladder-fill { height: 100%; background: var(--primary); border-radius: 999px; }
+
+@media (max-width: 720px) {
+  .header-inner { padding: 8px 16px; min-height: 52px; max-height: 56px; flex-wrap: nowrap; }
+  .main-nav { position: fixed; left: 0; right: 0; bottom: 0; height: 56px; background: var(--surface); border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(4, 1fr); align-items: center; text-align: center; z-index: 40; padding: 0 4px; }
+  .main-nav a { color: var(--ink); font-size: 0.78rem; padding: 8px 4px; min-height: 44px; display: flex; align-items: center; justify-content: center; }
+  .main-nav a.active { color: var(--primary); background: var(--success-soft); font-weight: 700; border-radius: 8px; }
+  .sticky-action-bar { bottom: 56px; z-index: 45; }
+  .copilot-fab { bottom: 120px; z-index: 50; }
+  body { padding-bottom: 128px; }
+}
+.legend-dot-0 { background: var(--chart-1); }
+.legend-dot-1 { background: var(--chart-2); }
+.legend-dot-2 { background: var(--chart-3); }
+.legend-dot-3 { background: var(--chart-4); }

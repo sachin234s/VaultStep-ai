@@ -1789,6 +1789,8 @@
       const el = document.getElementById(`wiz-step-${n}`);
       if (el) el.classList.toggle("hidden", n !== state.step);
     });
+    const progWrap = document.querySelector(".wizard-progress-wrap");
+    if (progWrap) progWrap.classList.toggle("hidden", state.step === 4);
     const fill = document.getElementById("wizard-progress-fill");
     const bar = document.querySelector(".wizard-progress-bar");
     const live = document.getElementById("wizard-live-status");
@@ -1916,20 +1918,23 @@
       if (heroCap) heroCap.textContent = `${state.stepUp}% yearly step-up · ${state.months} months`;
     }
     if (assump) {
-      assump.textContent = `${state.tax}% tax · ${state.senior ? "Senior 60+" : "Standard"} · ${state.policy.replace(/_/g, " ")} · ${state.banks.length ? `${state.banks.length} banks` : "Auto banks"}`;
+      const rbiMap = { NEUTRAL: "neutral", RATE_CUT_EXPECTED: "rate cut", RATE_HIKE_EXPECTED: "rate hike" };
+      const rbiLabel = rbiMap[state.policy] || "neutral";
+      assump.textContent = `${state.tax}% tax · ${state.senior ? "Senior 60+" : "Under 60"} · RBI outlook: ${rbiLabel} · ${state.banks.length ? `${state.banks.length} banks` : "Auto banks"}`;
     }
 
     const isGoals = state.goal === "goals";
     document.getElementById("res-visuals-lump")?.classList.toggle("hidden", isGoals);
     document.getElementById("res-visuals-goals")?.classList.toggle("hidden", !isGoals);
 
-    const inst = data.instruments || [];
+    const inst = data.instruments || data.goal_rds || [];
     const donut = document.getElementById("res-donut-chart");
     if (donut && !isGoals) {
       const total = inst.reduce((a, b) => a + Number(b.principal_inr || b.amount_inr || 0), 0) || 1;
       const colors = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)"];
       let offset = 0;
-      const segs = inst.slice(0, 4).map((x, i) => {
+      const top4 = inst.slice(0, 4);
+      const segs = top4.map((x, i) => {
         const val = Number(x.principal_inr || x.amount_inr || 0);
         const pct = (val / total) * 100;
         const dash = `${pct} ${100 - pct}`;
@@ -1937,14 +1942,25 @@
         offset += pct;
         return el;
       }).join("");
-      donut.innerHTML = `<svg viewBox="0 0 42 42" width="120" height="120" role="img" aria-label="Bank allocation donut chart">${segs}</svg>`;
+      const legend = top4.map((x, i) => {
+        const val = Number(x.principal_inr || x.amount_inr || 0);
+        const pct = Math.round((val / total) * 100);
+        const isSfb = x.tier === "SFB";
+        return `<div class="legend-row"><span><i class="legend-dot legend-dot-${i % 4}"></i> ${esc(x.bank_name || "Bank")} (${pct}%)</span><span class="tabular-nums">${compactINR(val)} · ${isSfb ? "⚠ Small finance bank" : "🛡 DICGC"}</span></div>`;
+      }).join("");
+      const allSfb = inst.length > 0 && inst.every((x) => x.tier === "SFB");
+      const sfbNote = allSfb ? `<p class="muted">Note: All recommended banks are Small Finance Banks (higher yield, higher risk; stay within ₹5L DICGC per bank).</p>` : "";
+      donut.innerHTML = `<div class="donut-layout"><svg viewBox="0 0 42 42" width="120" height="120" role="img" aria-label="Bank allocation donut chart">${segs}</svg><div class="donut-legend">${legend}</div></div>${sfbNote}`;
     }
 
     const ladder = document.getElementById("res-ladder-chart");
     if (ladder && !isGoals) {
+      const maxM = Math.max(state.months || 36, ...inst.map((x) => Number(x.tenure_months || 0)), 1);
       ladder.innerHTML = inst.slice(0, 4).map((x) => {
         const amt = compactINR(x.principal_inr || x.amount_inr || 0);
-        return `<div class="input-row"><span>${esc(x.bank_name || "Bank")} (${x.tenure_months || state.months}m)</span><strong class="tabular-nums">${amt}</strong></div>`;
+        const m = Number(x.tenure_months || state.months);
+        const w = Math.max(15, Math.round((m / maxM) * 100));
+        return `<div class="ladder-row"><div class="ladder-meta"><span>${esc(x.bank_name || "Bank")}</span><strong class="tabular-nums">${amt} · ${m}m</strong></div><svg width="100%" height="10" role="img" aria-label="${esc(x.bank_name || "Bank")} ${m} months"><rect x="0" y="0" width="100%" height="10" rx="5" fill="var(--surface-2)"/><rect x="0" y="0" width="${w}%" height="10" rx="5" fill="var(--primary)"/></svg></div>`;
       }).join("");
     }
 

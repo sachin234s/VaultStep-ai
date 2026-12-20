@@ -90,27 +90,15 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <div id="top-load-bar" class="top-load-bar{' is-active' if path in ('/', '/portfolio', '/rates', '/account') else ''}" role="progressbar" aria-label="Loading page content" aria-hidden="true"></div>
   <a class="skip-link" href="#main-content">Skip to main content</a>
   <header class="site-header">
-    <div class="top-identity-bar">
-      <div class="container top-identity-inner">
-        <div id="global-user-bar" class="global-user-bar">
-          <span class="user-dot guest" aria-hidden="true"></span>
-          <span><span data-i18n="guest_mode">Guest Mode</span> · <a href="/account" data-i18n="signin_register">Sign In / Register</a></span>
-        </div>
-        <button id="global-logout-btn" type="button" class="btn-topbar hidden" data-i18n="btn_sign_out">Sign Out</button>
-      </div>
-    </div>
     <div class="container header-inner">
       <a class="brand" href="/">
-        <img src="/favicon-32x32.png" alt="VaultStep emblem showing ascending deposit steps" width="32" height="32" />
-        <div>
-          <span class="brand-name">{APP_NAME}</span>
-          <span class="brand-sub" data-i18n="brand_sub">India FD, RD &amp; Equity AI</span>
-        </div>
+        <img src="/favicon-32x32.png" alt="VaultStep emblem" width="28" height="28" />
+        <span class="brand-name">{APP_NAME}</span>
       </a>
       <nav class="main-nav" aria-label="Primary navigation">
-        <a href="/" data-i18n="nav_planner" class="{'active' if path == '/' else ''}">Planner</a>
-        <a href="/portfolio" data-i18n="nav_portfolio" class="{'active' if path == '/portfolio' else ''}">Portfolio (FD/RD &amp; Equity)</a>
-        <a href="/rates" data-i18n="nav_rates" class="{'active' if path == '/rates' else ''}">Bank Rates</a>
+        <a href="/plan" data-i18n="nav_planner" class="{'active' if path in ('/', '/plan') else ''}">Plan</a>
+        <a href="/portfolio" data-i18n="nav_portfolio" class="{'active' if path == '/portfolio' else ''}">Deposits</a>
+        <a href="/rates" data-i18n="nav_rates" class="{'active' if path == '/rates' else ''}">Rates</a>
         <a href="/account" data-i18n="nav_account" class="{'active' if path == '/account' else ''}">Account</a>
       </nav>
       <div class="settings-menu">
@@ -167,11 +155,6 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
       <span data-i18n="footer_disclaimer">Educational &amp; Simulation Tool Only — Not a SEBI-registered Investment Adviser or Deposit-Taking Bank.</span>
     </div>
   </footer>
-
-  <!-- Sticky Mobile CTA -->
-  <div class="sticky-mobile-cta" role="region" aria-label="Quick mobile planner action">
-    <a href="/#planner-workspace" data-i18n="sticky_cta" class="btn btn-primary btn-block">Create My FD / RD Plan</a>
-  </div>
 
   <!-- DPDP Cookie & Analytics Consent Banner -->
   <div id="cookie-banner" class="cookie-banner hidden" role="dialog" aria-live="polite" aria-label="Cookie and analytics consent">
@@ -242,7 +225,7 @@ def render_home_page(csrf_token: str) -> str:
           Turn your savings into a tax-aware, DICGC-safe Indian bank plan in 30 seconds.
         </p>
         <div class="landing-cta">
-          <a href="/plan" class="btn btn-primary btn-lg" data-i18n="hero_cta_primary">Plan my money</a>
+          <a href="/plan" class="btn btn-primary btn-lg">Plan my money</a>
         </div>
         <div class="trust-strip" aria-label="Safety and compliance highlights">
           <span>
