@@ -710,6 +710,16 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
             return
 
+        if path == "/api/plan/feasibility":
+            try:
+                clean = validate_lump_sum_payload(data)
+            except ValidationError as exc:
+                self._send_json(422, {"error": str(exc), "field_errors": exc.field_errors}, sid, is_new)
+                return
+            strategy = plan_lump_sum_strategy(clean, {})
+            self._send_json(200, {"feasibility": strategy["feasibility"]}, sid, is_new)
+            return
+
         if path == "/api/plan/lump-sum":
             try:
                 clean = validate_lump_sum_payload(data)

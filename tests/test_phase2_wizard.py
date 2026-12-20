@@ -28,10 +28,13 @@ class TestPhase2Wizard(unittest.TestCase):
         self.assertNotIn("Quick Presets", landing)
 
         wizard = render_plan_wizard_page("csrf-1")
+        self.assertIn("<title>Plan My Money | VaultStep</title>", wizard)
         self.assertIn('role="progressbar"', wizard)
         self.assertIn('aria-live="polite"', wizard)
         for step in ("wiz-step-1", "wiz-step-2", "wiz-step-3", "wiz-step-4"):
             self.assertIn(step, wizard)
+        self.assertIn("btn-step3-banks", wizard)
+        self.assertIn("bank-search-input", wizard)
 
     def test_displayed_number_parity_6_scenarios(self) -> None:
         scenarios = [
@@ -55,6 +58,30 @@ class TestPhase2Wizard(unittest.TestCase):
                 validate_lump_sum_payload(bad)
         with self.assertRaises(ValidationError):
             validate_monthly_goals_payload({"monthly_savings_inr": -100, "goals": []})
+
+    def test_target_income_auto_feasible_unrealistic(self) -> None:
+        for target in (0, 5500, 50000):
+            p = validate_lump_sum_payload({"corpus_inr": 1_000_000, "expected_monthly_income_inr": target, "horizon_months": 36, "tax_slab_pct": 20.0})
+            res = plan_lump_sum_strategy(p, {})
+            self.assertGreater(res["feasibility"]["max_pure_interest_net_inr"], 0)
+
+    def test_scenario2_goals_builder_parity(self) -> None:
+        p = validate_monthly_goals_payload({
+            "monthly_savings_inr": 35_000,
+            "annual_step_up_pct": 10.0,
+            "tax_slab_pct": 20.0,
+            "goals": [
+                {"name": "Travel", "target_amount_inr": 120_000, "cadence_years": 1, "inflation_pct": 6.5},
+                {"name": "Jewellery", "target_amount_inr": 500_000, "cadence_years": 3, "inflation_pct": 8.5},
+            ],
+        })
+        res = plan_monthly_goals_strategy(p, {})
+        self.assertEqual(res["summary"]["total_allocated_monthly_inr"], 35000.0)
+        self.assertTrue(res["summary"]["feasible_year_1"])
+
+    def test_goals_validation_rejects_empty_and_zero(self) -> None:
+        with self.assertRaises(ValidationError):
+            validate_monthly_goals_payload({"monthly_savings_inr": 0, "goals": [{"name": "", "target_amount_inr": 0, "cadence_years": 1}]})
 
 
 if __name__ == "__main__":

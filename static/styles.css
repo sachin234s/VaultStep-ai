@@ -1224,6 +1224,7 @@ input[type="checkbox"], input[type="radio"] { width: 16px; height: 16px; accent-
 .btn-link { color: var(--primary) !important; }
 .btn-danger-link { color: var(--danger) !important; }
 .hero-result-card { background: var(--success-soft); border: 1px solid var(--primary); }
+.hero-result-card .input-row { justify-content: center; }
 .donut-layout { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; justify-content: center; }
 .donut-legend { display: flex; flex-direction: column; gap: 8px; flex: 1 1 200px; }
 .legend-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.875rem; }
