@@ -92,7 +92,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=29" />
+  <link rel="stylesheet" href="/static/styles.css?v=30" />
 </head>
 <body data-page="{escape_html(path)}">
   <div id="top-load-bar" class="top-load-bar{' is-active' if path in ('/', '/portfolio', '/equity', '/rates', '/account') else ''}" role="progressbar" aria-label="Loading page content" aria-hidden="true"></div>
@@ -217,8 +217,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </aside>
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=25" defer></script>
-  <script src="/static/app.js?v=45" defer></script>
+  <script src="/static/i18n.js?v=27" defer></script>
+  <script src="/static/app.js?v=48" defer></script>
 </body>
 </html>"""
 
@@ -305,7 +305,7 @@ def render_plan_wizard_page(csrf_token: str) -> str:
         <div id="wiz-target-income-wrap" class="form-field">
           <div class="label-with-hint">
             <label for="wiz-target-income" data-i18n="plnt_target_inc">Target monthly income after tax (₹, optional)</label>
-            <span id="wiz-income-hint" class="hint-badge tabular-nums">Auto: highest sustainable</span>
+            <span id="wiz-income-hint" class="hint-badge tabular-nums" data-i18n="plnt_inc_auto">Auto: highest sustainable</span>
           </div>
           <input id="wiz-target-income" type="number" class="tabular-nums" min="0" max="10000000" step="500" placeholder="Auto: highest sustainable income" />
         </div>
@@ -397,6 +397,7 @@ def render_plan_wizard_page(csrf_token: str) -> str:
           <div class="card hero-result-card">
             <h1 tabindex="-1" id="res-hero-number" class="hero-number tabular-nums">₹0</h1>
             <p id="res-hero-caption" class="muted"></p>
+            <p id="res-plain-summary" class="plain-summary" role="note"></p>
             <p id="res-assumptions-line" class="assumptions-line muted">
               <span id="res-assumptions-text">20% tax · Standard · Neutral RBI · Auto banks</span>
               <button id="btn-tune-inline" type="button" class="btn-link" data-i18n="plnt_tune_inline">Tune</button>

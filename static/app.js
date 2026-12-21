@@ -2226,8 +2226,8 @@
           const maxSus = Math.round(f.max_pure_interest_net_inr || 0);
           if (hint) {
             hint.textContent = tVal > maxSus && maxSus > 0
-              ? `Max sustainable ~₹${maxSus.toLocaleString("en-IN")}/mo (target exceeds pure interest)`
-              : `Sustainable: up to ~₹${maxSus.toLocaleString("en-IN")}/mo`;
+              ? tpl("plnt_inc_over", { n: maxSus.toLocaleString("en-IN") })
+              : tpl("plnt_inc_ok", { n: maxSus.toLocaleString("en-IN") });
           }
         } catch {}
       }, 350);
@@ -2388,6 +2388,16 @@
     }));
 
     const payLbl = (p) => ({ Monthly: t("plnt_pay_monthly"), Cumulative: t("plnt_pay_cum"), "Monthly RD": t("plnt_pay_rd") }[p] || p);
+    const plainEl = document.getElementById("res-plain-summary");
+    if (plainEl) {
+      const nBanks = new Set(planDeposits.map((d) => d.bank)).size;
+      const common = { amt: compactINR(state.amount), d: planDeposits.length, b: nBanks, m: state.months };
+      plainEl.textContent = state.goal === "income"
+        ? tpl("plnt_plain_income", Object.assign({ n: Math.round(s.monthly_net_income_inr || 0).toLocaleString("en-IN") }, common))
+        : state.goal === "growth"
+          ? tpl("plnt_plain_growth", Object.assign({ mat: compactINR(s.total_projected_maturity_inr) }, common))
+          : tpl("plnt_plain_goals", common);
+    }
     const whereSub = document.getElementById("res-where-sub");
     const whenSub = document.getElementById("res-when-sub");
     if (whereSub) whereSub.textContent = tpl("plnt_where_sub", { amt: compactINR(state.amount), n: planDeposits.length });
@@ -2467,10 +2477,10 @@
 
     const mathPanel = document.getElementById("res-math-panel");
     if (mathPanel) {
-      const rateStr = s.weighted_avg_rate_pct ? `${s.weighted_avg_rate_pct}% avg rate` : "Engine-optimized RD rates";
-      const taxStr = `${state.tax}% tax slab (${state.senior ? "Senior 60+: ₹1L TDS threshold" : "Under 60: ₹50k TDS threshold"})`;
-      const matStr = s.total_projected_maturity_inr ? `Projected maturity: ${compactINR(s.total_projected_maturity_inr)}` : `5-yr surplus: ${compactINR(s.projected_5yr_surplus_corpus_inr || 0)}`;
-      mathPanel.innerHTML = `<div class="checklist-grid"><div><strong>Compounding:</strong> Quarterly (Indian Bank Standard)</div><div><strong>Rate:</strong> ${rateStr}</div><div><strong>Tax &amp; TDS:</strong> ${taxStr}</div><div><strong>Outcome:</strong> ${matStr}</div></div>`;
+      const rateStr = s.weighted_avg_rate_pct ? tpl("plnt_m_rate_avg", { r: s.weighted_avg_rate_pct }) : t("plnt_m_rate_rd");
+      const taxStr = tpl(state.senior ? "plnt_m_tax_v_s" : "plnt_m_tax_v_u", { tax: state.tax });
+      const matStr = s.total_projected_maturity_inr ? tpl("plnt_m_mat", { n: compactINR(s.total_projected_maturity_inr) }) : tpl("plnt_m_sur", { n: compactINR(s.projected_5yr_surplus_corpus_inr || 0) });
+      mathPanel.innerHTML = `<div class="checklist-grid"><div><strong>${t("plnt_m_comp")}:</strong> ${t("plnt_m_comp_v")}</div><div><strong>${t("plnt_m_rate")}:</strong> ${rateStr}</div><div><strong>${t("plnt_m_tax")}:</strong> ${taxStr}</div><div><strong>${t("plnt_m_out")}:</strong> ${matStr}</div></div>`;
     }
   }
 
@@ -2518,7 +2528,7 @@
       if (body) body.classList.remove("hidden");
       if (errCard) errCard.classList.remove("hidden");
       const msg = document.getElementById("res-error-msg");
-      if (msg) msg.textContent = err.message || "No eligible banks or invalid inputs.";
+      if (msg) msg.textContent = err.message || t("plnt_no_banks");
     }
   }
 
@@ -2552,6 +2562,17 @@
     });
     closeBtn?.addEventListener("click", close);
     backdrop?.addEventListener("click", close);
+    // Keyboard: Escape closes, Tab stays inside the open sheet.
+    sheet?.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); close(); return; }
+      if (e.key !== "Tab") return;
+      const f = Array.from(sheet.querySelectorAll("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])"))
+        .filter((el) => !el.disabled && el.offsetParent !== null);
+      if (!f.length) return;
+      const first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
     return close;
   }
 
@@ -2567,17 +2588,17 @@
   const closeHistory = bindSheet("btn-open-history", "history-sheet", "history-sheet-backdrop", "btn-close-history-sheet");
   document.getElementById("btn-open-history")?.addEventListener("click", async () => {
     const body = document.getElementById("history-sheet-body");
-    if (body) body.textContent = "Loading...";
+    if (body) body.textContent = t("plnt_loading");
     try {
       const sess = await apiFetch("/api/session");
       const hist = (sess.history || []).slice(0, 3);
       if (body) {
         body.innerHTML = hist.length
-          ? hist.map((h) => `<div class="card"><strong>${esc(h.mode || "Plan")}</strong> · <span class="muted">${esc(String(h.created_at || "").slice(0, 10))}</span></div>`).join("")
-          : `<p class="muted">No saved plans yet.</p>`;
+          ? hist.map((h) => `<div class="card"><strong>${esc(h.mode || t("plnt_hist_plan"))}</strong> · <span class="muted">${esc(String(h.created_at || "").slice(0, 10))}</span></div>`).join("")
+          : `<p class="muted">${t("plnt_hist_none")}</p>`;
       }
     } catch {
-      if (body) body.textContent = "Unable to load history.";
+      if (body) body.textContent = t("plnt_hist_err");
     }
   });
   document.getElementById("btn-history-reset")?.addEventListener("click", async () => {
@@ -2609,7 +2630,7 @@
     if (warn) {
       const needed = Math.ceil(state.amount / 500000);
       if (state.banks.length > 0 && state.banks.length < needed && state.goal !== "goals") {
-        warn.textContent = `Needs at least ${needed} banks for ${compactINR(state.amount)} within ₹5L DICGC cap.`;
+        warn.textContent = tpl("plnt_banks_need", { n: needed, amt: compactINR(state.amount) });
         warn.classList.remove("hidden");
       } else {
         warn.classList.add("hidden");
@@ -2630,7 +2651,7 @@
       if (match) shown++;
     });
     const live = document.getElementById("bank-search-live");
-    if (live) live.textContent = `${shown} banks shown`;
+    if (live) live.textContent = tpl("plnt_banks_shown", { n: shown });
   });
 
   document.getElementById("btn-reset-tune")?.addEventListener("click", () => {
@@ -2780,26 +2801,33 @@
     if (state.step === 4) runPlan();
   });
 
-  const infoCopy = {
-    dicgc: ["₹5 Lakh DICGC Cap", "RBI's DICGC insures up to ₹5,00,000 (principal + interest) per bank per depositor."],
-    tds: ["Section 194A (now 393(1)) TDS", "Banks deduct 10% TDS if annual FD interest exceeds ₹50,000 (₹1,00,000 for Seniors 60+). Submit Form 15G/15H if eligible."],
-    compounding: ["Quarterly Compounding", "Indian bank FDs compound interest every quarter, increasing your effective annual yield."],
-    disclaimer: ["Educational Estimate", "VaultStep provides deterministic math and educational scenarios only, not SEBI-registered investment advice."],
-  };
+  let infoOpener = null;
+  const infoCopy = () => ({
+    dicgc: [t("plnt_i_dicgc_t"), t("plnt_i_dicgc_b")],
+    tds: [t("plnt_i_tds_t"), t("plnt_i_tds_b")],
+    compounding: [t("plnt_i_comp_t"), t("plnt_i_comp_b")],
+    disclaimer: [t("plnt_i_disc_t"), t("plnt_i_disc_b")],
+  });
   document.querySelectorAll(".info-trigger").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const [t, b] = infoCopy[btn.dataset.info] || ["Info", ""];
+      const [ttl, bdy] = infoCopy()[btn.dataset.info] || ["", ""];
       const titleEl = document.getElementById("info-sheet-title");
       const bodyEl = document.getElementById("info-sheet-body");
-      if (titleEl) titleEl.textContent = t;
-      if (bodyEl) bodyEl.textContent = b;
+      if (titleEl) titleEl.textContent = ttl;
+      if (bodyEl) bodyEl.textContent = bdy;
       document.getElementById("info-sheet")?.classList.remove("hidden");
       document.getElementById("info-sheet-backdrop")?.classList.remove("hidden");
+      infoOpener = btn;
+      document.getElementById("btn-close-info-sheet")?.focus();
     });
+  });
+  document.getElementById("info-sheet")?.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") document.getElementById("btn-close-info-sheet")?.click();
   });
   document.getElementById("btn-close-info-sheet")?.addEventListener("click", () => {
     document.getElementById("info-sheet")?.classList.add("hidden");
     document.getElementById("info-sheet-backdrop")?.classList.add("hidden");
+    if (infoOpener) infoOpener.focus();
   });
   document.getElementById("info-sheet-backdrop")?.addEventListener("click", () => {
     document.getElementById("info-sheet")?.classList.add("hidden");

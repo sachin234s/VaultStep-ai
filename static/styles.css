@@ -1505,3 +1505,5 @@ html[lang="hi-IN"] .rt-table thead th, html[lang="kn-IN"] .rt-table thead th { w
 .wiz-goal-row .wg-remove:disabled{opacity:.35;cursor:not-allowed}
 #btn-nl-mic[aria-pressed="true"]{outline:2px solid currentColor}
 @media (max-width:480px){.nl-u-list{grid-template-columns:1fr}.nl-u-list dt{margin-top:.4rem}}
+
+.plain-summary{margin:.5rem auto 0;max-width:46rem;font-size:1rem;line-height:1.5;text-align:center}
