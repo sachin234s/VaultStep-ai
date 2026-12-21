@@ -94,7 +94,12 @@ CONTACT_ADDRESS = os.environ.get(
     "VaultStep FinTech Lab, 4th Floor, Indiranagar 100 Feet Rd, Bengaluru, Karnataka 560038, India",
 ).strip()
 if os.environ.get("VERCEL_ENV") == "production" and "example.in" in CONTACT_EMAIL:
-    raise RuntimeError("VAULTSTEP_CONTACT_EMAIL must be set to a non-placeholder address in production.")
+    # Loud, but never take the whole site down: pages show the placeholder until this is set.
+    import logging as _logging
+
+    _logging.getLogger("vaultstep.config").error(
+        "VAULTSTEP_CONTACT_EMAIL is not set to a real address; the public footer and DPDP grievance contact show a placeholder."
+    )
 GRIEVANCE_OFFICER = "Grievance & Data Protection Desk (DPDP Act 2023)"
 
 # Optional Live Notification Gateways (falls back to POC Outbox when unset)
