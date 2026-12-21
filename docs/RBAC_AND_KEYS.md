@@ -86,3 +86,9 @@ Requirement: a signed-in user can ask the chatbot questions and get support on V
 - `users.is_senior` column; existing `role='SENIOR'` rows migrate to `USER` + `is_senior=1` (runs on existing DBs too). SENIOR removed from `VALID_ROLES`; legacy `role:"SENIOR"` payloads map to USER + flag.
 - `POST /api/account/profile {is_senior: bool}`; registration has a "I am 60 or older" checkbox; flag pre-ticks the senior toggle on saved-plan forms. It grants no permission and the maths still uses the per-request senior flag.
 - Follow-up: pre-tick the guided planner wizard toggle from the profile; add a profile toggle in the account page.
+
+## Progress: step 3 done — audit log, no per-user money
+- New table `admin_audit_log` (time, actor, role, action, target, short detail). Written for rates.publish, users.change_role, users.delete, guests.purge only after the action succeeds; refused attempts are not logged yet. Never stores passwords, codes, keys or amounts.
+- Shown to SuperAdmin in the dashboard ("Admin action log"). Retained after user erasure as a security record (classified in the erasure test).
+- Per-user rupee totals removed from the server query; recent-activity lines no longer show deposit amounts (aggregate portfolio total remains).
+- Open: log refused/403 attempts; planner prompt text still appears in SuperAdmin "recent activity" (review for DPDP minimisation).

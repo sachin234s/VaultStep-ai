@@ -86,6 +86,7 @@ from app.db import (
     superadmin_activity_dashboard,
     update_user_notification_settings,
     update_user_senior_flag,
+    record_admin_audit,
 )
 from app.math_engine import plan_lump_sum_strategy, plan_monthly_goals_strategy
 from app.notifications import (
@@ -1538,6 +1539,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 current_user["role"],
                 extra={"event": "admin.rate_update", "status": 200},
             )
+            record_admin_audit(current_user, "rates.publish", bank_id, f"{delta_bps:+d} bps", db_path=self.db_path)
             self._send_json(200, {"published": result, "updated_by": current_user["username"]}, sid, is_new)
             return
 
@@ -1567,6 +1569,9 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 self._send_json(403, {"error": "Only a SUPERADMIN can assign or modify a SUPERADMIN role."}, sid, is_new)
                 return
             admin_update_user_role(target_uid, new_role, db_path=self.db_path)
+            record_admin_audit(
+                current_user, "users.change_role", f"@{target_user['username']}", f"{target_user['role']} -> {new_role}", db_path=self.db_path
+            )
             _LOG.info(
                 "Admin updated user role target_uid=%d new_role=%s actor_role=%s",
                 target_uid,
@@ -1604,6 +1609,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 self._send_json(403, {"error": "Only a SUPERADMIN can delete Admin or SuperAdmin accounts."}, sid, is_new)
                 return
             admin_delete_user(target_uid, db_path=self.db_path)
+            record_admin_audit(current_user, "users.delete", f"@{target_user['username']}", target_user["role"], db_path=self.db_path)
             _LOG.info(
                 "Admin deleted user target_uid=%d actor_role=%s",
                 target_uid,
@@ -1623,6 +1629,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 self._send_json(403, {"error": "Admin role required."}, sid, is_new)
                 return
             purged = admin_purge_dormant(sid, db_path=self.db_path)
+            record_admin_audit(current_user, "guests.purge", "guest sessions", f"{purged.get('purged_guest_sessions', 0)} removed", db_path=self.db_path)
             _LOG.info(
                 "Admin purged dormant guest sessions count=%d actor_role=%s",
                 purged.get("purged_guest_sessions", 0),

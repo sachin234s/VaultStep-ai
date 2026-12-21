@@ -122,13 +122,13 @@ def init_db(db_path: Path = DB_PATH) -> None:
             SELECT name, sql FROM sqlite_master
             WHERE type='table' AND name IN (
                 'users', 'sessions', 'rate_alerts', 'user_deposits',
-                'notification_outbox', 'rate_snapshots', 'learned_preferences', 'equity_holdings'
+                'notification_outbox', 'rate_snapshots', 'learned_preferences', 'equity_holdings', 'admin_audit_log'
             )
             """
         schema_rows = _execute_batch(conn, [(probe_sql, ())], close=False)[0].fetchall()
         schema_map = {str(r["name"]): str(r["sql"] or "") for r in schema_rows}
         already_modern = (
-            len(schema_map) == 8
+            len(schema_map) == 9
             and "notify_channel" in schema_map.get("users", "")
             and "is_senior" in schema_map.get("users", "")
             and "user_id" in schema_map.get("sessions", "")
@@ -155,6 +155,17 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 mfa_enabled INTEGER NOT NULL DEFAULT 0,
                 is_senior INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS admin_audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                actor_user_id INTEGER NOT NULL,
+                actor_username TEXT NOT NULL,
+                actor_role TEXT NOT NULL,
+                action TEXT NOT NULL,
+                target TEXT NOT NULL DEFAULT '',
+                detail TEXT NOT NULL DEFAULT ''
             );
 
             CREATE TABLE IF NOT EXISTS app_settings (
@@ -1756,6 +1767,35 @@ def admin_list_users(
         }
 
 
+_AUDIT_ACTIONS = {"rates.publish", "users.change_role", "users.delete", "guests.purge"}
+
+
+def record_admin_audit(
+    actor: dict[str, Any],
+    action: str,
+    target: str = "",
+    detail: str = "",
+    db_path: Path = DB_PATH,
+) -> None:
+    """Append-only trail of privileged actions. Never put passwords, codes, keys or money amounts in `detail`."""
+    if action not in _AUDIT_ACTIONS:
+        raise ValueError("Unknown audit action")
+    with get_connection(db_path) as conn:
+        conn.execute(
+            "INSERT INTO admin_audit_log (created_at, actor_user_id, actor_username, actor_role, action, target, detail) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (utc_now_iso(), int(actor["id"]), str(actor["username"]), str(actor["role"]), action, target[:80], detail[:200]),
+        )
+
+
+def list_admin_audit(limit: int = 50, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT created_at, actor_username, actor_role, action, target, detail FROM admin_audit_log ORDER BY id DESC LIMIT ?",
+            (max(1, min(int(limit), 200)),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
 def admin_update_user_role(user_id: int, new_role: str, db_path: Path = DB_PATH) -> bool:
     with get_connection(db_path) as conn:
         cur = conn.execute("UPDATE users SET role = ? WHERE id = ?", (new_role, user_id))
@@ -1817,7 +1857,6 @@ def superadmin_activity_dashboard(
                     SELECT u.id, u.username, u.display_name, u.role, u.created_at,
                            MAX(s.last_seen_at) AS last_seen_at,
                            (SELECT COUNT(*) FROM user_deposits d WHERE d.owner_key = 'user:' || u.id) AS deposit_count,
-                           (SELECT COALESCE(SUM(d.principal_or_monthly_inr), 0) FROM user_deposits d WHERE d.owner_key = 'user:' || u.id) AS deposit_total_inr,
                            (SELECT COUNT(*) FROM planner_requests p WHERE p.owner_key = 'user:' || u.id) AS plans_count,
                            (SELECT MAX(p.created_at) FROM planner_requests p WHERE p.owner_key = 'user:' || u.id) AS last_plan_at,
                            (SELECT p.mode FROM planner_requests p WHERE p.owner_key = 'user:' || u.id ORDER BY p.id DESC LIMIT 1) AS last_plan_mode,
@@ -1847,7 +1886,7 @@ def superadmin_activity_dashboard(
                     (),
                 ),
                 ("SELECT owner_key, mode, prompt_text, created_at FROM planner_requests ORDER BY id DESC LIMIT 25", ()),
-                ("SELECT owner_key, bank_name, deposit_type, principal_or_monthly_inr, created_at FROM user_deposits ORDER BY id DESC LIMIT 20", ()),
+                ("SELECT owner_key, bank_name, deposit_type, created_at FROM user_deposits ORDER BY id DESC LIMIT 20", ()),
                 ("SELECT owner_key, bank_name, direction, target_rate, status, created_at FROM rate_alerts ORDER BY id DESC LIMIT 15", ()),
             ],
         )
@@ -1864,7 +1903,6 @@ def superadmin_activity_dashboard(
             last_seen = u["last_seen_at"]
             is_dormant = (last_seen is None) or (last_seen < cutoff)
             u["is_dormant"] = is_dormant
-            u["deposit_total_inr"] = round(float(u["deposit_total_inr"] or 0.0), 2)
             per_user.append(u)
             role_counts[u["role"]] = role_counts.get(u["role"], 0) + 1
             if is_dormant:
@@ -1892,7 +1930,7 @@ def superadmin_activity_dashboard(
                     "timestamp": row["created_at"],
                     "actor": actor,
                     "action": f"Deposit ({row['deposit_type']})",
-                    "detail": f"{row['bank_name']} · ₹{float(row['principal_or_monthly_inr']):,.0f}",
+                    "detail": f"{row['bank_name']} ({row['deposit_type']})",
                 }
             )
         for row in c_ra.fetchall():
@@ -1930,4 +1968,5 @@ def superadmin_activity_dashboard(
             "user_pagination": user_pagination,
             "recent_activities": paged_recent,
             "recent_pagination": recent_pagination,
+            "audit_log": list_admin_audit(30, db_path=db_path),
         }

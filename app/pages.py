@@ -217,8 +217,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </aside>
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=31" defer></script>
-  <script src="/static/app.js?v=52" defer></script>
+  <script src="/static/i18n.js?v=32" defer></script>
+  <script src="/static/app.js?v=53" defer></script>
 </body>
 </html>"""
 
@@ -1117,6 +1117,21 @@ def render_account_page(csrf_token: str) -> str:
         </table>
       </div>
       <div id="superadmin-recent-pager" class="pager-bar hidden"></div>
+
+      <h3 class="superadmin-sub-heading" data-i18n="acc2_audit_h">Admin action log</h3>
+      <div class="table-wrap">
+        <table class="data-table" id="superadmin-audit-table">
+          <thead>
+            <tr>
+              <th data-i18n="acc2_th_time">Timestamp (UTC)</th>
+              <th data-i18n="acc2_th_who">User / Actor</th>
+              <th data-i18n="acc2_th_action">Action</th>
+              <th data-i18n="acc2_th_summary">Summary</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
     </section>
 
     <section id="admin-users-panel" class="card hidden" data-tab="admin">

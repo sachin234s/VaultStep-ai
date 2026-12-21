@@ -100,7 +100,8 @@ class TestPhase2Wizard(unittest.TestCase):
             validate_monthly_goals_payload({"monthly_savings_inr": 0, "goals": [{"name": "", "target_amount_inr": 0, "cadence_years": 1}]})
 
     def test_erasure_introspects_all_sqlite_tables(self) -> None:
-        non_personal = {"rate_snapshots", "app_settings", "sqlite_sequence"}
+        # admin_audit_log: retained security record (actor username, action, target) kept after user erasure; no financial data
+        non_personal = {"rate_snapshots", "app_settings", "sqlite_sequence", "admin_audit_log"}
         with get_connection(self.db_path) as conn:
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
         classified_personal = {

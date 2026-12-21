@@ -1395,6 +1395,17 @@
             : '<tr><td colspan="8" class="muted">No registered user activity yet.</td></tr>';
           renderPager(superUsersPager, dash.user_pagination, (p) => loadSuperAdminDashboard(p, currSuperRecentPage));
         }
+        const auditBody = document.querySelector("#superadmin-audit-table tbody");
+        if (auditBody) {
+          const rows = dash.audit_log || [];
+          auditBody.innerHTML = rows.length
+            ? rows
+                .map(
+                  (a) => `<tr><td>${esc(a.created_at)}</td><td><strong>@${esc(a.actor_username)}</strong> (${esc(a.actor_role)})</td><td>${esc(a.action)}</td><td>${esc(a.target)}${a.detail ? " · " + esc(a.detail) : ""}</td></tr>`
+                )
+                .join("")
+            : `<tr><td colspan="4" class="muted">${esc(t("acc2_audit_empty"))}</td></tr>`;
+        }
         if (superRecentTbody) {
           superRecentTbody.innerHTML = dash.recent_activities.length
             ? dash.recent_activities
