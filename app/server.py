@@ -645,7 +645,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             page = self._parse_int_arg(qs, "page", 1, 1, 500)
             page_size = self._parse_int_arg(qs, "page_size", 10, 1, 50)
             payload = admin_list_users(page=page, page_size=page_size, db_path=self.db_path)
-            payload["admin_invite_code"] = ADMIN_INVITE_CODE
+            # admin_invite_code removed from API responses
             self._send_json(200, payload, sid, is_new)
             return
         if path == "/api/superadmin/dashboard":
@@ -817,12 +817,12 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 self._send_json(422, {"error": "delta_bps must be non-zero between -200 and +200."}, sid, is_new)
                 return
             try:
-                result = simulate_rate_change(bank_id, delta_bps, db_path=self.db_path)
+                # Public what-if: must never persist rates or notify anyone.
+                result = simulate_rate_change(bank_id, delta_bps, db_path=self.db_path, dry_run=True)
             except ValueError as exc:
                 self._send_json(404, {"error": str(exc)}, sid, is_new)
                 return
-            triggered_items = result.pop("triggered_alerts", [])
-            dispatch_triggered_rate_alerts(triggered_items, db_path=self.db_path)
+            result.pop("triggered_alerts", None)
             self._send_json(200, {"simulation": result, "alerts": get_rate_alerts(sid, db_path=self.db_path)}, sid, is_new)
             return
 
@@ -887,7 +887,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             try:
                 clean = validate_register_payload(
                     data,
-                    allow_admin_bootstrap=bootstrap_open,
+                    allow_admin_bootstrap=False,
                     allow_superadmin_with_invite=can_claim_super,
                 )
             except ValidationError as exc:
@@ -1525,7 +1525,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 extra={"event": "admin.role_update", "status": 200},
             )
             summary = admin_list_users(db_path=self.db_path)
-            summary["admin_invite_code"] = ADMIN_INVITE_CODE
+            # admin_invite_code removed from API responses
             self._send_json(200, {"updated": True, "summary": summary}, sid, is_new)
             return
 
@@ -1561,7 +1561,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 extra={"event": "admin.delete_user", "status": 200},
             )
             summary = admin_list_users(db_path=self.db_path)
-            summary["admin_invite_code"] = ADMIN_INVITE_CODE
+            # admin_invite_code removed from API responses
             self._send_json(200, {"deleted": True, "summary": summary}, sid, is_new)
             return
 
@@ -1580,7 +1580,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 extra={"event": "admin.purge_dormant", "status": 200},
             )
             summary = admin_list_users(db_path=self.db_path)
-            summary["admin_invite_code"] = ADMIN_INVITE_CODE
+            # admin_invite_code removed from API responses
             self._send_json(200, {"purged": purged, "summary": summary}, sid, is_new)
             return
 
