@@ -2379,7 +2379,7 @@
     const checklist = document.getElementById("res-checklist");
     if (checklist) {
       checklist.innerHTML = planDeposits.map((d, i) => {
-        return `<details class="card" data-dep="${d.letter}"><summary><strong>${d.goalName ? `${d.letter} · Open RD for ${esc(d.goalName)} · ${esc(d.bank)}` : `${d.letter} · Open FD · ${esc(d.bank)}`}</strong><div class="muted tabular-nums">${compactINR(d.amount)} | ${d.tenure} mo | ${d.rate.toFixed(2)}%</div></summary><p class="muted">Payout: ${d.payout} · Tier: ${esc(d.tier)}</p><button type="button" class="btn btn-secondary btn-sm btn-copy-dep" data-copy="${esc(d.bank)} | ${compactINR(d.amount)} | ${d.tenure}m | ${d.rate.toFixed(2)}%">Copy details</button></details>`;
+        return `<details class="card" data-dep="${d.letter}"><summary><strong>${d.goalName ? `${d.letter} · Open RD for ${esc(d.goalName)} · ${esc(d.bank)}` : `${d.letter} · Open FD · ${esc(d.bank)}`}</strong><div class="muted tabular-nums">${compactINR(d.amount)} | ${d.tenure} mo | ${d.rate.toFixed(2)}%</div></summary><p class="muted">Payout: ${d.payout} · Tier: ${esc(d.tier)}</p>${d.amount < 25000 && !d.goalName ? `<p class="muted">Small amount: check the bank's minimum deposit before opening. You can add it to the largest deposit instead; the plan stays within the insured limit as long as that deposit stays under ₹5L.</p>` : ""}<button type="button" class="btn btn-secondary btn-sm btn-copy-dep" data-copy="${esc(d.bank)} | ${compactINR(d.amount)} | ${d.tenure}m | ${d.rate.toFixed(2)}%">Copy details</button></details>`;
       }).join("");
       checklist.querySelectorAll(".btn-copy-dep").forEach((b) => {
         b.addEventListener("click", async () => {
