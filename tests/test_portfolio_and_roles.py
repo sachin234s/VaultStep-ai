@@ -13,6 +13,7 @@ from app.config import ADMIN_INVITE_CODE
 from app.db import init_db
 from app.rates_policy import seed_rates_if_empty
 from app.security import SlidingWindowRateLimiter
+from tests._helpers import seed_superadmin
 from tests.test_security_and_api import _InMemoryHandler, _parse_raw_http_response
 
 
@@ -142,12 +143,18 @@ class TestPortfolioAndRoles(unittest.TestCase):
         # Logout rotates session & CSRF token; verify FIRST-USER bootstrap creates SUPERADMIN without invite code
         _, lo1 = self._post("/api/auth/logout", {}, rotated_csrf)
         guest_csrf = lo1["csrf_token"]
-        st_super, super_body = self._post(
+        # Public registration must NOT be able to claim SUPERADMIN, even on an empty admin table.
+        st_pub_super, _ = self._post(
             "/api/auth/register",
             {"username": "super_owner", "display_name": "Super Owner", "role": "SUPERADMIN", "password": "super123"},
             guest_csrf,
         )
-        self.assertEqual(st_super, 201)
+        self.assertEqual(st_pub_super, 422)
+        seed_superadmin(self.db_path, "super_owner", "super123")
+        st_super, super_body = self._post(
+            "/api/auth/login", {"username": "super_owner", "password": "super123"}, guest_csrf
+        )
+        self.assertEqual(st_super, 200)
         self.assertEqual(super_body["user"]["role"], "SUPERADMIN")
         super_csrf = super_body["csrf_token"]
 
@@ -194,7 +201,7 @@ class TestPortfolioAndRoles(unittest.TestCase):
         st_ulist, ulist = self._get("/api/admin/users")
         self.assertEqual(st_ulist, 200)
         self.assertEqual(len(ulist["users"]), 3)
-        self.assertEqual(ulist["admin_invite_code"], ADMIN_INVITE_CODE)
+        self.assertNotIn("admin_invite_code", ulist, "invite code must never be returned by the API")
         super_row = next(u for u in ulist["users"] if u["username"] == "super_owner")
         rahul_row = next(u for u in ulist["users"] if u["username"] == "rahul_k")
         st_lock, _ = self._post(
@@ -280,12 +287,11 @@ class TestPortfolioAndRoles(unittest.TestCase):
         self._post("/api/auth/logout", {}, in_body["csrf_token"])
         self.cookies.clear()
         _, s_fresh = self._get("/api/session")
+        seed_superadmin(self.db_path, "super_boss", "Super1234")
         st_sup, sup_body = self._post(
-            "/api/auth/register",
-            {"username": "super_boss", "display_name": "Super Boss", "role": "SUPERADMIN", "password": "Super1234"},
-            s_fresh["csrf_token"],
+            "/api/auth/login", {"username": "super_boss", "password": "Super1234"}, s_fresh["csrf_token"]
         )
-        self.assertEqual(st_sup, 201)
+        self.assertEqual(st_sup, 200)
 
         st_dash, dash = self._get("/api/superadmin/dashboard")
         self.assertEqual(st_dash, 200)
@@ -387,8 +393,18 @@ class TestPortfolioAndRoles(unittest.TestCase):
             ucSRF,
         )
         self.assertEqual(st_al, 201)
+        # Guest what-if simulation is read-only: it must not notify anyone.
         st_sim, _ = self._post("/api/rates/simulate", {"bank_id": "sbi", "delta_bps": 50}, ucSRF)
         self.assertEqual(st_sim, 200)
+        _, notifs_after_sim = self._get("/api/notifications")
+        self.assertEqual(len(notifs_after_sim["notifications"]), 3)
+
+        # An official (admin) publish persists the change and dispatches the RATE_ALERT x 3 channels.
+        from app.notifications import dispatch_triggered_rate_alerts
+        from app.rates_policy import simulate_rate_change
+
+        published = simulate_rate_change("sbi", 50, db_path=self.db_path)
+        dispatch_triggered_rate_alerts(published.pop("triggered_alerts", []), db_path=self.db_path)
 
         _, notifs_after_rate = self._get("/api/notifications")
         self.assertEqual(len(notifs_after_rate["notifications"]), 6)

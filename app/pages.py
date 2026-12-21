@@ -885,8 +885,6 @@ def render_account_page(csrf_token: str) -> str:
             <select id="reg_role">
               <option value="USER" selected>Individual / Family Saver (USER)</option>
               <option value="SENIOR">Senior Citizen 60+ (SENIOR — +0.50% &amp; ₹1L TDS)</option>
-              <option value="ADMIN">Bank Rate Admin (ADMIN)</option>
-              <option value="SUPERADMIN">Super Admin (SUPERADMIN — First-User Owner Setup)</option>
             </select>
           </div>
           <div id="reg_bootstrap_hint" class="info-box hidden"></div>
