@@ -1,0 +1,49 @@
+# Roles, permissions and key management (proposal, 21 Dec 2026)
+
+## Findings in the current code
+1. Role checks are scattered string compares (`is_admin_role(...)`, `role == "SUPERADMIN"`). Easy to miss one when adding a feature.
+2. Bug: the copilot live-search check compares the role to lowercase `"superadmin"`; roles are stored uppercase, so SuperAdmin never gets server-key search. (Fails closed, so not exploitable, but broken.)
+3. "SENIOR" is a role, but it is really a tax profile; self-declared, and it changes rates and the TDS threshold.
+4. Any ADMIN can change roles, delete users, and publish live rates. No MFA re-check. No audit trail beyond log lines.
+5. Admin onboarding relies on one shared, non-expiring code.
+6. TOTP secrets are stored in plain text in the `users` table. A database leak would let an attacker generate valid codes.
+7. Server Gemini key use has no per-user cost cap.
+
+## Roles
+Permissions only: `USER`, `ADMIN`, `SUPERADMIN`. Senior becomes a profile flag (`profile.senior`) set by the user. Existing SENIOR rows migrate to role USER with senior on.
+
+## Permission matrix (one table in code, one `require("permission")` helper)
+| Capability | USER | ADMIN | SUPERADMIN |
+|---|---|---|---|
+| Run plans, manage own deposits, own alerts, export/erase own data | yes | yes | yes |
+| Copilot with own Gemini key (BYOK) | yes | yes | yes |
+| Copilot live search on the server key | no | no | yes, daily cap |
+| Preview a rate change | yes | yes | yes |
+| Publish live rates | no | with MFA verified in last 10 min | yes (MFA required when policy is on) |
+| View user directory (name, role, status, last active; no money) | no | yes | yes |
+| Change a role USER to/from ADMIN | no | no | yes |
+| Delete a user | no | USER accounts only | yes (not the last SuperAdmin) |
+| Purge dormant guest sessions | no | yes | yes |
+| Platform aggregates (counts only) | no | yes | yes |
+| Audit log, MFA policy, create admin invites | no | no | yes |
+
+Every privileged action (allowed or denied) writes one audit row: actor, action, target, time, hashed IP. Rows are append-only; SuperAdmin can read them.
+
+## Key and secret strategy
+| Secret | Who holds it | Where it lives | Rules |
+|---|---|---|---|
+| Session secret, Turso token, SMTP, WhatsApp token, server Gemini key | Owner only | Vercel env, separate values per project | Never in DB, UI, logs or git. Startup logs which are missing, never values. Rotation steps documented; rotating the session secret signs everyone out. |
+| Bootstrap code (first SuperAdmin) | Owner | Vercel env | Works only while zero SuperAdmins exist; then disabled. |
+| Admin invite | A specific person | DB as SHA-256 hash + email | Created by SuperAdmin, single use, 48h expiry, shown once, revocable, audited. |
+| User's own Gemini key (BYOK) | That user | Browser session storage only | Sent per request over TLS, never stored or logged server-side, cleared on sign out. Format-checked. |
+| TOTP secret | That user | DB, encrypted (key derived from session secret) | Encrypt at rest; migrate existing rows on next login. |
+| Passkeys | That user | Public key only on server | Already safe; add device names and revoke. |
+
+## Build order (each its own commit with tests)
+1. Permission table + `require()` helper, fix the lowercase bug, move every endpoint onto it. No behaviour change otherwise.
+2. Senior as profile flag (migration).
+3. Audit log table and writes; admin directory without money fields.
+4. Invites; bootstrap code limited to first SuperAdmin.
+5. Rate publish MFA re-check; daily cap on server-key search.
+6. TOTP secret encryption with migration.
+7. Active sessions and "sign out everywhere", data export, email/phone verification.
