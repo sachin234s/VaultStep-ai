@@ -1042,25 +1042,39 @@ def render_privacy_page(csrf_token: str) -> str:
     <article class="card prose">
       <h1 data-i18n="priv_title">Privacy Policy (Aligned with India DPDP Act, 2023)</h1>
       <p class="muted">Effective Date: December 2026 • Data Fiduciary: {APP_NAME}</p>
-      <h2 data-i18n="priv_h1">1. Data Minimization &amp; Optional Alert Contacts</h2>
-      <p data-i18n="priv_p1">
-        {APP_NAME} is designed as a privacy-first financial planning simulator. We do not collect
-        Aadhaar numbers, PAN, or bank account credentials. During optional registration, you may optionally provide an
-        email address and/or mobile number (WhatsApp / SMS) strictly for receiving
-        FD/RD maturity reminders and triggered bank rate alerts.
-      </p>
-      <h2 data-i18n="priv_h2">2. Cookies &amp; Session Storage</h2>
-      <ul>
-        <li><strong>Essential Session Cookie ({APP_NAME}):</strong> A single HMAC-signed, <code>HttpOnly</code>, <code>SameSite=Lax</code> cookie keeps your planning requests, rate alerts, and learned preferences isolated to your browser.</li>
-        <li><strong>Optional Usage Analytics:</strong> Recorded only when you click <em>Allow Analytics</em> in the consent banner.</li>
-      </ul>
-      <h2 data-i18n="priv_h3">3. Your Rights Under DPDP Act, 2023</h2>
-      <p data-i18n="priv_p3">
-        You may erase all planning history, alerts, and feedback stored for your session at any time using the
-        Reset Session Data action on the planner or by contacting our Grievance Desk.
-      </p>
-      <h2 data-i18n="priv_h4">4. Grievance &amp; Contact</h2>
-      <p>{escape_html(GRIEVANCE_OFFICER)}<br/>{escape_html(CONTACT_ADDRESS)}<br/>Email: <a href="mailto:{escape_html(CONTACT_EMAIL)}">{escape_html(CONTACT_EMAIL)}</a></p>
+      <nav class="input-row" aria-label="Privacy policy sections">
+        <a href="#priv-1" class="chip">1. Data Minimization</a>
+        <a href="#priv-2" class="chip">2. Cookies</a>
+        <a href="#priv-3" class="chip">3. DPDP Rights</a>
+        <a href="#priv-4" class="chip">4. Grievance</a>
+      </nav>
+      <details id="priv-1" class="guide-toggle" open>
+        <summary data-i18n="priv_h1">1. Data Minimization &amp; Optional Alert Contacts</summary>
+        <p data-i18n="priv_p1">
+          {APP_NAME} is designed as a privacy-first financial planning simulator. We do not collect
+          Aadhaar numbers, PAN, or bank account credentials. During optional registration, you may optionally provide an
+          email address and/or mobile number (WhatsApp / SMS) strictly for receiving
+          FD/RD maturity reminders and triggered bank rate alerts.
+        </p>
+      </details>
+      <details id="priv-2" class="guide-toggle">
+        <summary data-i18n="priv_h2">2. Cookies &amp; Session Storage</summary>
+        <ul>
+          <li><strong>Essential Session Cookie ({APP_NAME}):</strong> A single HMAC-signed, <code>HttpOnly</code>, <code>SameSite=Lax</code> cookie keeps your planning requests, rate alerts, and learned preferences isolated to your browser.</li>
+          <li><strong>Optional Usage Analytics:</strong> Recorded only when you click <em>Allow Analytics</em> in the consent banner.</li>
+        </ul>
+      </details>
+      <details id="priv-3" class="guide-toggle">
+        <summary data-i18n="priv_h3">3. Your Rights Under DPDP Act, 2023</summary>
+        <p data-i18n="priv_p3">
+          You may erase all planning history, alerts, and feedback stored for your session at any time using the
+          Reset Session Data action on the planner or by contacting our Grievance Desk.
+        </p>
+      </details>
+      <details id="priv-4" class="guide-toggle">
+        <summary data-i18n="priv_h4">4. Grievance &amp; Contact</summary>
+        <p>{escape_html(GRIEVANCE_OFFICER)}<br/>{escape_html(CONTACT_ADDRESS)}<br/>Email: <a href="mailto:{escape_html(CONTACT_EMAIL)}">{escape_html(CONTACT_EMAIL)}</a></p>
+      </details>
     </article>
     """
     return _layout("/privacy", csrf_token, body)
