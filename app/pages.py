@@ -218,7 +218,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
   <script src="/static/i18n.js?v=22" defer></script>
-  <script src="/static/app.js?v=37" defer></script>
+  <script src="/static/app.js?v=39" defer></script>
 </body>
 </html>"""
 

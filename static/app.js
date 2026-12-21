@@ -79,8 +79,21 @@
         { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
         options.headers || {}
       );
-      const resp = await fetch(url, Object.assign({}, options, { headers }));
-      const data = await resp.json().catch(() => ({}));
+      let resp = await fetch(url, Object.assign({}, options, { headers }));
+      let data = await resp.json().catch(() => ({}));
+      // A stale page token (session renewed in another tab, cookie rotated) is recoverable:
+      // fetch the current token once and retry the same request.
+      if (resp.status === 403 && /CSRF/i.test(String(data.error || "")) && !options._csrfRetried) {
+        try {
+          const fresh = await fetch("/api/session", { headers: { Accept: "application/json" } }).then((r) => r.json());
+          if (fresh && fresh.csrf_token) {
+            updateCsrfToken(fresh.csrf_token);
+            headers["X-CSRF-Token"] = fresh.csrf_token;
+            resp = await fetch(url, Object.assign({}, options, { headers, _csrfRetried: true }));
+            data = await resp.json().catch(() => ({}));
+          }
+        } catch (e) { /* fall through to the original error */ }
+      }
       if (!resp.ok) {
         const err = new Error(data.error || "Request failed");
         err.fieldErrors = data.field_errors || {};
@@ -2304,14 +2317,19 @@
       amount: Number(x.principal_inr || x.amount_inr || x.monthly_rd_required_inr || x.monthly_rd_inr || 0),
       tenure: Number(x.tenure_months || x.cadence_months || state.months),
       rate: Number(x.rate_pct ?? x.rd_rate_pct ?? x.interest_rate_pct ?? 0),
-      payout: state.goal === "income" ? "Monthly" : state.goal === "goals" ? "Monthly RD" : "Cumulative",
+      payout: x.payout_mode ? (/^Monthly/i.test(String(x.payout_mode)) ? "Monthly" : "Cumulative") : state.goal === "income" ? "Monthly" : state.goal === "goals" ? "Monthly RD" : "Cumulative",
       goalName: x.goal_name || x.name || "",
     }));
 
     const whereSub = document.getElementById("res-where-sub");
     const whenSub = document.getElementById("res-when-sub");
     if (whereSub) whereSub.textContent = `${compactINR(state.amount)} is spread across ${planDeposits.length} bank${planDeposits.length === 1 ? "" : "s"} within the ₹5L insured limit.`;
-    if (whenSub) whenSub.textContent = state.goal === "income" ? "Each deposit pays monthly and returns your principal on these dates." : "Each deposit compounds quarterly and matures on these dates.";
+    const payKinds = new Set(planDeposits.map((d) => d.payout));
+    if (whenSub) whenSub.textContent = state.goal === "income"
+      ? (payKinds.has("Monthly") && payKinds.has("Cumulative")
+        ? "Monthly-payout deposits pay interest every month and return your principal on these dates. Cumulative ones pay everything on their date."
+        : payKinds.has("Cumulative") ? "Each deposit pays interest and principal together on these dates." : "Each deposit pays monthly and returns your principal on these dates.")
+      : "Each deposit compounds quarterly and matures on these dates.";
 
     const donut = document.getElementById("res-donut-chart");
     if (donut && !isGoals) {
