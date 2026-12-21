@@ -35,6 +35,7 @@ flowchart LR
 
 - **Per-User Isolation**: All deposits, alerts, and history are scoped by `owner_key` with session rotation on login/logout.
 - **DPDP Act 2023**: PAN/Aadhaar PII rejection, masked admin PII, explicit analytics consent, and self-service account erasure.
+- **Rate Limiting Note**: `SlidingWindowRateLimiter` is in-memory per instance; on Vercel serverless, use a shared store (e.g., Upstash Redis) for global limits across cold starts, especially on unauthenticated compute endpoints (`/api/plan/feasibility`, `/api/plan/natural`, `/api/plan/lump-sum`, `/api/plan/monthly-goals`).
 
 ---
 
