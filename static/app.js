@@ -79,8 +79,21 @@
         { "Content-Type": "application/json", "X-CSRF-Token": csrfToken },
         options.headers || {}
       );
-      const resp = await fetch(url, Object.assign({}, options, { headers }));
-      const data = await resp.json().catch(() => ({}));
+      let resp = await fetch(url, Object.assign({}, options, { headers }));
+      let data = await resp.json().catch(() => ({}));
+      // A stale page token (session renewed in another tab, cookie rotated) is recoverable:
+      // fetch the current token once and retry the same request.
+      if (resp.status === 403 && /CSRF/i.test(String(data.error || "")) && !options._csrfRetried) {
+        try {
+          const fresh = await fetch("/api/session", { headers: { Accept: "application/json" } }).then((r) => r.json());
+          if (fresh && fresh.csrf_token) {
+            updateCsrfToken(fresh.csrf_token);
+            headers["X-CSRF-Token"] = fresh.csrf_token;
+            resp = await fetch(url, Object.assign({}, options, { headers, _csrfRetried: true }));
+            data = await resp.json().catch(() => ({}));
+          }
+        } catch (e) { /* fall through to the original error */ }
+      }
       if (!resp.ok) {
         const err = new Error(data.error || "Request failed");
         err.fieldErrors = data.field_errors || {};
@@ -140,16 +153,16 @@
     if (!containerEl || !copilot) return;
     containerEl.classList.remove("hidden");
     const traceHtml = (copilot.agent_trace || [])
-      .map((step) => `<span class="agent-step-pill">${esc(step)}</span>`)
+      .map((step) => `<span class="agent-step-pill">${esc(svText(step))}</span>`)
       .join("");
     const citesHtml = (copilot.citations || []).length
-      ? `<div class="muted"><strong>Grounded Sources:</strong><ul class="citation-list">${copilot.citations
+      ? `<div class="muted"><strong>${esc(t("sv_src"))}:</strong><ul class="citation-list">${copilot.citations
           .map((c) => `<li><a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.title || c.url)}</a></li>`)
           .join("")}</ul></div>`
       : "";
     containerEl.innerHTML = `
       <div class="agent-trace-row">${traceHtml}<span class="pill">${esc(copilot.model || "multi-agent")}</span></div>
-      <div class="copilot-answer-box">${esc(copilot.answer || "")}</div>
+      <div class="copilot-answer-box">${esc(String(copilot.answer || "").split("\n").map((ln) => (ln.startsWith("• ") ? "• " + svText(ln.slice(2)) : svText(ln))).join("\n"))}</div>
       ${citesHtml}
     `;
   }
@@ -163,6 +176,30 @@
     toastEl.classList.remove("hidden");
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 2600);
+  }
+
+  const btnSettingsMenu = document.getElementById("btn-settings-menu");
+  const settingsDropdown = document.getElementById("settings-dropdown");
+  if (btnSettingsMenu && settingsDropdown) {
+    btnSettingsMenu.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const open = settingsDropdown.classList.toggle("hidden");
+      btnSettingsMenu.setAttribute("aria-expanded", String(!open));
+    });
+    document.addEventListener("click", () => {
+      if (!settingsDropdown.classList.contains("hidden")) {
+        settingsDropdown.classList.add("hidden");
+        btnSettingsMenu.setAttribute("aria-expanded", "false");
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !settingsDropdown.classList.contains("hidden")) {
+        settingsDropdown.classList.add("hidden");
+        btnSettingsMenu.setAttribute("aria-expanded", "false");
+        btnSettingsMenu.focus();
+      }
+    });
+    settingsDropdown.addEventListener("click", (e) => e.stopPropagation());
   }
 
   const themeBtn = document.getElementById("theme-toggle-btn");
@@ -307,7 +344,7 @@
   async function submitGlobalCopilotPrompt(text) {
     if (!copilotOutput) return;
     if (copilotError) copilotError.textContent = "";
-    await withButtonBusy(btnCopilotAsk, "Analyzing...", async () => {
+    await withButtonBusy(btnCopilotAsk, t("busy_analyzing"), async () => {
       copilotOutput.classList.remove("hidden");
       copilotOutput.innerHTML = '<span class="loading-inline"><span class="spinner" aria-hidden="true"></span> Running multi-agent tools...</span>';
       try {
@@ -344,6 +381,68 @@
 
   const i18n = window.VS_I18N || { getLang: () => "en", setLang: () => {}, t: (k) => k, applyTranslations: () => {} };
   const t = (k) => i18n.t(k);
+  // Fill {name} placeholders so word order can differ per language.
+  const tpl = (k, vars = {}) => t(k).replace(/\{(\w+)\}/g, (_, n) => (vars[n] !== undefined ? vars[n] : `{${n}}`));
+
+  // Server-written sentences (equity analysis, DICGC notes) are matched to their fixed shape and
+  // rebuilt from translations. Anything that does not match is shown as the server wrote it.
+  const SV_RULES = [
+    [/^High Sector Concentration: (.+) is ([\d.]+)% of equity/, "sv_sec_conc", ["s", "p"]],
+    [/^Abnormal Sector Skew: (.+) is ([\d.]+)% of your equity/, "sv_sec_skew", ["s", "p"]],
+    [/^Safety Cushion Alert: Equities form ([\d.]+)% of your combined (\S+) wealth/, "sv_cushion", ["p", "w"]],
+    [/^Single-Stock Concentration: (\S+) is ([\d.]+)% of equity/, "sv_stock_conc", ["s", "p"]],
+    [/^Single-Stock Skew: (\S+) is ([\d.]+)% of equity/, "sv_stock_skew", ["s", "p"]],
+    [/^Drawdown Alert: (\S+) is down (-?[\d.]+)% \((.+?)\) /, "sv_drawdown", ["s", "p", "a"]],
+    [/^Outsized Gain: (\S+) is up \+?([\d.]+)%/, "sv_gain", ["s", "p"]],
+    [/^Tax Window: (\S+) reaches LTCG .* in (\d+) day/, "sv_taxwin", ["s", "n"]],
+    [/^Tax-Harvesting Window: You hold (\S+) in LTCG gains; up to (\S+) can/, "sv_harvest", ["a", "b"]],
+    [/^Equity-to-FD Safety Bridge: Sweeping ~(\S+) of/, "sv_bridge", ["a"]],
+    [/^Wealth Mix Balanced/, "sv_balanced", []],
+    [/^Goal Alignment Applied: Reviewed against your objective \S+ "(.*)"\.?$/, "sv_goal", ["g"]],
+    [/^Rebalance \/ Harvest LTCG/, "sv_cue_rebal", []],
+    [/^Profit-Lock Watch/, "sv_cue_lock", []],
+    [/^Drawdown & Earnings Review/, "sv_cue_draw", []],
+    [/^Wait (\d+)d for LTCG Tax Rate/, "sv_cue_wait", ["n"]],
+    [/^Monitor Quarterly Disclosures/, "sv_cue_mon", []],
+    [/^\+([\d.]+)% LTCG eligible .*overweight ([\d.]+)%/, "sv_why_rebal", ["p", "w"]],
+    [/^Strong \+([\d.]+)% long-term gain/, "sv_why_lock", ["p"]],
+    [/^Down (-?[\d.]+)% vs cost/, "sv_why_draw", ["p"]],
+    [/^Currently STCG .*holding (\d+) more day/, "sv_why_wait", ["n"]],
+    [/^Balanced weight; watch next quarterly/, "sv_why_mon", []],
+    [/^LTCG \(>=1Y\)$/, "sv_ltcg", []],
+    [/^STCG \(<1Y\)$/, "sv_stcg", []],
+    [/^Orchestrator Agent:/, "sv_tr_orch", []],
+    [/^Deposit Risk Agent:/, "sv_tr_dep", []],
+    [/^Equity Quant & Tax Agent:/, "sv_tr_eq", []],
+    [/^Equity Holdings \((\d+) stocks\): Value (\S+) \(Unrealized P&L (\S+) \/ ([+\-\d.]+)%\), ([\d.]+)% of combined/, "sv_eqh", ["n", "v", "g", "p", "w"]],
+    [/^FD\/RD Portfolio: (\d+) tracked deposit\(s\), projected maturity (\S+)\./, "sv_fdp", ["n", "a"]],
+    [/^(.+?) at (.+?): combined maturity exposure \((.+?)\) exceeds/, "sv_dicgc", ["h", "b", "a"]],
+  ];
+  const SV_SECTORS = { "Banking": "bank", "IT Services": "it", "Energy & Telecom": "enrg_tel", "Energy": "enrg", "Power": "pwr", "Telecom": "tel", "Auto": "auto", "Pharma": "pharma", "FMCG": "fmcg", "Diversified": "div" };
+  const svText = (msg) => {
+    const m0 = String(msg == null ? "" : msg);
+    for (const [re, key, names] of SV_RULES) {
+      const m = re.exec(m0);
+      if (m) {
+        const vars = {};
+        names.forEach((n, i) => { vars[n] = m[i + 1]; });
+        if (vars.h) vars.h = svHolder(vars.h);
+        if (key === "sv_why_draw") vars.p = String(vars.p).replace("-", "");
+        return tpl(key, vars);
+      }
+    }
+    return m0;
+  };
+  const SV_HOLD = { self: "hold_self", spouse: "hold_spouse", parent: "hold_parent", child: "hold_child" };
+  const svHolder = (n) => (SV_HOLD[String(n).trim().toLowerCase()] ? t(SV_HOLD[String(n).trim().toLowerCase()]) : n);
+  const svSector = (name) => (SV_SECTORS[name] ? t("sv_sec_" + SV_SECTORS[name]) : name);
+  const svMaturity = (a) => {
+    const amt = (/\((₹[^)]*)\)/.exec(a.message || "") || [])[1] || "";
+    const who = `${svHolder(a.holder_name)} • ${a.bank_name} ${a.deposit_type}${amt ? " (" + amt + ")" : ""}`;
+    const key = a.stage === "MATURED" ? "sv_al_matured" : a.stage === "URGENT_5_DAY" ? (a.days_to_maturity === 1 ? "sv_al_urgent_one" : "sv_al_urgent") : "sv_al_notice";
+    return tpl(key, { who, n: Math.max(0, a.days_to_maturity) });
+  };
+  const dateLocale = () => ({ hi: "hi-IN", kn: "kn-IN" }[i18n.getLang()] || "en-IN");
 
   i18n.applyTranslations();
 
@@ -443,85 +542,162 @@
   // ======================== RATES PAGE LOGIC ========================
   const ratesTable = document.getElementById("rates-table");
   if (ratesTable) {
-    const tierFilter = document.getElementById("tier-filter");
+    const TENURES = [6, 12, 24, 36, 60];
+    const state = { kind: "fd", who: "reg", tier: "", shift: null };
+    let allRates = [];
+    const tbody = ratesTable.querySelector("tbody");
     const simForm = document.getElementById("simulate-rate-form");
     const simStatus = document.getElementById("sim-status");
-    const ratesPager = document.getElementById("rates-pager");
-    let currRatesPage = 1;
-    let lastRatesData = null;
-    let ratesAbortCtrl = null;
-    let ratesReqSeq = 0;
+    const prevBar = document.getElementById("rt-preview-badge");
+    const prevText = document.getElementById("rt-preview-text");
+    const fieldFor = () => (state.kind === "fd" ? (state.who === "sen" ? "senior_fd_rate" : "fd_rate") : state.who === "sen" ? "senior_rd_rate" : "rd_rate");
+    const bankLabel = (n) => {
+      const abbr = String(n).match(/\(([^)]+)\)/);
+      if (abbr) return abbr[1];
+      return String(n).replace(/ Small Finance Bank$/i, " SFB").replace(/ Mahindra Bank$/i, "").replace(/ Bank$/i, "");
+    };
+    const clampRate = (v) => Math.round(Math.max(state.who === "sen" ? 3.5 : 3.0, Math.min(state.who === "sen" ? 11.5 : 11.0, v)) * 100) / 100;
 
-    async function loadRates(tier = "", page = 1) {
-      currRatesPage = page;
-      if (ratesAbortCtrl) ratesAbortCtrl.abort();
-      ratesAbortCtrl = new AbortController();
-      const mySeq = ++ratesReqSeq;
-      const tbody = ratesTable.querySelector("tbody");
-      if (tbody && tbody.children.length > 0) {
-        tbody.innerHTML = '<tr><td colspan="7" class="muted"><span class="loading-inline"><span class="spinner" aria-hidden="true"></span> Updating bank rates...</span></td></tr>';
+    function buildBanks() {
+      const banks = new Map();
+      allRates.forEach((r) => {
+        if (!banks.has(r.bank_id)) banks.set(r.bank_id, { id: r.bank_id, name: r.bank_name, tier: r.tier, cells: {}, special: [] });
+        const b = banks.get(r.bank_id);
+        if (r.is_special_tenure) b.special.push(r);
+        else b.cells[r.tenure_months] = r;
+      });
+      return [...banks.values()];
+    }
+
+    function renderRates() {
+      const field = fieldFor();
+      let banks = buildBanks().filter((b) => !state.tier || b.tier === state.tier);
+      if (!banks.length) {
+        tbody.innerHTML = `<tr><td colspan="6" class="muted">${esc(t("rx_none"))}</td></tr>`;
+        return;
       }
-      const params = new URLSearchParams({ page: String(page), page_size: "12" });
-      if (tier) params.set("tier", tier);
-      let data;
-      try {
-        data = await apiFetch(`/api/rates?${params.toString()}`, { method: "GET", signal: ratesAbortCtrl.signal });
-      } catch (err) {
-        if (err && err.name === "AbortError") return;
-        throw err;
-      }
-      if (mySeq !== ratesReqSeq) return;
-      lastRatesData = data;
-      tbody.innerHTML = data.rates
-        .map(
-          (r) => `<tr>
-            <td><strong>${esc(r.bank_name)}</strong></td>
-            <td>${esc(r.tier)}</td>
-            <td>${esc(r.tenure_label)}${r.is_special_tenure ? ' <span class="pill">Special</span>' : ""}</td>
-            <td>${Number(r.fd_rate).toFixed(2)}%</td>
-            <td>${Number(r.senior_fd_rate).toFixed(2)}%</td>
-            <td>${Number(r.rd_rate).toFixed(2)}%</td>
-            <td>${Number(r.senior_rd_rate).toFixed(2)}%</td>
-          </tr>`
-        )
+      const val = (b, m) => {
+        const row = b.cells[m];
+        if (!row) return null;
+        const base = Number(row[field]);
+        return state.shift && state.shift.bank === b.id ? clampRate(base + state.shift.bps / 100) : base;
+      };
+      banks.sort((x, y) => (val(y, 12) || 0) - (val(x, 12) || 0) || x.name.localeCompare(y.name));
+      const best = {};
+      TENURES.forEach((m) => { best[m] = Math.max(...banks.map((b) => val(b, m) || 0)); });
+      tbody.innerHTML = banks
+        .map((b) => {
+          const shifted = state.shift && state.shift.bank === b.id;
+          const tds = TENURES.map((m) => {
+            const v = val(b, m);
+            if (v === null) return '<td class="muted">&mdash;</td>';
+            const isBest = v === best[m];
+            return `<td class="tabular-nums${isBest ? " best" : ""}${shifted ? " shifted" : ""}">${v.toFixed(2)}%${isBest ? `<span class="sr-only"> ${esc(t("rx_best"))}</span>` : ""}</td>`;
+          }).join("");
+          return `<tr class="${shifted ? "is-preview" : ""}"><th scope="row"><span class="rt-bank">${esc(bankLabel(b.name))}</span><small class="muted">${esc(t("rx_tier_" + ({ PSU: "psu", PRIVATE: "pvt", SFB: "sfb" }[b.tier] || "pvt")))}</small></th>${tds}</tr>`;
+        })
         .join("");
-      renderPager(ratesPager, data.pagination, (p) => loadRates(tierFilter ? tierFilter.value : "", p));
+
+      const specials = banks.flatMap((b) => b.special.map((r) => ({ b, r }))).sort((x, y) => Number(y.r[field]) - Number(x.r[field]));
+      const sp = document.getElementById("rt-special");
+      const spl = document.getElementById("rt-special-list");
+      if (specials.length) {
+        sp.classList.remove("hidden");
+        spl.innerHTML = specials.map(({ b, r }) => `<li><strong>${esc(bankLabel(b.name))}</strong> ${esc(r.tenure_label)}: <span class="tabular-nums">${Number(r[field]).toFixed(2)}%</span></li>`).join("");
+      } else {
+        sp.classList.add("hidden");
+      }
+      const stamp = allRates.map((r) => r.updated_at).filter(Boolean).sort().pop();
+      const up = document.getElementById("rt-updated");
+      if (up && stamp) up.textContent = tpl("rx_updated", { date: new Date(stamp).toLocaleDateString(dateLocale(), { day: "numeric", month: "short", year: "numeric" }) });
     }
 
-    loadRates("", 1);
-    window.addEventListener("vs:lang-changed", () => {
-      if (lastRatesData && lastRatesData.pagination) {
-        renderPager(ratesPager, lastRatesData.pagination, (p) => loadRates(tierFilter ? tierFilter.value : "", p));
+    function renderPreviewBar() {
+      if (!state.shift) { prevBar.classList.add("hidden"); return; }
+      const sel = document.getElementById("sim-bank");
+      const name = sel ? sel.options[sel.selectedIndex].text : "";
+      prevBar.classList.remove("hidden");
+      prevText.textContent = tpl("rx_prev_on", { bank: name, bps: `${state.shift.bps > 0 ? "+" : ""}${state.shift.bps}` });
+    }
+
+    async function loadRates() {
+      tbody.innerHTML = `<tr><td colspan="6" class="muted">${esc(t("rx_loading"))}</td></tr>`;
+      try {
+        const data = await apiFetch("/api/rates?page=1&page_size=100", { method: "GET" });
+        allRates = data.rates || [];
+        renderRates();
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="6" class="muted">${esc(t("rx_err"))}</td></tr>`;
       }
+    }
+
+    document.querySelectorAll(".rt-controls .seg").forEach((seg) => {
+      seg.addEventListener("click", (e) => {
+        const btn = e.target.closest(".seg-btn");
+        if (!btn) return;
+        seg.querySelectorAll(".seg-btn").forEach((b) => { b.classList.toggle("active", b === btn); b.setAttribute("aria-pressed", b === btn ? "true" : "false"); });
+        state[seg.dataset.seg] = btn.dataset.val;
+        renderRates();
+      });
     });
-    getSessionSnapshot().then((sess) => {
-      const adminBox = document.getElementById("admin-rate-box");
-      if (adminBox && sess.current_user && isAdminRole(sess.current_user.role)) {
-        adminBox.classList.remove("hidden");
-      }
-    }).catch(() => {});
 
-    if (tierFilter) {
-      tierFilter.addEventListener("change", () => loadRates(tierFilter.value, 1));
-    }
+    document.getElementById("rt-preview-clear").addEventListener("click", () => {
+      state.shift = null;
+      simStatus.classList.add("hidden");
+      renderPreviewBar();
+      renderRates();
+    });
+
+    window.addEventListener("vs:lang-changed", () => { renderRates(); renderPreviewBar(); });
+    loadRates();
+
+    // Preview is always a dry run, for everyone (guests and admins alike).
     if (simForm) {
       simForm.addEventListener("submit", async (e) => {
         e.preventDefault();
         const submitBtn = simForm.querySelector('button[type="submit"]');
-        await withButtonBusy(submitBtn, "Updating...", async () => {
+        await withButtonBusy(submitBtn, t("busy_updating"), async () => {
           const bankId = document.getElementById("sim-bank").value;
           const deltaBps = Number(document.getElementById("sim-delta").value);
-          const sess = lastSessionSnapshot || await getSessionSnapshot().catch(() => ({}));
-          const isAdmin = sess.current_user && isAdminRole(sess.current_user.role);
-          const endpoint = isAdmin ? "/api/admin/rates/update" : "/api/rates/simulate";
-          const res = await apiFetch(endpoint, {
-            method: "POST",
-            body: JSON.stringify({ bank_id: bankId, delta_bps: deltaBps }),
-          });
-          const s = res.simulation || res.published;
+          const res = await apiFetch("/api/rates/simulate", { method: "POST", body: JSON.stringify({ bank_id: bankId, delta_bps: deltaBps }) });
+          const s = res.simulation;
+          state.shift = { bank: bankId, bps: deltaBps };
           simStatus.classList.remove("hidden");
-          simStatus.innerHTML = `<strong>${isAdmin ? "Official Admin Rate Update Published:" : "Market Simulation Applied:"}</strong> ${esc(s.bank_name)} adjusted by ${s.delta_bps > 0 ? "+" : ""}${s.delta_bps} bps (peak FD now ${Number(s.new_peak_fd_rate).toFixed(2)}%). <strong>${s.alerts_triggered}</strong> alert(s) triggered.`;
-          await loadRates(tierFilter ? tierFilter.value : "", currRatesPage);
+          simStatus.textContent = tpl("rx_prev_result", { bank: bankLabel(s.bank_name), rate: Number(s.new_peak_fd_rate).toFixed(2) }) +
+            (s.alerts_triggered > 0 ? " " + tpl("rx_prev_alerts", { n: s.alerts_triggered }) : "");
+          renderPreviewBar();
+          renderRates();
+        });
+      });
+    }
+
+    // Publishing is a separate, admin-only action with an explicit confirmation.
+    const admForm = document.getElementById("admin-rate-form");
+    const admConfirm = document.getElementById("adm-confirm");
+    const admBtn = document.getElementById("adm-publish");
+    if (admConfirm) admConfirm.addEventListener("change", () => { admBtn.disabled = !admConfirm.checked; });
+    getSessionSnapshot().then((sess) => {
+      const box = document.getElementById("admin-rate-box");
+      if (box && sess.current_user && isAdminRole(sess.current_user.role)) box.classList.remove("hidden");
+    }).catch(() => {});
+    if (admForm) {
+      admForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!admConfirm.checked) return;
+        await withButtonBusy(admBtn, t("busy_updating"), async () => {
+          const res = await apiFetch("/api/admin/rates/update", {
+            method: "POST",
+            body: JSON.stringify({ bank_id: document.getElementById("adm-bank").value, delta_bps: Number(document.getElementById("adm-delta").value) }),
+          });
+          const s = res.published;
+          const st = document.getElementById("adm-status");
+          st.classList.remove("hidden");
+          st.textContent = tpl("rx_adm_done", { bank: bankLabel(s.bank_name), bps: `${s.delta_bps > 0 ? "+" : ""}${s.delta_bps}`, rate: Number(s.new_peak_fd_rate).toFixed(2), n: s.alerts_triggered });
+          admConfirm.checked = false;
+          admBtn.disabled = true;
+          state.shift = null;
+          renderPreviewBar();
+          await loadRates();
         });
       });
     }
@@ -547,70 +723,155 @@
       matInput.value = dt.toISOString().slice(0, 10);
     }
 
+    const fmtDay = (iso) => {
+      const dt = new Date(`${iso}T00:00:00`);
+      return Number.isNaN(dt.getTime()) ? String(iso) : dt.toLocaleDateString(dateLocale(), { day: "numeric", month: "short", year: "numeric" });
+    };
+    const daysLabel = (n) => (n <= 0 ? t("dep_matured") : n === 1 ? t("dep_days_one") : tpl("dep_days_other", { n }));
+    const daysBare = (n) => (n <= 0 ? t("dep_matured") : n === 1 ? t("dep_bare_one") : tpl("dep_bare_other", { n }));
+    const stageOf = (d) =>
+      d.alert_stage === "URGENT_5_DAY" || d.alert_stage === "MATURED" || d.days_to_maturity <= 5
+        ? "urgent"
+        : d.alert_stage === "NOTICE_1_MONTH" || d.days_to_maturity <= 30
+        ? "notice"
+        : "active";
+    const shortBank = (n) => { const m = String(n).match(/\(([^)]+)\)/); return m ? m[1] : String(n).replace(/ (Small Finance )?Bank.*$/i, ""); };
+
+    // Timeline of maturities. A square-root scale keeps deposits that mature within days of
+    // each other readable next to ones that mature in a year or two.
+    function renderRunway(deposits) {
+      const runway = document.getElementById("port-runway");
+      if (!runway) return;
+      if (!deposits.length) {
+        runway.classList.add("hidden");
+        runway.innerHTML = "";
+        return;
+      }
+      const maxDays = Math.max(90, ...deposits.map((d) => Math.max(0, d.days_to_maturity)));
+      const pos = (days) => Math.min(1, Math.sqrt(Math.max(0, days) / maxDays)) * 100;
+      const ticks = [[0, "dep_tick_today"], [30, "dep_tick_1m"], [180, "dep_tick_6m"], [365, "dep_tick_1y"], [730, "dep_tick_2y"]].filter(([n]) => n <= maxDays);
+      const sorted = deposits.slice().sort((x, y) => x.days_to_maturity - y.days_to_maturity);
+      runway.setAttribute("aria-label", t("dep_runway_aria"));
+      runway.classList.remove("hidden");
+      runway.innerHTML = `
+        <div class="runway-track">
+          ${ticks.map(([n, key]) => `<span class="runway-tick" data-pos="${pos(n).toFixed(2)}"><i></i>${esc(t(key))}</span>`).join("")}
+          ${sorted
+            .map(
+              (d, i) => `<button type="button" class="runway-dot stage-${stageOf(d)} ${i % 2 ? "flip" : ""}" data-pos="${pos(d.days_to_maturity).toFixed(2)}" data-dep-jump="${d.id}"
+                aria-label="${esc(d.bank_name)} ${esc(d.deposit_type)}, ${esc(daysLabel(d.days_to_maturity))}, ${esc(tpl("dep_matures_on", { date: fmtDay(d.maturity_date) }))}">
+                <span class="runway-pin"></span>
+                <span class="runway-label">${esc(shortBank(d.bank_name))} ${esc(d.deposit_type)}</span>
+              </button>`
+            )
+            .join("")}
+        </div>`;
+      // CSP forbids inline style attributes; positioning through the DOM API is allowed.
+      runway.querySelectorAll("[data-pos]").forEach((el) => { el.style.left = `${el.dataset.pos}%`; });
+      runway.querySelectorAll("[data-dep-jump]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const row = portList.querySelector(`[data-dep-row="${btn.dataset.depJump}"]`);
+          if (!row) return;
+          row.open = true;
+          row.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+          const sum = row.querySelector("summary");
+          if (sum) sum.focus({ preventScroll: true });
+        });
+      });
+    }
+
     function renderPortfolio(portfolio) {
       const s = portfolio.summary;
-      portKpis.innerHTML = `
-        <div class="kpi"><span>${esc(t("port_kpi_tracked"))}</span><strong>${s.total_deposits}</strong></div>
-        <div class="kpi"><span>${esc(t("port_kpi_alerts"))}</span><strong>${s.urgent_5_day_count} / ${s.notice_1_month_count}</strong></div>
-        <div class="kpi"><span>${esc(t("port_kpi_mat_total"))}</span><strong>${formatINR(s.total_estimated_maturity_inr)}</strong></div>
-      `;
+      const deposits = (portfolio.deposits || []).slice().sort((x, y) => x.days_to_maturity - y.days_to_maturity);
 
+      // Summary band
+      const heroNum = document.getElementById("port-hero-number");
+      const heroCap = document.getElementById("port-hero-caption");
+      const nextEl = document.getElementById("port-next");
+      const nextNote = document.getElementById("port-next-note");
+      const actEl = document.getElementById("port-action");
+      const actNote = document.getElementById("port-action-note");
+      heroCap.removeAttribute("data-i18n");
+      if (s.total_deposits > 0) {
+        heroNum.textContent = formatINR(s.total_estimated_maturity_inr);
+        heroCap.textContent = s.total_deposits === 1 ? t("dep_count_one") : tpl("dep_count_other", { n: s.total_deposits });
+        const nx = deposits[0];
+        nextEl.textContent = nx ? daysBare(nx.days_to_maturity) : "—";
+        nextNote.textContent = nx ? `${shortBank(nx.bank_name)} ${nx.deposit_type}, ${fmtDay(nx.maturity_date)}` : "";
+        const due = s.urgent_5_day_count + s.notice_1_month_count;
+        actEl.textContent = String(due);
+        actNote.textContent = due
+          ? tpl("dep_due_split", { u: s.urgent_5_day_count, m: s.notice_1_month_count })
+          : t("dep_due_none");
+      } else {
+        heroNum.textContent = "₹—";
+        heroCap.textContent = t("dep_none");
+        nextEl.textContent = "—";
+        nextNote.textContent = "";
+        actEl.textContent = "—";
+        actNote.textContent = "";
+      }
+
+      // Rail: what is coming up
       if (portfolio.maturity_alerts && portfolio.maturity_alerts.length) {
         portAlerts.classList.remove("hidden");
-        portAlerts.innerHTML = `🔔 <strong>${esc(t("port_alert_h"))}</strong><br/>` + portfolio.maturity_alerts.map((a) => `• ${esc(a.message)}`).join("<br/>");
+        portAlerts.innerHTML = `<h3 class="rail-h">${esc(t("dep_coming_up"))}</h3><ul class="rail-list">${portfolio.maturity_alerts
+          .map((a) => `<li>${esc(svMaturity(a))}</li>`)
+          .join("")}</ul>`;
       } else {
         portAlerts.classList.add("hidden");
+        portAlerts.innerHTML = "";
       }
 
       if (portfolio.dicgc_warnings && portfolio.dicgc_warnings.length) {
-        portDicgc.innerHTML = `<div class="banner-warn"><strong>DICGC ₹5L:</strong> ${portfolio.dicgc_warnings.map((w) => esc(w)).join(" | ")}</div>`;
+        portDicgc.innerHTML = portfolio.dicgc_warnings.map((w) => `<p class="rail-warn">${esc(svText(w))}</p>`).join("") +
+          `<p class="muted rail-fine">${esc(t("dep_dicgc_fine"))}</p>`;
       } else {
-        portDicgc.innerHTML = s.total_deposits > 0 ? `<div class="banner-ok">${esc(t("port_dicgc_ok"))}</div>` : "";
+        portDicgc.innerHTML = s.total_deposits > 0 ? `<p class="rail-ok">${esc(t("port_dicgc_ok"))}</p>` : `<p class="muted">${esc(t("dep_dicgc_add"))}</p>`;
       }
 
-      if (!portfolio.deposits.length) {
-        portList.innerHTML = `<p class="muted">${esc(t("port_empty"))}</p>`;
+      renderRunway(deposits);
+
+      if (!deposits.length) {
+        portList.innerHTML = `<div class="dep-empty">
+          <p><strong>${esc(t("dep_empty_h"))}</strong></p>
+          <p class="muted">${esc(t("dep_empty_p"))}</p>
+          <button type="button" class="btn btn-primary" data-open-add>${esc(t("dep_add"))}</button>
+        </div>`;
+        portList.querySelectorAll("[data-open-add]").forEach((b) => b.addEventListener("click", openAddDeposit));
         return;
       }
 
-      portList.innerHTML = portfolio.deposits
+      portList.innerHTML = deposits
         .map((d) => {
-          const badgeClass = d.alert_stage === "URGENT_5_DAY" || d.alert_stage === "MATURED"
-            ? "badge-urgent"
-            : d.alert_stage === "NOTICE_1_MONTH"
-            ? "badge-notice"
-            : "badge-active";
-          const badgeLabel = d.days_to_maturity <= 0
-            ? "MATURED"
-            : `${d.days_to_maturity} day(s) left`;
           const re = d.reinvestment_plan;
-          return `<div class="split-card">
-            <div class="split-card-top">
-              <div>
-                <span class="${badgeClass}">${esc(badgeLabel)}</span>
-                <strong> ${esc(d.holder_name)}${d.holder_is_senior ? " (60+)" : ""} — ${esc(d.bank_name)} (${esc(d.deposit_type)})</strong><br/>
-                <span class="muted">${d.deposit_type === "RD" ? "Monthly: " : "Principal: "}${formatINR(d.principal_or_monthly_inr)} @ ${Number(d.interest_rate_pct).toFixed(2)}% • Matures: ${esc(d.maturity_date)} ${d.auto_renew ? "• Auto-Renew ON" : ""}</span>
-                ${d.notes ? `<div class="muted">Note: ${esc(d.notes)}</div>` : ""}
+          const stage = stageOf(d);
+          const amt = d.deposit_type === "RD" ? `₹${Number(d.principal_or_monthly_inr).toLocaleString("en-IN")}${t("dep_monthly")}` : formatINR(d.principal_or_monthly_inr);
+          return `<details class="dep-row stage-${stage}" data-dep-row="${d.id}">
+            <summary>
+              <span class="dep-chip stage-${stage}">${esc(daysLabel(d.days_to_maturity))}</span>
+              <span class="dep-who">
+                <strong>${esc(d.bank_name)} <span class="dep-type">${esc(d.deposit_type)}</span></strong>
+                <small>${esc(svHolder(d.holder_name))}${d.holder_is_senior ? " (60+)" : ""} · ${esc(tpl("dep_meta", { amt, rate: Number(d.interest_rate_pct).toFixed(2) }))}${d.auto_renew ? ` · ${esc(t("dep_auto_on"))}` : ""}</small>
+              </span>
+              <span class="dep-date">${esc(fmtDay(d.maturity_date))}</span>
+              <span class="dep-val tabular-nums">${formatINR(d.estimated_maturity_inr)}</span>
+            </summary>
+            <div class="dep-body">
+              ${d.notes ? `<p class="dep-note">${esc(d.notes)}</p>` : ""}
+              <p class="dep-next"><strong>${esc(t("dep_rollover"))}</strong> ${esc(re.summary)}</p>
+              <ul class="exec-steps-list steps-plain">${re.steps.map((st) => `<li>${esc(st)}</li>`).join("")}</ul>
+              <div class="dep-actions">
+                <button type="button" class="btn btn-secondary btn-sm btn-ics-dep" data-dep-idx="${d.id}">${esc(t("dep_ics"))}</button>
+                <button type="button" class="btn btn-link btn-sm btn-del-dep" data-dep-id="${d.id}">${esc(t("port_btn_remove"))}</button>
               </div>
-              <div class="split-card-metrics">
-                <strong>${formatINR(d.estimated_maturity_inr)}</strong><br/>
-                <span class="muted">${esc(t("port_est_mat"))}</span>
-              </div>
             </div>
-            <div class="reinvest-summary">
-              <strong>${esc(t("port_ai_reinvest"))}</strong> ${esc(re.summary)}
-            </div>
-            <details class="exec-details">
-              <summary>${esc(t("expand_steps"))}</summary>
-              <ul class="exec-steps-list">${re.steps.map((st) => `<li>${esc(st)}</li>`).join("")}</ul>
-            </details>
-            <div class="dep-actions">
-              <button type="button" class="btn btn-secondary btn-sm btn-ics-dep" data-dep-idx="${d.id}">📅 Add to Calendar (.ics)</button>
-              <button type="button" class="btn btn-secondary btn-sm btn-del-dep" data-dep-id="${d.id}">${esc(t("port_btn_remove"))}</button>
-            </div>
-          </div>`;
+          </details>`;
         })
         .join("");
+      // Open the most urgent deposit by default so the page leads with what needs doing.
+      const first = portList.querySelector(".dep-row.stage-urgent, .dep-row.stage-notice");
+      if (first) first.open = true;
 
       portList.querySelectorAll(".btn-ics-dep").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -649,7 +910,7 @@
           a.click();
           a.remove();
           URL.revokeObjectURL(url);
-          showToast("Calendar reminder (.ics) downloaded ✓");
+          showToast(`${t("dep_ics_done")} ✓`);
         });
       });
 
@@ -665,6 +926,20 @@
       renderPager(portPager, portfolio.pagination, (p) => loadPortfolio(p));
     }
 
+    const addDepDialog = document.getElementById("add-dep-dialog");
+    function openAddDeposit() {
+      if (addDepDialog && typeof addDepDialog.showModal === "function" && !addDepDialog.open) addDepDialog.showModal();
+    }
+    const btnOpenAdd = document.getElementById("btn-open-add-dep");
+    if (btnOpenAdd) btnOpenAdd.addEventListener("click", openAddDeposit);
+    const btnCloseAdd = document.getElementById("btn-close-add-dep");
+    if (btnCloseAdd) btnCloseAdd.addEventListener("click", () => addDepDialog && addDepDialog.close());
+    if (addDepDialog) {
+      addDepDialog.addEventListener("click", (e) => {
+        if (e.target === addDepDialog) addDepDialog.close();
+      });
+    }
+
     let portAbortCtrl = null;
     let portReqSeq = 0;
 
@@ -674,7 +949,7 @@
       portAbortCtrl = new AbortController();
       const mySeq = ++portReqSeq;
       if (portList) {
-        portList.innerHTML = '<p class="muted loading-inline"><span class="spinner" aria-hidden="true"></span> Loading your deposits...</p>';
+        portList.innerHTML = `<p class="muted loading-inline"><span class="spinner" aria-hidden="true"></span> ${esc(t("dep_loading"))}</p>`;
       }
       const pol = portPolicy ? portPolicy.value : "RATE_CUT_EXPECTED";
       const params = new URLSearchParams({
@@ -699,7 +974,7 @@
       const submitBtn = portfolioForm.querySelector('button[type="submit"]');
       errBox.classList.add("hidden");
       portfolioForm.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
-      await withButtonBusy(submitBtn, "Saving...", async () => {
+      await withButtonBusy(submitBtn, t("busy_saving"), async () => {
         try {
           await apiFetch("/api/portfolio", {
             method: "POST",
@@ -717,6 +992,7 @@
             }),
           });
           await loadPortfolio(1);
+          if (addDepDialog && addDepDialog.open) addDepDialog.close();
         } catch (err) {
           errBox.textContent = err.message || "Check deposit fields.";
           errBox.classList.remove("hidden");
@@ -732,7 +1008,7 @@
 
     const btnSamplePort = document.getElementById("btn-load-sample-portfolio");
     btnSamplePort.addEventListener("click", async () => {
-      await withButtonBusy(btnSamplePort, "Loading...", async () => {
+      await withButtonBusy(btnSamplePort, t("busy_loading"), async () => {
         await apiFetch("/api/portfolio/sample", { method: "POST", body: "{}" });
         await loadPortfolio(1);
       });
@@ -740,8 +1016,17 @@
     if (portPolicy) portPolicy.addEventListener("change", () => loadPortfolio(currPortPage));
     window.addEventListener("vs:lang-changed", () => loadPortfolio(currPortPage));
 
-    // Equity XLS / CSV Portfolio Analyzer & FD/RD Rebalance Bridge
-    const eqForm = document.getElementById("equity-upload-form");
+    loadPortfolio(1);
+    // Equity used to be a tab on this page; keep old ?tab=equity links working.
+    if (new URLSearchParams(window.location.search).get("tab") === "equity") {
+      window.location.replace("/equity");
+    }
+    return;
+  }
+
+  // ======================== EQUITY PAGE LOGIC ========================
+  const eqForm = document.getElementById("equity-upload-form");
+  if (eqForm) {
     const eqFileInput = document.getElementById("equity-file");
     const eqGoalInput = document.getElementById("equity-goal");
     const eqLiveSearch = document.getElementById("equity-live-search");
@@ -749,114 +1034,148 @@
     const eqErr = document.getElementById("equity-error");
     const eqAbnBanner = document.getElementById("equity-abnormal-banner");
     const eqKpis = document.getElementById("equity-kpis");
+    const eqSectors = document.getElementById("equity-sectors");
     const eqInsights = document.getElementById("equity-insights");
     const eqCopilotBox = document.getElementById("equity-copilot-box");
-    const eqTableWrap = document.getElementById("equity-table-wrap");
-    const eqTbody = document.querySelector("#equity-holdings-table tbody");
+    const eqList = document.getElementById("equity-holdings");
+    const eqLayout = document.getElementById("equity-layout");
+    const eqEmpty = document.getElementById("equity-empty");
+    const eqDialog = document.getElementById("upload-eq-dialog");
+    let lastEquity = null;
 
-    const tabPortFdRd = document.getElementById("tab-port-fdrd");
-    const tabPortEq = document.getElementById("tab-port-equity");
-    const panelPortFdRd = document.getElementById("panel-port-fdrd");
-    const panelPortEq = document.getElementById("panel-port-equity");
-    function switchPortfolioTab(tab) {
-      const applySwitch = () => {
-        const isEq = tab === "equity";
-        if (tabPortFdRd) {
-          tabPortFdRd.classList.toggle("active", !isEq);
-          tabPortFdRd.setAttribute("aria-selected", isEq ? "false" : "true");
-        }
-        if (tabPortEq) {
-          tabPortEq.classList.toggle("active", isEq);
-          tabPortEq.setAttribute("aria-selected", isEq ? "true" : "false");
-        }
-        if (panelPortFdRd) panelPortFdRd.classList.toggle("hidden", isEq);
-        if (panelPortEq) panelPortEq.classList.toggle("hidden", !isEq);
-      };
-      if (typeof document.startViewTransition === "function") {
-        document.startViewTransition(applySwitch);
-      } else {
-        applySwitch();
-      }
+    function openEqUpload() {
+      if (eqDialog && typeof eqDialog.showModal === "function" && !eqDialog.open) eqDialog.showModal();
     }
-    if (tabPortFdRd) tabPortFdRd.addEventListener("click", () => switchPortfolioTab("fdrd"));
-    if (tabPortEq) tabPortEq.addEventListener("click", () => switchPortfolioTab("equity"));
-    if (new URLSearchParams(window.location.search).get("tab") === "equity") {
-      switchPortfolioTab("equity");
+    document.getElementById("btn-open-upload-eq")?.addEventListener("click", openEqUpload);
+    document.querySelectorAll("[data-open-upload]").forEach((b) => b.addEventListener("click", openEqUpload));
+    document.getElementById("btn-close-upload-eq")?.addEventListener("click", () => eqDialog && eqDialog.close());
+    if (eqDialog) eqDialog.addEventListener("click", (e) => { if (e.target === eqDialog) eqDialog.close(); });
+
+    const signed = (n) => `${n >= 0 ? "+" : ""}${formatINR(n)}`;
+    const pct = (n) => `${n > 0 ? "+" : ""}${n}%`;
+
+    // One stacked bar: share of the portfolio by sector (top four, the rest grouped).
+    function renderSectors(holdings) {
+      const bySector = new Map();
+      holdings.forEach((h) => bySector.set(svSector(h.sector), (bySector.get(svSector(h.sector)) || 0) + (Number(h.weight_pct) || 0)));
+      const ranked = [...bySector.entries()].sort((x, y) => y[1] - x[1]);
+      const top = ranked.slice(0, 4);
+      const rest = ranked.slice(4).reduce((sum, [, w]) => sum + w, 0);
+      if (rest > 0) top.push([t("eq_other"), rest]);
+      eqSectors.classList.remove("hidden");
+      eqSectors.innerHTML = `
+        <h2 class="eq-sectors-h">${esc(t("eq_sectors_h"))}</h2>
+        <div class="sector-bar" role="img" aria-label="${esc(top.map(([n, w]) => `${n} ${w.toFixed(1)}%`).join(", "))}">
+          ${top.map(([n, w], i) => `<span class="sector-seg seg-${i + 1}" data-w="${w.toFixed(2)}" title="${esc(n)} ${w.toFixed(1)}%"></span>`).join("")}
+        </div>
+        <ul class="sector-legend">
+          ${top.map(([n, w], i) => `<li><i class="dot seg-${i + 1}"></i>${esc(n)} <b>${w.toFixed(1)}%</b></li>`).join("")}
+        </ul>`;
+      eqSectors.querySelectorAll("[data-w]").forEach((el) => { el.style.width = `${el.dataset.w}%`; });
     }
 
     function renderEquityAnalysis(analysis) {
-      if (!analysis || !eqKpis || !eqTableWrap || !eqTbody) return;
+      if (!analysis || !eqKpis || !eqList) return;
+      lastEquity = analysis;
       const s = analysis.summary || {};
       if (!s.holdings_count) {
-        eqKpis.classList.add("hidden");
-        eqInsights.classList.add("hidden");
-        eqTableWrap.classList.add("hidden");
-        if (eqAbnBanner) eqAbnBanner.classList.add("hidden");
-        if (eqCopilotBox) eqCopilotBox.classList.add("hidden");
+        [eqKpis, eqSectors, eqLayout, eqAbnBanner, eqCopilotBox].forEach((el) => el && el.classList.add("hidden"));
+        if (eqEmpty) eqEmpty.classList.remove("hidden");
         return;
       }
+      if (eqEmpty) eqEmpty.classList.add("hidden");
+      eqKpis.classList.remove("hidden");
+      if (eqLayout) eqLayout.classList.remove("hidden");
+
+      // Compact alert: a one-line bar that opens to the details.
       const abn = analysis.abnormal_alerts || [];
       if (eqAbnBanner) {
         if (abn.length) {
           eqAbnBanner.classList.remove("hidden");
-          eqAbnBanner.innerHTML =
-            `🚨 <strong>Real-Time Abnormal Behaviour Detected (${abn.length}):</strong><br/>` +
-            abn.map((a) => `• ${esc(a.message)}`).join("<br/>");
+          eqAbnBanner.innerHTML = `<summary>${esc(abn.length === 1 ? t("eq_unusual_one") : tpl("eq_unusual_other", { n: abn.length }))}</summary>
+            <ul class="rail-list">${abn.map((a) => `<li>${esc(svText(a.message))}</li>`).join("")}</ul>`;
         } else {
           eqAbnBanner.classList.add("hidden");
         }
       }
-      eqKpis.classList.remove("hidden");
-      eqInsights.classList.remove("hidden");
-      eqTableWrap.classList.remove("hidden");
-      const pnlClass = s.unrealized_pnl_inr >= 0 ? "pnl-pos" : "pnl-neg";
-      eqKpis.innerHTML = `
-        <div class="kpi"><span>Equity Portfolio Value</span><strong>${formatINR(s.total_equity_inr)}</strong><span class="muted">${s.holdings_count} stock(s) • ${s.equity_share_pct}% of combined wealth</span></div>
-        <div class="kpi"><span>Unrealized Gain / Loss</span><strong class="${pnlClass}">${formatINR(s.unrealized_pnl_inr)} (${s.unrealized_pnl_pct > 0 ? "+" : ""}${s.unrealized_pnl_pct}%)</strong><span class="muted">Invested: ${formatINR(s.total_invested_inr)}</span></div>
-        <div class="kpi"><span>FD / RD Safety Base</span><strong>${formatINR(s.total_fd_rd_inr)}</strong><span class="muted">LTCG: ${formatINR(s.ltcg_gain_inr)} | STCG: ${formatINR(s.stcg_gain_inr)}</span></div>
-      `;
 
+      // Summary band: value, gain/loss, and how equity sits next to the person's FD/RD savings.
+      const up = s.unrealized_pnl_inr >= 0;
+      const eqShare = Number(s.equity_share_pct) || 0;
+      const hasFd = (s.total_fd_rd_inr || 0) > 0;
+      const stocks = s.holdings_count === 1 ? tpl("eq_stocks_one", { amt: formatINR(s.total_invested_inr) }) : tpl("eq_stocks_other", { n: s.holdings_count, amt: formatINR(s.total_invested_inr) });
+      eqKpis.innerHTML = `
+        <div class="ps-item">
+          <span class="ps-label">${esc(t("eq_val"))}</span>
+          <strong class="ps-value tabular-nums">${formatINR(s.total_equity_inr)}</strong>
+          <span class="ps-note muted">${esc(stocks)}</span>
+        </div>
+        <div class="ps-item">
+          <span class="ps-label">${esc(t("eq_gain"))}</span>
+          <strong class="ps-value tabular-nums ${up ? "pnl-pos" : "pnl-neg"}">${signed(s.unrealized_pnl_inr)}</strong>
+          <span class="ps-note muted">${esc(tpl("eq_gain_note", { pct: pct(s.unrealized_pnl_pct), lt: formatINR(s.ltcg_gain_inr), st: formatINR(s.stcg_gain_inr) }))}</span>
+        </div>
+        <div class="ps-item">
+          <span class="ps-label">${esc(t("eq_mix"))}</span>
+          ${hasFd
+            ? `<strong class="ps-value tabular-nums">${eqShare}% / ${Math.round((100 - eqShare) * 10) / 10}%</strong>
+               <span class="mix-bar" aria-hidden="true"><i data-w="${eqShare}"></i></span>
+               <span class="ps-note muted">${esc(tpl("eq_mix_deposits", { amt: formatINR(s.total_fd_rd_inr) }))} <a href="/portfolio">${esc(t("eq_view_deposits"))}</a></span>`
+            : `<strong class="ps-value">&mdash;</strong>
+               <span class="ps-note muted">${esc(t("eq_mix_empty")).replace("{link}", `<a href="/portfolio">${esc(t("eq_add_deposits"))}</a>`)}</span>`}
+        </div>`;
+      eqKpis.querySelectorAll("[data-w]").forEach((el) => { el.style.width = `${el.dataset.w}%`; });
+
+      renderSectors(analysis.holdings || []);
+
+      // Rail: only what is worth acting on. Notes are folded away until wanted.
       const flags = analysis.risk_flags || [];
       const recs = analysis.recommendations || [];
-      const sweepHref = s.suggested_fd_sweep_inr >= 25000
-        ? `<div class="banner-ok"><strong>Suggested Safe Rebalance:</strong> Consider sweeping ~${formatINR(s.suggested_fd_sweep_inr)} of LTCG gains into a staggered VaultStep FD/RD ladder. <a href="/?sweep=${Math.round(s.suggested_fd_sweep_inr)}">Build Profit-Lock FD Plan →</a></div>`
+      const sweep = s.suggested_fd_sweep_inr >= 25000
+        ? `<section class="rail-block rail-bridge"><h3 class="rail-h">${esc(t("eq_lock_h"))}</h3>
+             <p class="rail-fine">${esc(tpl("eq_lock_p", { amt: formatINR(s.suggested_fd_sweep_inr) }))}</p>
+             <a class="btn btn-primary btn-sm" href="/?sweep=${Math.round(s.suggested_fd_sweep_inr)}">${esc(t("eq_lock_btn"))}</a></section>`
         : "";
-      const wealthViz = buildDonutSvg("Wealth Mix (Equity vs Safe FD/RD)", [
-        { label: "Equity Holdings", value: s.total_equity_inr || 0 },
-        { label: "Safe FD / RD", value: s.total_fd_rd_inr || 0 },
-      ]);
       eqInsights.innerHTML = `
-        <div class="bento-viz-grid">
-          ${wealthViz}
-          <div class="viz-card">
-            <h4>Agentic Tax &amp; Wealth-Bridge Insights</h4>
-            ${recs.map((r) => `<div>• ${esc(r)}</div>`).join("")}
-          </div>
-        </div>
-        ${flags.length ? `<div class="banner-warn"><strong>Concentration &amp; Risk Alerts:</strong>${flags.map((f) => `<div>• ${esc(f)}</div>`).join("")}</div>` : ""}
-        ${sweepHref}
-      `;
+        ${flags.length ? `<section class="rail-block"><h3 class="rail-h">${esc(t("eq_watch_h"))}</h3><ul class="rail-list">${flags.map((f) => `<li>${esc(svText(f))}</li>`).join("")}</ul></section>` : ""}
+        ${sweep}
+        ${recs.length ? `<details class="rail-block rail-fold"><summary class="rail-h">${esc(t("eq_notes_h"))} (${recs.length})</summary><ul class="rail-list">${recs.map((r) => `<li>${esc(svText(r))}</li>`).join("")}</ul></details>` : ""}`;
 
-      eqTbody.innerHTML = (analysis.holdings || [])
+      // Holdings: one calm row each; details open on demand (same pattern as My Deposits).
+      eqList.innerHTML = (analysis.holdings || [])
+        .slice()
+        .sort((x, y) => (y.weight_pct || 0) - (x.weight_pct || 0))
         .map((h) => {
-          const pc = h.pnl_inr >= 0 ? "pnl-pos" : "pnl-neg";
-          return `<tr>
-            <td><strong>${esc(h.symbol)}</strong><div class="muted">${esc(h.company_name)}</div></td>
-            <td>${esc(h.sector)}</td>
-            <td>${formatINR(h.invested_inr)}<div class="muted">Now: ${formatINR(h.current_inr)}</div></td>
-            <td class="${pc}">${formatINR(h.pnl_inr)}<div>(${h.pnl_pct > 0 ? "+" : ""}${h.pnl_pct}%)</div></td>
-            <td>${h.weight_pct}%<div class="muted">${esc(h.tax_bucket)}</div></td>
-            <td><span class="pill">${esc(h.educational_cue)}</span><div class="muted">${esc(h.scenario_note)}</div></td>
-          </tr>`;
+          const gain = h.pnl_inr >= 0;
+          return `<details class="dep-row eq-row ${gain ? "is-up" : "is-down"}">
+            <summary>
+              <span class="dep-who"><strong>${esc(h.symbol)}</strong><small>${esc(h.company_name)}</small></span>
+              <span class="eq-weight"><span class="wbar"><i data-w="${Math.min(100, Number(h.weight_pct) || 0)}"></i></span><b>${h.weight_pct}%</b></span>
+              <span class="dep-val tabular-nums">${formatINR(h.current_inr)}</span>
+              <span class="eq-chip ${gain ? "pnl-pos" : "pnl-neg"}">${pct(h.pnl_pct)}</span>
+            </summary>
+            <div class="dep-body">
+              <dl class="eq-facts">
+                <div><dt>${esc(t("eq_invested"))}</dt><dd>${formatINR(h.invested_inr)}</dd></div>
+                <div><dt>${esc(t("eq_pnl"))}</dt><dd class="${gain ? "pnl-pos" : "pnl-neg"}">${signed(h.pnl_inr)}</dd></div>
+                <div><dt>${esc(t("eq_sector"))}</dt><dd>${esc(svSector(h.sector))}</dd></div>
+                <div><dt>${esc(t("eq_tax"))}</dt><dd>${esc(svText(h.tax_bucket))}</dd></div>
+              </dl>
+              <p><span class="pill">${esc(svText(h.educational_cue))}</span></p>
+              <p class="muted">${esc(svText(h.scenario_note))}</p>
+            </div>
+          </details>`;
         })
         .join("");
+      eqList.querySelectorAll("[data-w]").forEach((el) => { el.style.width = `${el.dataset.w}%`; });
     }
+    window.addEventListener("vs:lang-changed", () => { if (lastEquity) renderEquityAnalysis(lastEquity); });
 
     async function runEquityGoalCopilot() {
       if (!eqCopilotBox) return;
       const goal = (eqGoalInput && eqGoalInput.value.trim()) || "Monitor my equity portfolio for concentration, earnings risks, STCG/LTCG tax, and FD profit-sweep ideas.";
       eqCopilotBox.classList.remove("hidden");
-      eqCopilotBox.innerHTML = '<span class="loading-inline"><span class="spinner" aria-hidden="true"></span> Multi-agent copilot analyzing holdings &amp; disclosures...</span>';
+      eqCopilotBox.innerHTML = `<span class="loading-inline"><span class="spinner" aria-hidden="true"></span> ${esc(t("eq_analyzing"))}</span>`;
       try {
         const res = await apiFetch("/api/copilot/ask", {
           method: "POST",
@@ -879,17 +1198,17 @@
         const submitBtn = document.getElementById("btn-equity-analyze");
         const file = eqFileInput && eqFileInput.files && eqFileInput.files[0];
         if (!file) {
-          await withButtonBusy(submitBtn, "Analyzing...", () => runEquityGoalCopilot());
+          await withButtonBusy(submitBtn, t("busy_analyzing"), () => runEquityGoalCopilot());
           return;
         }
         if (file.size > 512 * 1024) {
           if (eqErr) {
-            eqErr.textContent = "File exceeds 512 KB upload limit.";
+            eqErr.textContent = t("eq_err_size");
             eqErr.classList.remove("hidden");
           }
           return;
         }
-        await withButtonBusy(submitBtn, "Parsing & Analyzing...", async () => {
+        await withButtonBusy(submitBtn, t("busy_analyzing"), async () => {
           try {
             const b64 = await new Promise((resolve, reject) => {
               const reader = new FileReader();
@@ -907,6 +1226,7 @@
               }),
             });
             renderEquityAnalysis(res.analysis);
+            if (eqDialog && eqDialog.open) eqDialog.close();
             await runEquityGoalCopilot();
           } catch (err) {
             if (eqErr) {
@@ -922,7 +1242,7 @@
     if (btnSampleEq) {
       btnSampleEq.addEventListener("click", async () => {
         if (eqErr) eqErr.classList.add("hidden");
-        await withButtonBusy(btnSampleEq, "Loading...", async () => {
+        await withButtonBusy(btnSampleEq, t("busy_loading"), async () => {
           const res = await apiFetch("/api/equity/sample", { method: "POST", body: "{}" });
           renderEquityAnalysis(res.analysis);
           await runEquityGoalCopilot();
@@ -932,20 +1252,20 @@
 
     const btnAskEqOnly = document.getElementById("btn-equity-ask-only");
     if (btnAskEqOnly) {
-      btnAskEqOnly.addEventListener("click", () => withButtonBusy(btnAskEqOnly, "Running...", runEquityGoalCopilot));
+      btnAskEqOnly.addEventListener("click", () => withButtonBusy(btnAskEqOnly, t("busy_running"), runEquityGoalCopilot));
     }
 
     const btnClearEq = document.getElementById("btn-clear-equity");
     if (btnClearEq) {
       btnClearEq.addEventListener("click", async () => {
-        await withButtonBusy(btnClearEq, "Clearing...", async () => {
+        await withButtonBusy(btnClearEq, t("busy_clearing"), async () => {
           const res = await apiFetch("/api/equity/clear", { method: "POST", body: "{}" });
           renderEquityAnalysis(res.analysis);
         });
       });
     }
 
-    loadPortfolio(1);
+
     apiFetch("/api/equity", { method: "GET" })
       .then((r) => {
         renderEquityAnalysis(r.analysis);
@@ -970,17 +1290,6 @@
   }
 
   // ======================== ACCOUNT / ROLE PAGE LOGIC ========================
-  document.querySelectorAll(".copilot-chip").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const inp = document.getElementById("copilot-prompt");
-      const form = document.getElementById("copilot-form");
-      if (inp && form) {
-        inp.value = btn.getAttribute("data-q") || "";
-        form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
-      }
-    });
-  });
-
   const accountCard = document.getElementById("account-status-card");
   if (accountCard) {
     const adminPanel = document.getElementById("admin-users-panel");
@@ -1236,7 +1545,7 @@
     const btnPurge = document.getElementById("btn-purge-dormant");
     if (btnPurge) {
       btnPurge.addEventListener("click", async () => {
-        await withButtonBusy(btnPurge, "Purging...", async () => {
+        await withButtonBusy(btnPurge, t("busy_purging"), async () => {
           const res = await apiFetch("/api/admin/users/purge-dormant", { method: "POST", body: "{}" });
           if (adminStatus) {
             adminStatus.textContent = `Purged ${res.purged.purged_guest_sessions} dormant guest session(s).`;
@@ -1359,7 +1668,7 @@
       const submitBtn = loginFormEl.querySelector('button[type="submit"]');
       errBox.classList.add("hidden");
       loginFormEl.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
-      await withButtonBusy(submitBtn, "Signing in...", async () => {
+      await withButtonBusy(submitBtn, t("busy_signing_in"), async () => {
         try {
           const res = await apiFetch("/api/auth/login", {
             method: "POST",
@@ -1611,7 +1920,7 @@
       const submitBtn = registerFormEl.querySelector('button[type="submit"]');
       errBox.classList.add("hidden");
       registerFormEl.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
-      await withButtonBusy(submitBtn, "Creating account...", async () => {
+      await withButtonBusy(submitBtn, t("busy_creating"), async () => {
         try {
           const res = await apiFetch("/api/auth/register", {
             method: "POST",
@@ -1639,7 +1948,7 @@
         e.preventDefault();
         const submitBtn = notifyForm.querySelector('button[type="submit"]');
         if (notifyStatus) notifyStatus.classList.add("hidden");
-        await withButtonBusy(submitBtn, "Saving...", async () => {
+        await withButtonBusy(submitBtn, t("busy_saving"), async () => {
           try {
             const res = await apiFetch("/api/account/notifications", {
               method: "POST",
@@ -1668,7 +1977,7 @@
     if (btnTestNotify) {
       btnTestNotify.addEventListener("click", async () => {
         if (notifyStatus) notifyStatus.classList.add("hidden");
-        await withButtonBusy(btnTestNotify, "Sending...", async () => {
+        await withButtonBusy(btnTestNotify, t("busy_sending"), async () => {
           try {
             const res = await apiFetch("/api/notifications/test", { method: "POST", body: "{}" });
             if (notifyStatus) {
@@ -1695,7 +2004,7 @@
         if (selfDelStatus) selfDelStatus.classList.add("hidden");
         const pwEl = document.getElementById("self-delete-password");
         const pw = pwEl ? pwEl.value : "";
-        await withButtonBusy(submitBtn, "Deleting...", async () => {
+        await withButtonBusy(submitBtn, t("busy_deleting"), async () => {
           try {
             const res = await apiFetch("/api/account/delete", {
               method: "POST",
@@ -1722,6 +2031,631 @@
   // ======================== HOME PLANNER LOGIC ========================
   const lumpForm = document.getElementById("lump-form");
   const goalsForm = document.getElementById("goals-form");
+  /* Phase 2: /plan 4-Step Wizard */
+(function initPlanWizard() {
+  const shell = document.querySelector(".wizard-shell");
+  if (!shell) return;
+
+  const state = {
+    step: 1,
+    goal: "income",
+    amount: 1000000,
+    stepUp: 10,
+    months: 36,
+    senior: false,
+    tax: 20,
+    policy: "NEUTRAL",
+    banks: [],
+  };
+
+  function compactINR(n) {
+    const v = Number(n || 0);
+    if (v >= 10000000) return `₹${(v / 10000000).toFixed(2)}Cr`;
+    if (v >= 100000) return `₹${(v / 100000).toFixed(1)}L`;
+    if (v >= 1000) return `₹${Math.round(v / 1000)}k`;
+    return `₹${Math.round(v).toLocaleString("en-IN")}`;
+  }
+
+  function trackFunnel(eventName, stepNum) {
+    if (localStorage.getItem("dl_analytics_consent") !== "yes") return;
+    fetch("/api/analytics", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": csrfToken || "" },
+      body: JSON.stringify({ event: eventName, step: Number(stepNum) }),
+    }).catch(() => {});
+  }
+
+  function syncUrlAndStorage(push = true) {
+    sessionStorage.setItem("vs_wizard_state", JSON.stringify(state));
+    const qs = new URLSearchParams({
+      goal: state.goal,
+      amt: String(state.amount),
+      dur: String(state.months),
+      sr: state.senior ? "1" : "0",
+      step: String(state.step),
+    });
+    const url = `/plan?${qs.toString()}`;
+    if (push) history.pushState({ step: state.step }, "", url);
+    else history.replaceState({ step: state.step }, "", url);
+  }
+
+  function showStep(stepNum, push = true) {
+    state.step = Math.max(1, Math.min(4, Number(stepNum) || 1));
+    [1, 2, 3, 4].forEach((n) => {
+      const el = document.getElementById(`wiz-step-${n}`);
+      if (el) el.classList.toggle("hidden", n !== state.step);
+    });
+    const progWrap = document.querySelector(".wizard-progress-wrap");
+    if (progWrap) progWrap.classList.toggle("hidden", state.step === 4);
+    const fill = document.getElementById("wizard-progress-fill");
+    const bar = document.querySelector(".wizard-progress-bar");
+    const live = document.getElementById("wizard-live-status");
+    const labels = ["Goal", "Amount", "Duration", "Your Plan"];
+    if (fill) fill.style.width = `${state.step * 25}%`;
+    if (bar) bar.setAttribute("aria-valuenow", String(state.step));
+    if (live) live.textContent = `Step ${state.step} of 4 · ${labels[state.step - 1]}`;
+    syncUrlAndStorage(push);
+    trackFunnel("wizard_step_viewed", state.step);
+    const activeH1 = document.querySelector(`#wiz-step-${state.step} h1`);
+    if (activeH1) activeH1.focus();
+  }
+
+  // Step 1: Goal cards
+  document.querySelectorAll(".wizard-goal-card").forEach((card) => {
+    card.addEventListener("click", () => {
+      document.querySelectorAll(".wizard-goal-card").forEach((c) => {
+        c.classList.remove("active");
+        c.setAttribute("aria-pressed", "false");
+      });
+      card.classList.add("active");
+      card.setAttribute("aria-pressed", "true");
+      state.goal = card.dataset.goal || "income";
+      const stepUpWrap = document.getElementById("wiz-stepup-wrap");
+      const targetIncWrap = document.getElementById("wiz-target-income-wrap");
+      const goalsBuilder = document.getElementById("wiz-goals-builder");
+      const amtTitle = document.getElementById("wiz-amt-title");
+      const amtLabel = document.getElementById("wiz-amt-label");
+      const amtInp = document.getElementById("wiz-amount-input");
+      const amtSlider = document.getElementById("wiz-amount-slider");
+      if (targetIncWrap) targetIncWrap.classList.toggle("hidden", state.goal !== "income");
+      if (goalsBuilder) goalsBuilder.classList.toggle("hidden", state.goal !== "goals");
+      if (state.goal === "goals") {
+        if (stepUpWrap) stepUpWrap.classList.remove("hidden");
+        if (amtTitle) amtTitle.textContent = "How much can you save each month?";
+        if (amtLabel) amtLabel.textContent = "Monthly Savings (₹)";
+        if (amtInp && Number(amtInp.value) > 200000) {
+          state.amount = 35000;
+          amtInp.value = "35000";
+          if (amtSlider) { amtSlider.min = "5000"; amtSlider.max = "200000"; amtSlider.step = "5000"; amtSlider.value = "35000"; }
+        }
+      } else {
+        if (stepUpWrap) stepUpWrap.classList.add("hidden");
+        if (amtTitle) amtTitle.textContent = "How much are you planning to invest?";
+        if (amtLabel) amtLabel.textContent = "Amount (₹)";
+        if (amtSlider) { amtSlider.min = "50000"; amtSlider.max = "5000000"; amtSlider.step = "50000"; }
+      }
+      const badge = document.getElementById("wiz-amount-compact");
+      if (badge) badge.textContent = compactINR(state.amount);
+    });
+  });
+
+  // Step 2: Amount + Slider + Senior
+  const amtInp = document.getElementById("wiz-amount-input");
+  const amtSlider = document.getElementById("wiz-amount-slider");
+  const amtBadge = document.getElementById("wiz-amount-compact");
+  const stepUpInp = document.getElementById("wiz-stepup-input");
+  const stepUpVal = document.getElementById("wiz-stepup-val");
+  const seniorToggle = document.getElementById("wiz-senior-toggle");
+
+  document.getElementById("btn-add-goal")?.addEventListener("click", () => {
+    const list = document.getElementById("wiz-goals-list");
+    if (!list || list.querySelectorAll(".wiz-goal-row").length >= 3) return;
+    const row = document.createElement("div");
+    row.className = "input-row wiz-goal-row";
+    row.innerHTML = `<input type="text" class="wg-name" value="Jewellery" placeholder="Goal name" aria-label="Goal name" /><input type="number" class="wg-amt tabular-nums" value="500000" min="5000" step="5000" placeholder="Cost ₹" aria-label="Goal cost" /><select class="wg-yrs" aria-label="Every N years"><option value="1">Every 1Y</option><option value="2">Every 2Y</option><option value="3" selected>Every 3Y</option><option value="5">Every 5Y</option></select>`;
+    list.appendChild(row);
+  });
+
+  if (amtInp && amtSlider) {
+    let hintTimer = null;
+    const syncIncomeHint = () => {
+      if (state.goal !== "income") return;
+      clearTimeout(hintTimer);
+      hintTimer = setTimeout(async () => {
+        const hint = document.getElementById("wiz-income-hint");
+        const tVal = Number((document.getElementById("wiz-target-income")?.value || "").trim() || 0);
+        try {
+          const r = await apiFetch("/api/plan/feasibility", {
+            method: "POST",
+            body: JSON.stringify({ corpus_inr: state.amount, expected_monthly_income_inr: tVal, horizon_months: state.months, tax_slab_pct: state.tax, senior_citizen: state.senior }),
+          });
+          const f = r.feasibility || {};
+          const maxSus = Math.round(f.max_pure_interest_net_inr || 0);
+          if (hint) {
+            hint.textContent = tVal > maxSus && maxSus > 0
+              ? `Max sustainable ~₹${maxSus.toLocaleString("en-IN")}/mo (target exceeds pure interest)`
+              : `Sustainable: up to ~₹${maxSus.toLocaleString("en-IN")}/mo`;
+          }
+        } catch {}
+      }, 350);
+    };
+    document.getElementById("wiz-target-income")?.addEventListener("input", syncIncomeHint);
+    amtInp.addEventListener("input", () => {
+      state.amount = Math.max(5000, Number(amtInp.value || 5000));
+      amtSlider.value = String(Math.min(Number(amtSlider.max), state.amount));
+      if (amtBadge) amtBadge.textContent = compactINR(state.amount);
+      syncIncomeHint();
+    });
+    amtSlider.addEventListener("input", () => {
+      state.amount = Number(amtSlider.value);
+      amtInp.value = String(state.amount);
+      if (amtBadge) amtBadge.textContent = compactINR(state.amount);
+      syncIncomeHint();
+    });
+  }
+  if (stepUpInp) {
+    stepUpInp.addEventListener("input", () => {
+      state.stepUp = Number(stepUpInp.value || 0);
+      if (stepUpVal) stepUpVal.textContent = `${state.stepUp}%`;
+    });
+  }
+  if (seniorToggle) {
+    seniorToggle.addEventListener("change", () => {
+      state.senior = Boolean(seniorToggle.checked);
+    });
+  }
+
+  // Step 3: Duration
+  const customMonths = document.getElementById("wiz-months-custom");
+  document.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".seg-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.months = Number(btn.dataset.months || 36);
+      if (customMonths) customMonths.value = String(state.months);
+    });
+  });
+  if (customMonths) {
+    customMonths.addEventListener("input", () => {
+      state.months = Math.max(6, Math.min(120, Number(customMonths.value || 36)));
+    });
+  }
+
+  // Step Navigation
+  document.getElementById("wiz-next-1")?.addEventListener("click", () => showStep(2));
+  document.getElementById("wiz-back-2")?.addEventListener("click", () => showStep(1));
+  document.getElementById("wiz-next-2")?.addEventListener("click", () => {
+    if (state.goal === "goals") {
+      document.getElementById("wiz-step-2")?.classList.add("hidden");
+      document.getElementById("wiz-step-goals")?.classList.remove("hidden");
+      document.querySelector("#wiz-step-goals h1")?.focus();
+    } else {
+      showStep(3);
+    }
+  });
+  document.getElementById("wiz-back-goals")?.addEventListener("click", () => {
+    document.getElementById("wiz-step-goals")?.classList.add("hidden");
+    showStep(2);
+  });
+  document.getElementById("wiz-submit-goals")?.addEventListener("click", () => {
+    const errEl = document.getElementById("wiz-goals-error");
+    if (errEl) errEl.textContent = "";
+    const rows = Array.from(document.querySelectorAll(".wiz-goal-row"));
+    for (const r of rows) {
+      const nm = (r.querySelector(".wg-name")?.value || "").trim();
+      const amt = Number(r.querySelector(".wg-amt")?.value || 0);
+      if (!nm) { if (errEl) errEl.textContent = "Enter a name for every goal."; return; }
+      if (amt < 5000) { if (errEl) errEl.textContent = "Each goal cost must be at least ₹5,000."; return; }
+    }
+    document.getElementById("wiz-step-goals")?.classList.add("hidden");
+    runPlan();
+  });
+  document.getElementById("wiz-back-3")?.addEventListener("click", () => showStep(2));
+  document.getElementById("btn-wiz-restart")?.addEventListener("click", () => {
+    document.getElementById("restart-confirm-bar")?.classList.remove("hidden");
+  });
+  document.getElementById("btn-wiz-restart-no")?.addEventListener("click", () => {
+    document.getElementById("restart-confirm-bar")?.classList.add("hidden");
+  });
+  document.getElementById("btn-wiz-restart-yes")?.addEventListener("click", () => {
+    document.getElementById("restart-confirm-bar")?.classList.add("hidden");
+    showStep(1);
+  });
+
+  function renderResults(raw) {
+    const data = (raw && raw.strategy) ? raw.strategy : (raw || {});
+    const skel = document.getElementById("wiz-skeleton");
+    const body = document.getElementById("wiz-results-body");
+    const errCard = document.getElementById("res-error-card");
+    if (skel) skel.classList.add("hidden");
+    if (body) body.classList.remove("hidden");
+    if (errCard) errCard.classList.add("hidden");
+
+    const s = data.summary || {};
+    const heroNum = document.getElementById("res-hero-number");
+    const heroCap = document.getElementById("res-hero-caption");
+    const assump = document.getElementById("res-assumptions-text");
+    if (state.goal === "income") {
+      if (heroNum) heroNum.textContent = `₹${Math.round(s.monthly_net_income_inr || 0).toLocaleString("en-IN")} / mo after tax`;
+      if (heroCap) {
+        let cap = `Projected maturity ${compactINR(s.total_projected_maturity_inr)} at ${s.weighted_avg_rate_pct || 0}% avg`;
+        const wantInc = Number(document.getElementById("wiz-target-income")?.value || 0);
+        const gotInc = Math.round(s.monthly_net_income_inr || 0);
+        if (wantInc > 0 && gotInc > 0 && gotInc < wantInc * 0.995) {
+          const needed = Math.ceil((state.amount * wantInc) / gotInc / 10000) * 10000;
+          cap += `. Your target is ₹${Math.round(wantInc).toLocaleString("en-IN")}/mo, so this falls short by ₹${(wantInc - gotInc).toLocaleString("en-IN")}. Reaching it at these rates needs about ${compactINR(needed)}.`;
+        } else if (wantInc > 0 && gotInc >= wantInc * 0.995) {
+          cap += `. This meets your ₹${Math.round(wantInc).toLocaleString("en-IN")}/mo target.`;
+        }
+        heroCap.textContent = cap;
+      }
+      const recEl = document.getElementById("res-reconcile-line");
+      if (recEl && s.monthly_gross_income_inr) {
+        const gross = Math.round(s.monthly_gross_income_inr);
+        const net = Math.round(s.monthly_net_income_inr || 0);
+        const taxAmt = Math.max(0, gross - net);
+        recEl.textContent = `Gross ₹${gross.toLocaleString("en-IN")} − tax ₹${taxAmt.toLocaleString("en-IN")} = ₹${net.toLocaleString("en-IN")}/mo`;
+      }
+    } else if (state.goal === "growth") {
+      if (heroNum) heroNum.textContent = `${compactINR(s.total_projected_maturity_inr)} at maturity`;
+      if (heroCap) heroCap.textContent = `${s.weighted_avg_rate_pct || 0}% weighted rate over ${state.months} months`;
+    } else if (state.goal === "goals") {
+      if (heroNum) heroNum.textContent = `${compactINR(s.projected_5yr_surplus_corpus_inr || s.total_allocated_monthly_inr)} 5-yr surplus`;
+      if (heroCap) heroCap.textContent = `${state.stepUp}% yearly step-up · over 5 years`;
+    }
+    if (assump) {
+      const rbiMap = { NEUTRAL: "neutral", RATE_CUT_EXPECTED: "rate cut", RATE_HIKE_EXPECTED: "rate hike" };
+      const rbiLabel = rbiMap[state.policy] || "neutral";
+      const goalLbl = state.goal === "income" ? "Monthly income" : state.goal === "growth" ? "Grow money" : "Save for goals";
+      const bankLbl = state.banks.length ? state.banks.map((b) => b.toUpperCase()).join(", ") : "Best rates (auto)";
+      assump.innerHTML = `<div class="input-row" aria-label="Your inputs"><button type="button" class="chip" data-jump="1">${goalLbl}</button><button type="button" class="chip" data-jump="2">${compactINR(state.amount)}</button><button type="button" class="chip" data-jump="3">${state.months}m</button><button type="button" class="chip" data-jump="2">${state.senior ? "60+" : "Under 60"}</button><button type="button" class="chip" id="btn-assump-banks">${bankLbl}</button></div><div class="muted">${state.tax}% tax · RBI outlook: ${rbiLabel}</div>`;
+      assump.querySelectorAll("[data-jump]").forEach((b) => b.addEventListener("click", () => showStep(Number(b.dataset.jump))));
+      document.getElementById("btn-assump-banks")?.addEventListener("click", () => document.getElementById("btn-wiz-tune")?.click());
+    }
+
+    const isGoals = state.goal === "goals";
+    document.getElementById("res-visuals-lump")?.classList.toggle("hidden", isGoals);
+    document.getElementById("res-visuals-goals")?.classList.toggle("hidden", !isGoals);
+
+    const rawGoalsList = Array.isArray(data.goal_allocations)
+      ? [...data.goal_allocations, ...(data.surplus_allocation ? [data.surplus_allocation] : [])]
+      : [];
+    const inst = (data.instruments || rawGoalsList).filter((x) => Number(x.principal_inr || x.amount_inr || x.monthly_rd_required_inr || x.monthly_rd_inr || 0) > 0);
+    const planDeposits = inst.map((x, i) => ({
+      letter: String.fromCharCode(65 + i),
+      bank: x.bank_name || "Bank",
+      tier: x.tier || "PSU",
+      amount: Number(x.principal_inr || x.amount_inr || x.monthly_rd_required_inr || x.monthly_rd_inr || 0),
+      tenure: Number(x.tenure_months || x.cadence_months || state.months),
+      rate: Number(x.rate_pct ?? x.rd_rate_pct ?? x.interest_rate_pct ?? 0),
+      payout: x.payout_mode ? (/^Monthly/i.test(String(x.payout_mode)) ? "Monthly" : "Cumulative") : state.goal === "income" ? "Monthly" : state.goal === "goals" ? "Monthly RD" : "Cumulative",
+      goalName: x.goal_name || x.name || "",
+    }));
+
+    const whereSub = document.getElementById("res-where-sub");
+    const whenSub = document.getElementById("res-when-sub");
+    if (whereSub) whereSub.textContent = `${compactINR(state.amount)} is spread across ${planDeposits.length} bank${planDeposits.length === 1 ? "" : "s"} within the ₹5L insured limit.`;
+    const payKinds = new Set(planDeposits.map((d) => d.payout));
+    if (whenSub) whenSub.textContent = state.goal === "income"
+      ? (payKinds.has("Monthly") && payKinds.has("Cumulative")
+        ? "Monthly-payout deposits pay interest every month and return your principal on these dates. Cumulative ones pay everything on their date."
+        : payKinds.has("Cumulative") ? "Each deposit pays interest and principal together on these dates." : "Each deposit pays monthly and returns your principal on these dates.")
+      : "Each deposit compounds quarterly and matures on these dates.";
+
+    const donut = document.getElementById("res-donut-chart");
+    if (donut && !isGoals) {
+      const total = planDeposits.reduce((a, b) => a + b.amount, 0) || 1;
+      const colors = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)"];
+      let offset = 0;
+      const top4 = planDeposits;
+      const segs = top4.map((d, i) => {
+        const pct = (d.amount / total) * 100;
+        const el = `<circle data-dep="${d.letter}" r="15.9" cx="21" cy="21" fill="transparent" stroke="${colors[i % 4]}" stroke-width="6" stroke-dasharray="${pct} ${100 - pct}" stroke-dashoffset="${-offset}"></circle>`;
+        offset += pct;
+        return el;
+      }).join("");
+      const legend = top4.map((d, i) => {
+        const pct = Math.round((d.amount / total) * 100);
+        const isSfb = d.tier === "SFB";
+        return `<div class="legend-row" data-dep="${d.letter}" tabindex="0"><span><i class="legend-dot legend-dot-${i % 4}"></i> <strong>${d.letter}</strong> · ${esc(d.bank)} (${pct}%)</span><span class="tabular-nums">${compactINR(d.amount)} · ${isSfb ? "⚠ Small finance bank" : "🛡 DICGC"}</span></div>`;
+      }).join("");
+      const allSfb = planDeposits.length > 0 && planDeposits.every((d) => d.tier === "SFB");
+      const anySfb = planDeposits.some((d) => d.tier === "SFB");
+      const sfbNote = anySfb
+        ? `<p class="muted">${allSfb ? "All the banks here are small finance banks. " : ""}Small finance banks are RBI-regulated and insured by DICGC up to ₹5L per bank, like larger banks. They offer higher rates because they compete for deposits, and they carry more risk than big banks. Each amount here stays within the insured limit.</p>`
+        : "";
+      donut.innerHTML = `<div class="donut-layout"><svg viewBox="0 0 42 42" width="120" height="120" role="img" aria-label="Where your money goes">${segs}</svg><div class="donut-legend">${legend}</div></div>${sfbNote}`;
+    }
+
+    const ladder = document.getElementById("res-ladder-chart");
+    if (ladder && !isGoals) {
+      const maxM = Math.max(state.months || 36, ...planDeposits.map((d) => d.tenure), 1);
+      ladder.innerHTML = planDeposits.map((d, i) => {
+        const w = Math.max(15, Math.round((d.tenure / maxM) * 100));
+        return `<div class="ladder-row" data-dep="${d.letter}" tabindex="0"><div class="ladder-meta"><span><i class="legend-dot legend-dot-${i % 4}"></i> <strong>${d.letter}</strong> · ${esc(d.bank)}</span><strong class="tabular-nums">${compactINR(d.amount)} · ${d.tenure}m</strong></div><svg width="100%" height="10" role="img" aria-label="${esc(d.bank)} ${d.tenure} months"><rect x="0" y="0" width="100%" height="10" rx="5" fill="var(--surface-2)"/><rect x="0" y="0" width="${w}%" height="10" rx="5" fill="var(--primary)"/></svg></div>`;
+      }).join("");
+    }
+
+    const checklist = document.getElementById("res-checklist");
+    if (checklist) {
+      checklist.innerHTML = planDeposits.map((d, i) => {
+        return `<details class="card" data-dep="${d.letter}"><summary><strong>${d.goalName ? `${d.letter} · Open RD for ${esc(d.goalName)} · ${esc(d.bank)}` : `${d.letter} · Open FD · ${esc(d.bank)}`}</strong><div class="muted tabular-nums">${compactINR(d.amount)} | ${d.tenure} mo | ${d.rate.toFixed(2)}%</div></summary><p class="muted">Payout: ${d.payout} · Tier: ${esc(d.tier)}</p>${d.amount < 25000 && !d.goalName ? `<p class="muted">Small amount: check the bank's minimum deposit before opening. You can add it to the largest deposit instead; the plan stays within the insured limit as long as that deposit stays under ₹5L.</p>` : ""}<button type="button" class="btn btn-secondary btn-sm btn-copy-dep" data-copy="${esc(d.bank)} | ${compactINR(d.amount)} | ${d.tenure}m | ${d.rate.toFixed(2)}%">Copy details</button></details>`;
+      }).join("");
+      checklist.querySelectorAll(".btn-copy-dep").forEach((b) => {
+        b.addEventListener("click", async () => {
+          try { await navigator.clipboard.writeText(b.dataset.copy || ""); showToast("Deposit details copied"); } catch {}
+        });
+      });
+    }
+
+    document.querySelectorAll("[data-dep]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const letter = el.getAttribute("data-dep");
+        document.querySelectorAll("[data-dep]").forEach((n) => n.classList.toggle("dep-active", n.getAttribute("data-dep") === letter));
+      });
+    });
+
+    const stepChart = document.getElementById("res-stepup-chart");
+    if (stepChart && isGoals) {
+      const y1 = Math.round(state.amount);
+      const bars = [0, 1, 2, 3].map((i) => Math.round(y1 * Math.pow(1 + state.stepUp / 100, i)));
+      const maxB = Math.max(...bars, 1);
+      const rects = bars.map((v, i) => {
+        const h = Math.max(16, Math.round((v / maxB) * 56));
+        const x = 14 + i * 56;
+        const y = 70 - h;
+        return `<rect x="${x}" y="${y}" width="36" height="${h}" fill="var(--chart-${(i % 4) + 1})" rx="4"/><text x="${x + 18}" y="${y - 4}" text-anchor="middle" font-size="9" fill="currentColor">${compactINR(v)}</text><text x="${x + 18}" y="84" text-anchor="middle" font-size="10" fill="currentColor">Y${i + 1}</text>`;
+      }).join("");
+      stepChart.innerHTML = `<svg viewBox="0 0 240 92" width="100%" height="96" role="img" aria-label="Monthly deposit vs goal cost across Years 1 to 4">${rects}<polyline points="32,48 88,42 144,36 200,28" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="4 2"/></svg><div class="muted">Bars: Monthly deposit · Dashed line: Inflation-adjusted goal cost</div>`;
+    }
+
+    const mathPanel = document.getElementById("res-math-panel");
+    if (mathPanel) {
+      const rateStr = s.weighted_avg_rate_pct ? `${s.weighted_avg_rate_pct}% avg rate` : "Engine-optimized RD rates";
+      const taxStr = `${state.tax}% tax slab (${state.senior ? "Senior 60+: ₹1L TDS threshold" : "Under 60: ₹50k TDS threshold"})`;
+      const matStr = s.total_projected_maturity_inr ? `Projected maturity: ${compactINR(s.total_projected_maturity_inr)}` : `5-yr surplus: ${compactINR(s.projected_5yr_surplus_corpus_inr || 0)}`;
+      mathPanel.innerHTML = `<div class="checklist-grid"><div><strong>Compounding:</strong> Quarterly (Indian Bank Standard)</div><div><strong>Rate:</strong> ${rateStr}</div><div><strong>Tax &amp; TDS:</strong> ${taxStr}</div><div><strong>Outcome:</strong> ${matStr}</div></div>`;
+    }
+  }
+
+  async function runPlan() {
+    showStep(4);
+    const skel = document.getElementById("wiz-skeleton");
+    const body = document.getElementById("wiz-results-body");
+    const errCard = document.getElementById("res-error-card");
+    if (skel) skel.classList.remove("hidden");
+    if (body) body.classList.add("hidden");
+    try {
+      const goalRows = Array.from(document.querySelectorAll(".wiz-goal-row")).map((r) => ({
+        name: (r.querySelector(".wg-name")?.value || "Goal").trim() || "Goal",
+        target_amount_inr: Math.max(5000, Number(r.querySelector(".wg-amt")?.value || 100000)),
+        cadence_years: Math.max(1, Number(r.querySelector(".wg-yrs")?.value || 1)),
+        inflation_pct: 7.0,
+      }));
+      const targetInc = Number(document.getElementById("wiz-target-income")?.value || 5500);
+      const endpoint = state.goal === "goals" ? "/api/plan/monthly-goals" : "/api/plan/lump-sum";
+      const payload = state.goal === "goals"
+        ? {
+            monthly_savings_inr: state.amount,
+            annual_step_up_pct: state.stepUp,
+            tax_slab_pct: state.tax,
+            senior_citizen: state.senior,
+            policy_outlook: state.policy,
+            selected_banks: state.banks,
+            goals: goalRows.length ? goalRows : [{ name: "Target Goal", target_amount_inr: state.amount * 12, cadence_years: Math.max(1, Math.round(state.months / 12)), inflation_pct: 7.0 }],
+          }
+        : {
+            corpus_inr: state.amount,
+            expected_monthly_income_inr: state.goal === "income" ? targetInc : 0,
+            horizon_months: state.months,
+            tax_slab_pct: state.tax,
+            senior_citizen: state.senior,
+            policy_outlook: state.policy,
+            selected_banks: state.banks,
+          };
+      const data = await apiFetch(endpoint, { method: "POST", body: JSON.stringify(payload) });
+      renderResults(data);
+      trackFunnel("wizard_completed", 4);
+      trackFunnel("result_viewed", 4);
+    } catch (err) {
+      if (skel) skel.classList.add("hidden");
+      if (body) body.classList.remove("hidden");
+      if (errCard) errCard.classList.remove("hidden");
+      const msg = document.getElementById("res-error-msg");
+      if (msg) msg.textContent = err.message || "No eligible banks or invalid inputs.";
+    }
+  }
+
+  document.getElementById("wiz-submit")?.addEventListener("click", runPlan);
+  document.getElementById("btn-reset-filters")?.addEventListener("click", () => {
+    state.banks = [];
+    runPlan();
+  });
+
+  // Save Plan
+  document.getElementById("btn-wiz-save")?.addEventListener("click", () => {
+    trackFunnel("plan_saved", 4);
+    showToast("Saved on this device only — create an account to sync across devices");
+  });
+
+  // Sheets (NL, Tune, Info)
+  function bindSheet(openId, sheetId, backdropId, closeId) {
+    const sheet = document.getElementById(sheetId);
+    const backdrop = document.getElementById(backdropId);
+    const openBtn = document.getElementById(openId);
+    const closeBtn = document.getElementById(closeId);
+    const close = () => {
+      sheet?.classList.add("hidden");
+      backdrop?.classList.add("hidden");
+      openBtn?.focus();
+    };
+    openBtn?.addEventListener("click", () => {
+      sheet?.classList.remove("hidden");
+      backdrop?.classList.remove("hidden");
+      closeBtn?.focus();
+    });
+    closeBtn?.addEventListener("click", close);
+    backdrop?.addEventListener("click", close);
+    return close;
+  }
+
+  document.querySelectorAll(".btn-wiz-fb").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await apiFetch("/api/feedback", { method: "POST", body: JSON.stringify({ helpful: btn.dataset.helpful === "true", comment: "" }) });
+        showToast("Thanks for your feedback");
+      } catch {}
+    });
+  });
+
+  const closeHistory = bindSheet("btn-open-history", "history-sheet", "history-sheet-backdrop", "btn-close-history-sheet");
+  document.getElementById("btn-open-history")?.addEventListener("click", async () => {
+    const body = document.getElementById("history-sheet-body");
+    if (body) body.textContent = "Loading...";
+    try {
+      const sess = await apiFetch("/api/session");
+      const hist = (sess.history || []).slice(0, 3);
+      if (body) {
+        body.innerHTML = hist.length
+          ? hist.map((h) => `<div class="card"><strong>${esc(h.mode || "Plan")}</strong> · <span class="muted">${esc(String(h.created_at || "").slice(0, 10))}</span></div>`).join("")
+          : `<p class="muted">No saved plans yet.</p>`;
+      }
+    } catch {
+      if (body) body.textContent = "Unable to load history.";
+    }
+  });
+  document.getElementById("btn-history-reset")?.addEventListener("click", async () => {
+    await apiFetch("/api/session/reset", { method: "POST", body: "{}" });
+    closeHistory();
+    showToast("Session data cleared");
+  });
+  const closeNl = bindSheet("btn-open-nl-sheet", "nl-sheet", "nl-sheet-backdrop", "btn-close-nl-sheet");
+  const closeTune = bindSheet("btn-wiz-tune", "tune-sheet", "tune-sheet-backdrop", "btn-close-tune-sheet");
+  document.getElementById("btn-tune-inline")?.addEventListener("click", () => document.getElementById("btn-wiz-tune")?.click());
+  document.getElementById("btn-goals-banks")?.addEventListener("click", () => {
+    document.getElementById("tune-sheet")?.classList.remove("hidden");
+    document.getElementById("tune-sheet-backdrop")?.classList.remove("hidden");
+    document.getElementById("bank-search-input")?.focus();
+  });
+
+  function updateBankPickerUI() {
+    const checked = Array.from(document.querySelectorAll('input[name="tune_banks"]:checked'));
+    state.banks = checked.map((c) => c.value);
+    const step3Btn = document.getElementById("btn-step3-banks");
+    if (step3Btn) {
+      if (!state.banks.length) step3Btn.textContent = "Banks: Best rates for you (auto) ›";
+      else {
+        const names = state.banks.slice(0, 2).map((b) => b.toUpperCase());
+        step3Btn.textContent = `Banks: ${names.join(", ")}${state.banks.length > 2 ? ` +${state.banks.length - 2}` : ""} ›`;
+      }
+    }
+    const warn = document.getElementById("bank-dicgc-warn");
+    if (warn) {
+      const needed = Math.ceil(state.amount / 500000);
+      if (state.banks.length > 0 && state.banks.length < needed && state.goal !== "goals") {
+        warn.textContent = `Needs at least ${needed} banks for ${compactINR(state.amount)} within ₹5L DICGC cap.`;
+        warn.classList.remove("hidden");
+      } else {
+        warn.classList.add("hidden");
+      }
+    }
+  }
+
+  document.getElementById("bank-search-input")?.addEventListener("input", (e) => {
+    const q = (e.target.value || "").trim().toLowerCase();
+    const aliases = { hd: "hdfc", "state bank": "sbi", bob: "baroda", sfb: "small finance" };
+    const needle = aliases[q] || q;
+    let shown = 0;
+    document.querySelectorAll('input[name="tune_banks"]').forEach((cb) => {
+      const lbl = cb.closest("label");
+      const txt = (lbl?.textContent || cb.value).toLowerCase();
+      const match = !needle || txt.includes(needle) || cb.value.includes(needle);
+      if (lbl) lbl.classList.toggle("hidden", !match);
+      if (match) shown++;
+    });
+    const live = document.getElementById("bank-search-live");
+    if (live) live.textContent = `${shown} banks shown`;
+  });
+
+  document.getElementById("btn-reset-tune")?.addEventListener("click", () => {
+    document.querySelectorAll('input[name="tune_banks"]').forEach((cb) => { cb.checked = false; });
+    updateBankPickerUI();
+  });
+
+  document.querySelectorAll('input[name="tune_banks"]').forEach((cb) => {
+    cb.addEventListener("change", updateBankPickerUI);
+  });
+
+  document.getElementById("wiz-nl-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const txt = (document.getElementById("wiz-nl-input")?.value || "").trim();
+    const errEl = document.getElementById("wiz-nl-error");
+    if (errEl) errEl.textContent = "";
+    try {
+      const res = await apiFetch("/api/plan/natural", { method: "POST", body: JSON.stringify({ prompt: txt }) });
+      closeNl();
+      showStep(4);
+      renderResults(res);
+    } catch (err) {
+      if (errEl) errEl.textContent = err.message || "Could not parse goal. Try including an amount and duration.";
+    }
+  });
+
+  document.getElementById("btn-apply-tune")?.addEventListener("click", () => {
+    state.tax = Number(document.getElementById("tune-tax")?.value || 20);
+    state.policy = document.getElementById("tune-policy")?.value || "NEUTRAL";
+    updateBankPickerUI();
+    closeTune();
+    if (state.step === 4) runPlan();
+  });
+
+  const infoCopy = {
+    dicgc: ["₹5 Lakh DICGC Cap", "RBI's DICGC insures up to ₹5,00,000 (principal + interest) per bank per depositor."],
+    tds: ["Section 194A (now 393(1)) TDS", "Banks deduct 10% TDS if annual FD interest exceeds ₹50,000 (₹1,00,000 for Seniors 60+). Submit Form 15G/15H if eligible."],
+    compounding: ["Quarterly Compounding", "Indian bank FDs compound interest every quarter, increasing your effective annual yield."],
+    disclaimer: ["Educational Estimate", "VaultStep provides deterministic math and educational scenarios only, not SEBI-registered investment advice."],
+  };
+  document.querySelectorAll(".info-trigger").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const [t, b] = infoCopy[btn.dataset.info] || ["Info", ""];
+      const titleEl = document.getElementById("info-sheet-title");
+      const bodyEl = document.getElementById("info-sheet-body");
+      if (titleEl) titleEl.textContent = t;
+      if (bodyEl) bodyEl.textContent = b;
+      document.getElementById("info-sheet")?.classList.remove("hidden");
+      document.getElementById("info-sheet-backdrop")?.classList.remove("hidden");
+    });
+  });
+  document.getElementById("btn-close-info-sheet")?.addEventListener("click", () => {
+    document.getElementById("info-sheet")?.classList.add("hidden");
+    document.getElementById("info-sheet-backdrop")?.classList.add("hidden");
+  });
+  document.getElementById("info-sheet-backdrop")?.addEventListener("click", () => {
+    document.getElementById("info-sheet")?.classList.add("hidden");
+    document.getElementById("info-sheet-backdrop")?.classList.add("hidden");
+  });
+
+  // Restore from URL query string
+  const params = new URLSearchParams(window.location.search);
+  if (params.has("step")) {
+    const g = params.get("goal");
+    if (g && ["income", "growth", "goals"].includes(g)) state.goal = g;
+    const a = Number(params.get("amt"));
+    if (a >= 5000 && a <= 100000000) state.amount = a;
+    const d = Number(params.get("dur"));
+    if (d >= 6 && d <= 120) state.months = d;
+    state.senior = params.get("sr") === "1";
+    const st = Number(params.get("step"));
+    if (st === 4) runPlan();
+    else showStep(st, false);
+  } else {
+    showStep(1, false);
+  }
+  window.addEventListener("popstate", (e) => {
+    if (e.state && e.state.step) showStep(e.state.step, false);
+  });
+})();
+
   if (!lumpForm || !goalsForm) return;
 
   const loadingPill = document.getElementById("loading-pill");
@@ -2100,7 +3034,7 @@
           }
         }
         if (!payload) return;
-        await withButtonBusy(btn, "Saving...", async () => {
+        await withButtonBusy(btn, t("busy_saving"), async () => {
           await apiFetch("/api/portfolio", { method: "POST", body: JSON.stringify(payload) });
           btn.textContent = "Tracked in My Deposits ✓";
           btn.disabled = true;

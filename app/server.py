@@ -369,7 +369,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         if status >= 400:
             _LOG.warning("HTTP %s %s -> %d (%.2fms)", method, path, status, dur_ms, extra={**extra, "event": "http.warn"})
         elif method == "POST" or path.startswith("/api/") or path in {
-            "/", "/portfolio", "/rates", "/account", "/privacy", "/terms", "/thank-you"
+            "/", "/portfolio", "/equity", "/rates", "/account", "/privacy", "/terms", "/thank-you"
         }:
             _LOG.info("HTTP %s %s -> %d (%.2fms)", method, path, status, dur_ms, extra={**extra, "event": "http.access"})
         else:
@@ -399,6 +399,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
                 "  <url><loc>/</loc><priority>1.0</priority></url>\n"
                 "  <url><loc>/portfolio</loc><priority>0.9</priority></url>\n"
+                "  <url><loc>/equity</loc><priority>0.7</priority></url>\n"
                 "  <url><loc>/rates</loc><priority>0.9</priority></url>\n"
                 "  <url><loc>/account</loc><priority>0.7</priority></url>\n"
                 "  <url><loc>/privacy</loc><priority>0.5</priority></url>\n"
@@ -484,6 +485,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
                 "  <url><loc>/</loc><priority>1.0</priority></url>\n"
                 "  <url><loc>/portfolio</loc><priority>0.9</priority></url>\n"
+                "  <url><loc>/equity</loc><priority>0.7</priority></url>\n"
                 "  <url><loc>/rates</loc><priority>0.9</priority></url>\n"
                 "  <url><loc>/account</loc><priority>0.7</priority></url>\n"
                 "  <url><loc>/privacy</loc><priority>0.5</priority></url>\n"
@@ -507,8 +509,16 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         if path == "/":
             self._send_html(200, render_home_page(csrf), sid, is_new)
             return
+        if path == "/plan":
+            from app.pages import render_plan_wizard_page
+            self._send_html(200, render_plan_wizard_page(csrf), sid, is_new)
+            return
         if path == "/portfolio":
             self._send_html(200, render_portfolio_page(csrf), sid, is_new)
+            return
+        if path == "/equity":
+            from app.pages import render_equity_page
+            self._send_html(200, render_equity_page(csrf), sid, is_new)
             return
         if path == "/rates":
             self._send_html(200, render_rates_page(csrf), sid, is_new)
@@ -704,6 +714,16 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             data = self._read_json_body(max_bytes=max_body) if path != "/api/session/reset" else {}
         except ValidationError as exc:
             self._send_json(400, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
+            return
+
+        if path == "/api/plan/feasibility":
+            try:
+                clean = validate_lump_sum_payload(data)
+            except ValidationError as exc:
+                self._send_json(422, {"error": str(exc), "field_errors": exc.field_errors}, sid, is_new)
+                return
+            strategy = plan_lump_sum_strategy(clean, {})
+            self._send_json(200, {"feasibility": strategy["feasibility"]}, sid, is_new)
             return
 
         if path == "/api/plan/lump-sum":

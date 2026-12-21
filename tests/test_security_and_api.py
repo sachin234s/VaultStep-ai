@@ -106,7 +106,7 @@ class TestSecurityAndAPI(unittest.TestCase):
         return status, json.loads(body.decode("utf-8"))
 
     def test_20_point_launch_routes_and_security_headers(self) -> None:
-        pages = ["/", "/portfolio", "/rates", "/account", "/privacy", "/terms", "/thank-you"]
+        pages = ["/", "/portfolio", "/equity", "/rates", "/account", "/privacy", "/terms", "/thank-you"]
         titles = set()
         for p in pages:
             status, headers, body = self._get(p)
