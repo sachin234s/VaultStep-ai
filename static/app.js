@@ -403,7 +403,7 @@
     [/^Equity Quant & Tax Agent:/, "sv_tr_eq", []],
     [/^Equity Holdings \((\d+) stocks\): Value (\S+) \(Unrealized P&L (\S+) \/ ([+\-\d.]+)%\), ([\d.]+)% of combined/, "sv_eqh", ["n", "v", "g", "p", "w"]],
     [/^FD\/RD Portfolio: (\d+) tracked deposit\(s\), projected maturity (\S+)\./, "sv_fdp", ["n", "a"]],
-    [/^(.+): combined maturity exposure \((.+?)\) exceeds/, "sv_dicgc", ["who", "a"]],
+    [/^(.+?) at (.+?): combined maturity exposure \((.+?)\) exceeds/, "sv_dicgc", ["h", "b", "a"]],
   ];
   const SV_SECTORS = { "Banking": "bank", "IT Services": "it", "Energy & Telecom": "enrg_tel", "Energy": "enrg", "Power": "pwr", "Telecom": "tel", "Auto": "auto", "Pharma": "pharma", "FMCG": "fmcg", "Diversified": "div" };
   const svText = (msg) => {
@@ -413,17 +413,20 @@
       if (m) {
         const vars = {};
         names.forEach((n, i) => { vars[n] = m[i + 1]; });
+        if (vars.h) vars.h = svHolder(vars.h);
         if (key === "sv_why_draw") vars.p = String(vars.p).replace("-", "");
         return tpl(key, vars);
       }
     }
     return m0;
   };
+  const SV_HOLD = { self: "hold_self", spouse: "hold_spouse", parent: "hold_parent", child: "hold_child" };
+  const svHolder = (n) => (SV_HOLD[String(n).trim().toLowerCase()] ? t(SV_HOLD[String(n).trim().toLowerCase()]) : n);
   const svSector = (name) => (SV_SECTORS[name] ? t("sv_sec_" + SV_SECTORS[name]) : name);
   const svMaturity = (a) => {
     const amt = (/\((₹[^)]*)\)/.exec(a.message || "") || [])[1] || "";
-    const who = `${a.holder_name} • ${a.bank_name} ${a.deposit_type}${amt ? " (" + amt + ")" : ""}`;
-    const key = a.stage === "MATURED" ? "sv_al_matured" : a.stage === "URGENT_5_DAY" ? "sv_al_urgent" : "sv_al_notice";
+    const who = `${svHolder(a.holder_name)} • ${a.bank_name} ${a.deposit_type}${amt ? " (" + amt + ")" : ""}`;
+    const key = a.stage === "MATURED" ? "sv_al_matured" : a.stage === "URGENT_5_DAY" ? (a.days_to_maturity === 1 ? "sv_al_urgent_one" : "sv_al_urgent") : "sv_al_notice";
     return tpl(key, { who, n: Math.max(0, a.days_to_maturity) });
   };
   const dateLocale = () => ({ hi: "hi-IN", kn: "kn-IN" }[i18n.getLang()] || "en-IN");
@@ -526,67 +529,116 @@
   // ======================== RATES PAGE LOGIC ========================
   const ratesTable = document.getElementById("rates-table");
   if (ratesTable) {
-    const tierFilter = document.getElementById("tier-filter");
+    const TENURES = [6, 12, 24, 36, 60];
+    const state = { kind: "fd", who: "reg", tier: "", shift: null };
+    let allRates = [];
+    const tbody = ratesTable.querySelector("tbody");
     const simForm = document.getElementById("simulate-rate-form");
     const simStatus = document.getElementById("sim-status");
-    const ratesPager = document.getElementById("rates-pager");
-    let currRatesPage = 1;
-    let lastRatesData = null;
-    let ratesAbortCtrl = null;
-    let ratesReqSeq = 0;
+    const prevBar = document.getElementById("rt-preview-badge");
+    const prevText = document.getElementById("rt-preview-text");
+    const fieldFor = () => (state.kind === "fd" ? (state.who === "sen" ? "senior_fd_rate" : "fd_rate") : state.who === "sen" ? "senior_rd_rate" : "rd_rate");
+    const bankLabel = (n) => {
+      const abbr = String(n).match(/\(([^)]+)\)/);
+      if (abbr) return abbr[1];
+      return String(n).replace(/ Small Finance Bank$/i, " SFB").replace(/ Mahindra Bank$/i, "").replace(/ Bank$/i, "");
+    };
+    const clampRate = (v) => Math.round(Math.max(state.who === "sen" ? 3.5 : 3.0, Math.min(state.who === "sen" ? 11.5 : 11.0, v)) * 100) / 100;
 
-    async function loadRates(tier = "", page = 1) {
-      currRatesPage = page;
-      if (ratesAbortCtrl) ratesAbortCtrl.abort();
-      ratesAbortCtrl = new AbortController();
-      const mySeq = ++ratesReqSeq;
-      const tbody = ratesTable.querySelector("tbody");
-      if (tbody && tbody.children.length > 0) {
-        tbody.innerHTML = '<tr><td colspan="7" class="muted"><span class="loading-inline"><span class="spinner" aria-hidden="true"></span> Updating bank rates...</span></td></tr>';
+    function buildBanks() {
+      const banks = new Map();
+      allRates.forEach((r) => {
+        if (!banks.has(r.bank_id)) banks.set(r.bank_id, { id: r.bank_id, name: r.bank_name, tier: r.tier, cells: {}, special: [] });
+        const b = banks.get(r.bank_id);
+        if (r.is_special_tenure) b.special.push(r);
+        else b.cells[r.tenure_months] = r;
+      });
+      return [...banks.values()];
+    }
+
+    function renderRates() {
+      const field = fieldFor();
+      let banks = buildBanks().filter((b) => !state.tier || b.tier === state.tier);
+      if (!banks.length) {
+        tbody.innerHTML = `<tr><td colspan="6" class="muted">${esc(t("rx_none"))}</td></tr>`;
+        return;
       }
-      const params = new URLSearchParams({ page: String(page), page_size: "12" });
-      if (tier) params.set("tier", tier);
-      let data;
-      try {
-        data = await apiFetch(`/api/rates?${params.toString()}`, { method: "GET", signal: ratesAbortCtrl.signal });
-      } catch (err) {
-        if (err && err.name === "AbortError") return;
-        throw err;
-      }
-      if (mySeq !== ratesReqSeq) return;
-      lastRatesData = data;
-      tbody.innerHTML = data.rates
-        .map(
-          (r) => `<tr>
-            <td><strong>${esc(r.bank_name)}</strong></td>
-            <td>${esc(r.tier)}</td>
-            <td>${esc(r.tenure_label)}${r.is_special_tenure ? ' <span class="pill">Special</span>' : ""}</td>
-            <td>${Number(r.fd_rate).toFixed(2)}%</td>
-            <td>${Number(r.senior_fd_rate).toFixed(2)}%</td>
-            <td>${Number(r.rd_rate).toFixed(2)}%</td>
-            <td>${Number(r.senior_rd_rate).toFixed(2)}%</td>
-          </tr>`
-        )
+      const val = (b, m) => {
+        const row = b.cells[m];
+        if (!row) return null;
+        const base = Number(row[field]);
+        return state.shift && state.shift.bank === b.id ? clampRate(base + state.shift.bps / 100) : base;
+      };
+      banks.sort((x, y) => (val(y, 12) || 0) - (val(x, 12) || 0) || x.name.localeCompare(y.name));
+      const best = {};
+      TENURES.forEach((m) => { best[m] = Math.max(...banks.map((b) => val(b, m) || 0)); });
+      tbody.innerHTML = banks
+        .map((b) => {
+          const shifted = state.shift && state.shift.bank === b.id;
+          const tds = TENURES.map((m) => {
+            const v = val(b, m);
+            if (v === null) return '<td class="muted">&mdash;</td>';
+            const isBest = v === best[m];
+            return `<td class="tabular-nums${isBest ? " best" : ""}${shifted ? " shifted" : ""}">${v.toFixed(2)}%${isBest ? `<span class="sr-only"> ${esc(t("rx_best"))}</span>` : ""}</td>`;
+          }).join("");
+          return `<tr class="${shifted ? "is-preview" : ""}"><th scope="row"><span class="rt-bank">${esc(bankLabel(b.name))}</span><small class="muted">${esc(t("rx_tier_" + ({ PSU: "psu", PRIVATE: "pvt", SFB: "sfb" }[b.tier] || "pvt")))}</small></th>${tds}</tr>`;
+        })
         .join("");
-      renderPager(ratesPager, data.pagination, (p) => loadRates(tierFilter ? tierFilter.value : "", p));
+
+      const specials = banks.flatMap((b) => b.special.map((r) => ({ b, r }))).sort((x, y) => Number(y.r[field]) - Number(x.r[field]));
+      const sp = document.getElementById("rt-special");
+      const spl = document.getElementById("rt-special-list");
+      if (specials.length) {
+        sp.classList.remove("hidden");
+        spl.innerHTML = specials.map(({ b, r }) => `<li><strong>${esc(bankLabel(b.name))}</strong> ${esc(r.tenure_label)}: <span class="tabular-nums">${Number(r[field]).toFixed(2)}%</span></li>`).join("");
+      } else {
+        sp.classList.add("hidden");
+      }
+      const stamp = allRates.map((r) => r.updated_at).filter(Boolean).sort().pop();
+      const up = document.getElementById("rt-updated");
+      if (up && stamp) up.textContent = tpl("rx_updated", { date: new Date(stamp).toLocaleDateString(dateLocale(), { day: "numeric", month: "short", year: "numeric" }) });
     }
 
-    loadRates("", 1);
-    window.addEventListener("vs:lang-changed", () => {
-      if (lastRatesData && lastRatesData.pagination) {
-        renderPager(ratesPager, lastRatesData.pagination, (p) => loadRates(tierFilter ? tierFilter.value : "", p));
+    function renderPreviewBar() {
+      if (!state.shift) { prevBar.classList.add("hidden"); return; }
+      const sel = document.getElementById("sim-bank");
+      const name = sel ? sel.options[sel.selectedIndex].text : "";
+      prevBar.classList.remove("hidden");
+      prevText.textContent = tpl("rx_prev_on", { bank: name, bps: `${state.shift.bps > 0 ? "+" : ""}${state.shift.bps}` });
+    }
+
+    async function loadRates() {
+      tbody.innerHTML = `<tr><td colspan="6" class="muted">${esc(t("rx_loading"))}</td></tr>`;
+      try {
+        const data = await apiFetch("/api/rates?page=1&page_size=100", { method: "GET" });
+        allRates = data.rates || [];
+        renderRates();
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="6" class="muted">${esc(t("rx_err"))}</td></tr>`;
       }
+    }
+
+    document.querySelectorAll(".rt-controls .seg").forEach((seg) => {
+      seg.addEventListener("click", (e) => {
+        const btn = e.target.closest(".seg-btn");
+        if (!btn) return;
+        seg.querySelectorAll(".seg-btn").forEach((b) => { b.classList.toggle("active", b === btn); b.setAttribute("aria-pressed", b === btn ? "true" : "false"); });
+        state[seg.dataset.seg] = btn.dataset.val;
+        renderRates();
+      });
     });
-    getSessionSnapshot().then((sess) => {
-      const adminBox = document.getElementById("admin-rate-box");
-      if (adminBox && sess.current_user && isAdminRole(sess.current_user.role)) {
-        adminBox.classList.remove("hidden");
-      }
-    }).catch(() => {});
 
-    if (tierFilter) {
-      tierFilter.addEventListener("change", () => loadRates(tierFilter.value, 1));
-    }
+    document.getElementById("rt-preview-clear").addEventListener("click", () => {
+      state.shift = null;
+      simStatus.classList.add("hidden");
+      renderPreviewBar();
+      renderRates();
+    });
+
+    window.addEventListener("vs:lang-changed", () => { renderRates(); renderPreviewBar(); });
+    loadRates();
+
+    // Preview is always a dry run, for everyone (guests and admins alike).
     if (simForm) {
       simForm.addEventListener("submit", async (e) => {
         e.preventDefault();
@@ -594,17 +646,45 @@
         await withButtonBusy(submitBtn, t("busy_updating"), async () => {
           const bankId = document.getElementById("sim-bank").value;
           const deltaBps = Number(document.getElementById("sim-delta").value);
-          const sess = lastSessionSnapshot || await getSessionSnapshot().catch(() => ({}));
-          const isAdmin = sess.current_user && isAdminRole(sess.current_user.role);
-          const endpoint = isAdmin ? "/api/admin/rates/update" : "/api/rates/simulate";
-          const res = await apiFetch(endpoint, {
-            method: "POST",
-            body: JSON.stringify({ bank_id: bankId, delta_bps: deltaBps }),
-          });
-          const s = res.simulation || res.published;
+          const res = await apiFetch("/api/rates/simulate", { method: "POST", body: JSON.stringify({ bank_id: bankId, delta_bps: deltaBps }) });
+          const s = res.simulation;
+          state.shift = { bank: bankId, bps: deltaBps };
           simStatus.classList.remove("hidden");
-          simStatus.innerHTML = `<strong>${isAdmin ? "Official Admin Rate Update Published:" : "Market Simulation Applied:"}</strong> ${esc(s.bank_name)} adjusted by ${s.delta_bps > 0 ? "+" : ""}${s.delta_bps} bps (peak FD now ${Number(s.new_peak_fd_rate).toFixed(2)}%). <strong>${s.alerts_triggered}</strong> alert(s) triggered.`;
-          await loadRates(tierFilter ? tierFilter.value : "", currRatesPage);
+          simStatus.textContent = tpl("rx_prev_result", { bank: bankLabel(s.bank_name), rate: Number(s.new_peak_fd_rate).toFixed(2) }) +
+            (s.alerts_triggered > 0 ? " " + tpl("rx_prev_alerts", { n: s.alerts_triggered }) : "");
+          renderPreviewBar();
+          renderRates();
+        });
+      });
+    }
+
+    // Publishing is a separate, admin-only action with an explicit confirmation.
+    const admForm = document.getElementById("admin-rate-form");
+    const admConfirm = document.getElementById("adm-confirm");
+    const admBtn = document.getElementById("adm-publish");
+    if (admConfirm) admConfirm.addEventListener("change", () => { admBtn.disabled = !admConfirm.checked; });
+    getSessionSnapshot().then((sess) => {
+      const box = document.getElementById("admin-rate-box");
+      if (box && sess.current_user && isAdminRole(sess.current_user.role)) box.classList.remove("hidden");
+    }).catch(() => {});
+    if (admForm) {
+      admForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!admConfirm.checked) return;
+        await withButtonBusy(admBtn, t("busy_updating"), async () => {
+          const res = await apiFetch("/api/admin/rates/update", {
+            method: "POST",
+            body: JSON.stringify({ bank_id: document.getElementById("adm-bank").value, delta_bps: Number(document.getElementById("adm-delta").value) }),
+          });
+          const s = res.published;
+          const st = document.getElementById("adm-status");
+          st.classList.remove("hidden");
+          st.textContent = tpl("rx_adm_done", { bank: bankLabel(s.bank_name), bps: `${s.delta_bps > 0 ? "+" : ""}${s.delta_bps}`, rate: Number(s.new_peak_fd_rate).toFixed(2), n: s.alerts_triggered });
+          admConfirm.checked = false;
+          admBtn.disabled = true;
+          state.shift = null;
+          renderPreviewBar();
+          await loadRates();
         });
       });
     }
@@ -759,7 +839,7 @@
               <span class="dep-chip stage-${stage}">${esc(daysLabel(d.days_to_maturity))}</span>
               <span class="dep-who">
                 <strong>${esc(d.bank_name)} <span class="dep-type">${esc(d.deposit_type)}</span></strong>
-                <small>${esc(d.holder_name)}${d.holder_is_senior ? " (60+)" : ""} · ${esc(tpl("dep_meta", { amt, rate: Number(d.interest_rate_pct).toFixed(2) }))}${d.auto_renew ? ` · ${esc(t("dep_auto_on"))}` : ""}</small>
+                <small>${esc(svHolder(d.holder_name))}${d.holder_is_senior ? " (60+)" : ""} · ${esc(tpl("dep_meta", { amt, rate: Number(d.interest_rate_pct).toFixed(2) }))}${d.auto_renew ? ` · ${esc(t("dep_auto_on"))}` : ""}</small>
               </span>
               <span class="dep-date">${esc(fmtDay(d.maturity_date))}</span>
               <span class="dep-val tabular-nums">${formatINR(d.estimated_maturity_inr)}</span>

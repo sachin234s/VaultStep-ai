@@ -92,7 +92,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=24" />
+  <link rel="stylesheet" href="/static/styles.css?v=28" />
 </head>
 <body data-page="{escape_html(path)}">
   <div id="top-load-bar" class="top-load-bar{' is-active' if path in ('/', '/portfolio', '/equity', '/rates', '/account') else ''}" role="progressbar" aria-label="Loading page content" aria-hidden="true"></div>
@@ -169,13 +169,10 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <!-- DPDP Cookie & Analytics Consent Banner -->
   <div id="cookie-banner" class="cookie-banner hidden" role="dialog" aria-live="polite" aria-label="Cookie and analytics consent">
     <div class="cookie-inner">
-      <p>
-        <strong>Privacy &amp; Cookie Notice (India DPDP Act):</strong> We use one essential signed session cookie to
-        remember your strategy history &amp; feedback preferences. Allow privacy-safe first-party usage analytics?
-      </p>
+      <p data-i18n="ck_text">We use one essential cookie. Allow privacy-safe analytics too?</p>
       <div class="cookie-actions">
-        <button id="btn-cookie-essential" type="button" class="btn btn-secondary btn-sm">Essential Only</button>
-        <button id="btn-cookie-accept" type="button" class="btn btn-primary btn-sm">Allow Analytics</button>
+        <button id="btn-cookie-essential" type="button" class="btn btn-secondary btn-sm" data-i18n="ck_essential">Essential only</button>
+        <button id="btn-cookie-accept" type="button" class="btn btn-primary btn-sm" data-i18n="ck_accept">Allow analytics</button>
       </div>
     </div>
   </div>
@@ -220,8 +217,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </aside>
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=19" defer></script>
-  <script src="/static/app.js?v=35" defer></script>
+  <script src="/static/i18n.js?v=22" defer></script>
+  <script src="/static/app.js?v=37" defer></script>
 </body>
 </html>"""
 
@@ -554,62 +551,97 @@ def render_rates_page(csrf_token: str) -> str:
     sim_bank_options = _bank_options_html(use_short=True)
     body = f"""
     <section class="page-header">
-      <h1 data-i18n="rates_title">Indian Bank FD &amp; RD Rate Matrix &amp; Alert Simulator</h1>
-      <p class="muted" data-i18n="rates_sub">Track PSU, Private, and Small Finance Bank slabs. Test RBI-driven rate changes below to watch your active alerts trigger immediately.</p>
+      <h1 data-i18n="rx_title">Bank FD and RD rates</h1>
+      <p class="muted" data-i18n="rx_sub">Compare banks side by side. The best rate in each column is marked.</p>
     </section>
 
-    <section class="card">
-      <div class="toolbar">
-        <div class="filter-group">
-          <label for="tier-filter" data-i18n="rates_filter_lbl">Filter Bank Tier:</label>
-          <select id="tier-filter">
-            <option value="" data-i18n="rates_tier_all">All Tiers</option>
-            <option value="PSU">PSU Banks</option>
-            <option value="PRIVATE">Private Banks</option>
-            <option value="SFB">Small Finance Banks</option>
-          </select>
-        </div>
-        <details class="guide-toggle">
-          <summary data-i18n="rates_sim_lbl">Simulate Rate Move (Dry-Run)</summary>
-          <form id="simulate-rate-form" class="sim-form">
-            <select id="sim-bank" name="bank_id">
-{sim_bank_options}
-            </select>
-            <select id="sim-delta" name="delta_bps">
-              <option value="25">+25 bps (+0.25%)</option>
-              <option value="50">+50 bps (+0.50%)</option>
-              <option value="-25">-25 bps (-0.25%)</option>
-              <option value="-50">-50 bps (-0.50%)</option>
-            </select>
-            <button type="submit" class="btn btn-primary btn-sm">Simulate</button>
-          </form>
-        </details>
-          <button type="submit" class="btn btn-primary btn-sm" data-i18n="rates_btn_shift">Apply Market Shift</button>
-        </form>
+    <section class="rt-controls" aria-label="Rate filters">
+      <div class="seg" role="group" aria-label="Deposit type" data-seg="kind">
+        <button type="button" class="seg-btn active" data-val="fd" aria-pressed="true" data-i18n="rx_kind_fd">Fixed deposit</button>
+        <button type="button" class="seg-btn" data-val="rd" aria-pressed="false" data-i18n="rx_kind_rd">Recurring deposit</button>
       </div>
-      <div id="admin-rate-box" class="info-box hidden">
-        <strong>Admin Rate Publisher (RBAC Verified):</strong> You are signed in with Admin privileges — rate updates published below update official tracked slabs across all users.
+      <div class="seg" role="group" aria-label="Who is investing" data-seg="who">
+        <button type="button" class="seg-btn active" data-val="reg" aria-pressed="true" data-i18n="rx_who_reg">Regular</button>
+        <button type="button" class="seg-btn" data-val="sen" aria-pressed="false" data-i18n="rx_who_sen">Senior citizen (60+)</button>
       </div>
-      <div id="sim-status" class="info-box hidden" aria-live="polite"></div>
-      <div class="table-wrap">
-        <table class="data-table" id="rates-table">
+      <div class="seg" role="group" aria-label="Bank type" data-seg="tier">
+        <button type="button" class="seg-btn active" data-val="" aria-pressed="true" data-i18n="rx_tier_all">All banks</button>
+        <button type="button" class="seg-btn" data-val="PSU" aria-pressed="false" data-i18n="rx_tier_psu">Public sector</button>
+        <button type="button" class="seg-btn" data-val="PRIVATE" aria-pressed="false" data-i18n="rx_tier_pvt">Private</button>
+        <button type="button" class="seg-btn" data-val="SFB" aria-pressed="false" data-i18n="rx_tier_sfb">Small finance</button>
+      </div>
+    </section>
+
+    <section class="card rt-card">
+      <div id="rt-preview-badge" class="rt-preview-bar hidden" role="status">
+        <span id="rt-preview-text"></span>
+        <button id="rt-preview-clear" type="button" class="btn btn-link btn-sm" data-i18n="rx_prev_reset">Clear preview</button>
+      </div>
+      <div class="table-wrap rt-wrap">
+        <table class="data-table rt-table" id="rates-table">
           <thead>
             <tr>
-              <th data-i18n="rates_th_bank">Bank</th>
-              <th data-i18n="rates_th_tier">Tier</th>
-              <th data-i18n="rates_th_tenure">Tenure</th>
-              <th data-i18n="rates_th_reg_fd">Regular FD</th>
-              <th data-i18n="rates_th_sen_fd">Senior FD</th>
-              <th data-i18n="rates_th_reg_rd">Regular RD</th>
-              <th data-i18n="rates_th_sen_rd">Senior RD</th>
+              <th scope="col" data-i18n="rx_col_bank">Bank</th>
+              <th scope="col" data-i18n="rx_t6">6 months</th>
+              <th scope="col" data-i18n="rx_t12">1 year</th>
+              <th scope="col" data-i18n="rx_t24">2 years</th>
+              <th scope="col" data-i18n="rx_t36">3 years</th>
+              <th scope="col" data-i18n="rx_t60">5 years</th>
             </tr>
           </thead>
           <tbody>
-            <tr><td colspan="7" class="muted"><span class="loading-inline"><span class="spinner" aria-hidden="true"></span> Loading bank rate snapshots...</span></td></tr>
+            <tr><td colspan="6" class="muted" data-i18n="rx_loading">Loading rates...</td></tr>
           </tbody>
         </table>
       </div>
-      <div id="rates-pager" class="pager-bar hidden"></div>
+      <p class="muted rt-foot"><span class="best-key" aria-hidden="true"></span> <span data-i18n="rx_best_note">Best rate in the column</span> &middot; <span id="rt-updated"></span></p>
+      <details id="rt-special" class="rt-special hidden">
+        <summary data-i18n="rx_special_h">Special-tenure offers</summary>
+        <ul id="rt-special-list" class="rail-list"></ul>
+      </details>
+    </section>
+
+    <section class="rt-lower">
+      <div class="card rt-preview">
+        <h2 data-i18n="rx_prev_h">Preview a rate change</h2>
+        <p class="muted" data-i18n="rx_prev_sub">See how the table looks if a bank moves its rates. Nothing is saved and nobody is notified.</p>
+        <form id="simulate-rate-form" class="sim-form">
+          <label class="sr-only" for="sim-bank" data-i18n="rx_prev_bank">Bank</label>
+          <select id="sim-bank" name="bank_id">
+{sim_bank_options}
+          </select>
+          <label class="sr-only" for="sim-delta" data-i18n="rx_prev_move">Change</label>
+          <select id="sim-delta" name="delta_bps">
+            <option value="25">+25 bps (+0.25%)</option>
+            <option value="50">+50 bps (+0.50%)</option>
+            <option value="-25">-25 bps (-0.25%)</option>
+            <option value="-50">-50 bps (-0.50%)</option>
+          </select>
+          <button type="submit" class="btn btn-primary btn-sm" data-i18n="rx_prev_btn">Preview</button>
+        </form>
+        <p id="sim-status" class="info-box hidden" aria-live="polite"></p>
+      </div>
+
+      <div id="admin-rate-box" class="card rt-admin hidden">
+        <h2 data-i18n="rx_adm_h">Publish a rate change (admin)</h2>
+        <p class="muted" data-i18n="rx_adm_warn">This changes official rates for every user and sends their alerts.</p>
+        <form id="admin-rate-form" class="sim-form">
+          <label class="sr-only" for="adm-bank" data-i18n="rx_prev_bank">Bank</label>
+          <select id="adm-bank" name="bank_id">
+{sim_bank_options}
+          </select>
+          <label class="sr-only" for="adm-delta" data-i18n="rx_prev_move">Change</label>
+          <select id="adm-delta" name="delta_bps">
+            <option value="25">+25 bps (+0.25%)</option>
+            <option value="50">+50 bps (+0.50%)</option>
+            <option value="-25">-25 bps (-0.25%)</option>
+            <option value="-50">-50 bps (-0.50%)</option>
+          </select>
+          <label class="checkline"><input id="adm-confirm" type="checkbox" /> <span data-i18n="rx_adm_confirm">I understand this is published for everyone</span></label>
+          <button id="adm-publish" type="submit" class="btn btn-danger btn-sm" disabled data-i18n="rx_adm_btn">Publish</button>
+        </form>
+        <p id="adm-status" class="info-box hidden" aria-live="polite"></p>
+      </div>
     </section>
     """
     return _layout("/rates", csrf_token, body)
