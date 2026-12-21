@@ -1453,8 +1453,8 @@
       box.classList.remove("hidden");
       const st = document.getElementById("ev-state");
       st.textContent = t(verified ? "acc3_ev_yes" : "acc3_ev_no");
-      document.getElementById("ev-need").classList.toggle("hidden", hasEmail);
-      document.getElementById("ev-controls").classList.toggle("hidden", !hasEmail || verified);
+      document.getElementById("ev-need").classList.toggle("hidden", hasEmail || verified);
+      document.getElementById("ev-controls").classList.toggle("hidden", verified);
       inv.classList.toggle("hidden", u.role !== "USER");
     }
     function evErrorKey(err) {
@@ -1473,10 +1473,33 @@
           evMsg("ev-msg", "");
           await withButtonBusy(send, t("busy_saving"), async () => {
             try {
+              const typed = ((document.getElementById("prof_email") || {}).value || "").trim();
+              const saved = String((evUser && evUser.email) || "").trim();
+              if (!typed && !saved) {
+                evMsg("ev-msg", "acc3_ev_need");
+                return;
+              }
+              if (typed && typed.toLowerCase() !== saved.toLowerCase()) {
+                // save the typed address first so the code goes to what the user sees
+                try {
+                  const r = await apiFetch("/api/account/notifications", {
+                    method: "POST",
+                    body: JSON.stringify({
+                      email: typed,
+                      phone: (document.getElementById("prof_phone") || {}).value || "",
+                      notify_channel: (document.getElementById("prof_notify_channel") || {}).value || "IN_APP",
+                    }),
+                  });
+                  evUser = r.user || evUser;
+                } catch (saveErr) {
+                  evMsg("ev-msg", saveErr && saveErr.status === 401 ? "acc3_ev_signin" : "acc3_si_bad_email");
+                  return;
+                }
+              }
               await apiFetch("/api/account/email/send-code", { method: "POST", body: "{}" });
               evMsg("ev-msg", "acc3_ev_sent");
             } catch (err) {
-              evMsg("ev-msg", evErrorKey(err));
+              evMsg("ev-msg", err && err.status === 401 ? "acc3_ev_signin" : evErrorKey(err));
             }
           });
         });

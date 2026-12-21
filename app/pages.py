@@ -217,8 +217,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </aside>
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=33" defer></script>
-  <script src="/static/app.js?v=54" defer></script>
+  <script src="/static/i18n.js?v=34" defer></script>
+  <script src="/static/app.js?v=55" defer></script>
 </body>
 </html>"""
 
@@ -1001,7 +1001,7 @@ def render_account_page(csrf_token: str) -> str:
       <div id="email-verify-box" class="info-box hidden">
         <strong data-i18n="acc3_ev_h">Verify your email</strong>
         <span id="ev-state" class="pill"></span>
-        <p id="ev-need" class="muted hidden" data-i18n="acc3_ev_need">Add and save an email address above to verify it.</p>
+        <p id="ev-need" class="muted hidden" data-i18n="acc3_ev_need">Enter your email address above, then press Send code. We save it first.</p>
         <div id="ev-controls" class="ev-row">
           <button id="ev-send" type="button" class="btn btn-secondary btn-sm" data-i18n="acc3_ev_send">Send code</button>
           <input id="ev-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" data-i18n-placeholder="acc3_ev_code_ph" aria-label="6-digit code" />
