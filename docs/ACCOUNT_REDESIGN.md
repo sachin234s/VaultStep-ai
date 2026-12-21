@@ -35,3 +35,13 @@ One long page: session banner, Sign in and Create account side by side, notifica
 1. Front end only, no backend change: new layout, tabs, signed-out card, translations. Existing APIs unchanged.
 2. Backend items 1, 2, 4, 5 with tests, each as its own commit.
 3. Admin split and password reset.
+
+## Decisions (21 Dec 2026)
+- Backend changes in protected modules (db.py, security.py) approved, each explained first, tested, and committed separately.
+- Admins are onboarded by per-person single-use invites (SuperAdmin creates, 48h expiry, recorded). The shared code remains only for the first SuperAdmin.
+- API key: keep BYOK Gemini key only (never stored); move it under Security.
+- Governance: hide per-user rupee totals on the SuperAdmin dashboard, add an audit log for admin actions, and require SuperAdmin or MFA to publish live rates.
+
+## Stage 1 (done, front end only)
+Tabbed signed-in view (Alerts, Security, Privacy, Admin), sign-in first with a switch to create-account, registration trimmed to username, display name and password (alerts and profile are optional), erasure moved to Privacy, en/hi/kn for all static labels, per-user rupee totals no longer shown. Existing APIs unchanged.
+Note: the old "first-time setup" SuperAdmin button was inert (no SUPERADMIN option exists since the security hotfix) and is replaced by the guest message; first-SuperAdmin bootstrap moves into the invite flow (Stage 2).

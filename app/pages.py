@@ -92,7 +92,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=31" />
+  <link rel="stylesheet" href="/static/styles.css?v=32" />
 </head>
 <body data-page="{escape_html(path)}">
   <div id="top-load-bar" class="top-load-bar{' is-active' if path in ('/', '/portfolio', '/equity', '/rates', '/account') else ''}" role="progressbar" aria-label="Loading page content" aria-hidden="true"></div>
@@ -217,8 +217,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </aside>
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=28" defer></script>
-  <script src="/static/app.js?v=49" defer></script>
+  <script src="/static/i18n.js?v=29" defer></script>
+  <script src="/static/app.js?v=50" defer></script>
 </body>
 </html>"""
 
@@ -870,7 +870,7 @@ def render_equity_page(csrf_token: str) -> str:
 def render_account_page(csrf_token: str) -> str:
     body = """
     <section class="page-header">
-      <h1 data-i18n="acc_title">Account, Family Roles &amp; Access Control</h1>
+      <h1 data-i18n="acc_title">Your account</h1>
       <p class="muted" data-i18n="acc_sub">Guest planning works without signing in. Create an optional profile to sync deposits across sessions or enable Senior Citizen / Rate Admin capabilities.</p>
     </section>
 
@@ -878,13 +878,15 @@ def render_account_page(csrf_token: str) -> str:
       <span class="loading-inline"><span class="spinner" aria-hidden="true"></span> Loading current session identity...</span>
     </section>
 
-    <section class="lower-grid">
-      <div class="card">
+    <nav id="acc-tabs" class="acc-tabs hidden" role="tablist" aria-label="Account sections"></nav>
+    <div class="acc-panels">
+    <section id="acc-auth" class="acc-auth" data-tab="account">
+      <div id="acc-card-login" class="card">
         <h2 data-i18n="acc_login_h">Sign In</h2>
         <form id="login-form" class="mode-form" novalidate>
           <div class="form-field">
             <label for="login_username" data-i18n="acc_lbl_user">Username</label>
-            <input id="login_username" type="text" maxlength="32" required placeholder="e.g. sachin_saver" />
+            <input id="login_username" type="text" maxlength="32" required placeholder="e.g. sachin_saver" data-i18n-placeholder="acc2_ph_user" />
             <span class="field-error" data-err="username"></span>
           </div>
           <div class="form-field">
@@ -893,62 +895,66 @@ def render_account_page(csrf_token: str) -> str:
             <span class="field-error" data-err="password"></span>
           </div>
           <div id="login-totp-row" class="form-field hidden">
-            <label for="login_totp_code">6-Digit Authenticator Code (MFA)</label>
-            <input id="login_totp_code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="123456" />
+            <label for="login_totp_code" data-i18n="acc2_totp_lbl">6-Digit Authenticator Code (MFA)</label>
+            <input id="login_totp_code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="123456" data-i18n-placeholder="acc2_ph_123" />
           </div>
           <div id="login-form-error" class="form-alert hidden" role="alert"></div>
           <button type="submit" class="btn btn-primary btn-block" data-i18n="acc_btn_signin">Sign In</button>
-          <button id="btn-passkey-login" type="button" class="btn btn-secondary btn-block">Sign in with Passkey / Fingerprint</button>
+          <button id="btn-passkey-login" type="button" class="btn btn-secondary btn-block" data-i18n="acc2_passkey_login">Sign in with Passkey / Fingerprint</button>
         </form>
+        <p class="acc-switch"><span data-i18n="acc2_new_here">New to VaultStep?</span> <button type="button" class="btn-link" data-acc-switch="register" data-i18n="acc2_make_account">Create an account</button></p>
       </div>
 
-      <div class="card">
-        <h2 data-i18n="acc_reg_h">Create Account &amp; Choose Role</h2>
+      <div id="acc-card-register" class="card acc-off">
+        <h2 data-i18n="acc2_reg_h">Create your account</h2>
         <form id="register-form" class="mode-form" novalidate>
           <div class="form-field">
             <label for="reg_username" data-i18n="acc_lbl_user">Username</label>
-            <input id="reg_username" type="text" maxlength="32" required placeholder="3–32 chars (letters, numbers, ., _)" />
+            <input id="reg_username" type="text" maxlength="32" required placeholder="3–32 chars (letters, numbers, ., _)" data-i18n-placeholder="acc2_ph_reguser" />
             <span class="field-error" data-err="username"></span>
           </div>
           <div class="form-field">
             <label for="reg_display" data-i18n="acc_lbl_display">Display Name</label>
-            <input id="reg_display" type="text" maxlength="60" placeholder="e.g. Sachin Sharma" />
+            <input id="reg_display" type="text" maxlength="60" placeholder="e.g. Sachin Sharma" data-i18n-placeholder="acc2_ph_display" />
           </div>
+          <details class="acc-more">
+            <summary data-i18n="acc2_more">Optional: alerts and profile</summary>
           <div class="form-grid-2">
             <div class="form-field">
               <label for="reg_email" data-i18n="acc_lbl_email_opt">Email (Optional — for Alerts)</label>
-              <input id="reg_email" type="email" maxlength="120" placeholder="e.g. sachin@example.com" />
+              <input id="reg_email" type="email" maxlength="120" placeholder="e.g. sachin@example.com" data-i18n-placeholder="acc2_ph_email" />
               <span class="field-error" data-err="email"></span>
             </div>
             <div class="form-field">
               <label for="reg_phone" data-i18n="acc_lbl_phone_opt">WhatsApp / SMS Number (Optional)</label>
-              <input id="reg_phone" type="tel" maxlength="20" placeholder="e.g. 9876543210 or +919876543210" />
+              <input id="reg_phone" type="tel" maxlength="20" placeholder="e.g. 9876543210 or +919876543210" data-i18n-placeholder="acc2_ph_phone" />
               <span class="field-error" data-err="phone"></span>
             </div>
           </div>
           <div class="form-field">
             <label for="reg_notify_channel" data-i18n="acc_lbl_notify_chan">Alert Delivery Channel (5D / 1M Maturity &amp; Rate Alerts)</label>
             <select id="reg_notify_channel">
-              <option value="" selected>Auto (Email / WhatsApp / SMS if entered, else In-App)</option>
-              <option value="ALL">All Configured Channels (Email + WhatsApp + SMS)</option>
-              <option value="EMAIL">Email Only</option>
-              <option value="WHATSAPP">WhatsApp Only</option>
-              <option value="SMS">SMS Text Only</option>
-              <option value="IN_APP">In-App Alerts Only</option>
+              <option value="" selected data-i18n="acc2_ch_auto">Auto (Email / WhatsApp / SMS if entered, else In-App)</option>
+              <option value="ALL" data-i18n="acc2_ch_all">All Configured Channels (Email + WhatsApp + SMS)</option>
+              <option value="EMAIL" data-i18n="acc2_ch_email">Email Only</option>
+              <option value="WHATSAPP" data-i18n="acc2_ch_wa">WhatsApp Only</option>
+              <option value="SMS" data-i18n="acc2_ch_sms">SMS Text Only</option>
+              <option value="IN_APP" data-i18n="acc2_ch_app">In-App Alerts Only</option>
             </select>
             <span class="field-error" data-err="notify_channel"></span>
           </div>
           <div class="form-field">
             <label for="reg_role" data-i18n="acc_lbl_role">Role</label>
             <select id="reg_role">
-              <option value="USER" selected>Individual / Family Saver (USER)</option>
-              <option value="SENIOR">Senior Citizen 60+ (SENIOR — +0.50% &amp; ₹1L TDS)</option>
+              <option value="USER" selected data-i18n="acc2_role_user">Individual / Family Saver (USER)</option>
+              <option value="SENIOR" data-i18n="acc2_role_senior">Senior Citizen 60+ (SENIOR — +0.50% &amp; ₹1L TDS)</option>
             </select>
           </div>
+          </details>
           <div id="reg_bootstrap_hint" class="info-box hidden"></div>
           <div id="reg_admin_code_box" class="form-field hidden">
             <label for="reg_admin_code" data-i18n="acc_lbl_invite">Admin Invite Code</label>
-            <input id="reg_admin_code" type="password" maxlength="100" placeholder="Enter admin invite code" />
+            <input id="reg_admin_code" type="password" maxlength="100" placeholder="Enter admin invite code" data-i18n-placeholder="acc2_ph_invite" />
             <span class="field-error" data-err="admin_invite_code"></span>
           </div>
           <div class="form-field">
@@ -959,10 +965,11 @@ def render_account_page(csrf_token: str) -> str:
           <div id="register-form-error" class="form-alert hidden" role="alert"></div>
           <button type="submit" class="btn btn-accent btn-block" data-i18n="acc_btn_create">Create Account &amp; Sign In</button>
         </form>
+        <p class="acc-switch"><span data-i18n="acc2_have_account">Already have an account?</span> <button type="button" class="btn-link" data-acc-switch="login" data-i18n="acc_btn_signin">Sign In</button></p>
       </div>
     </section>
 
-    <section id="notify-settings-panel" class="card hidden">
+    <section id="notify-settings-panel" class="card hidden" data-tab="alerts">
       <div class="card-header">
         <div>
           <h2 data-i18n="notify_panel_h">Maturity &amp; Rate Alert Channels (Email / WhatsApp / SMS)</h2>
@@ -974,20 +981,20 @@ def render_account_page(csrf_token: str) -> str:
         <div class="form-grid">
           <div class="form-field">
             <label for="prof_email" data-i18n="lbl_email_addr">Email Address</label>
-            <input id="prof_email" type="email" maxlength="120" placeholder="you@example.com" />
+            <input id="prof_email" type="email" maxlength="120" placeholder="you@example.com" data-i18n-placeholder="acc2_ph_email2" />
           </div>
           <div class="form-field">
             <label for="prof_phone" data-i18n="lbl_mobile_num">WhatsApp / SMS Mobile Number</label>
-            <input id="prof_phone" type="tel" maxlength="20" placeholder="9876543210 or +919876543210" />
+            <input id="prof_phone" type="tel" maxlength="20" placeholder="9876543210 or +919876543210" data-i18n-placeholder="acc2_ph_phone2" />
           </div>
           <div class="form-field">
             <label for="prof_notify_channel" data-i18n="lbl_pref_chan">Preferred Delivery Channel</label>
             <select id="prof_notify_channel">
-              <option value="IN_APP">In-App Alerts Only</option>
-              <option value="EMAIL">Email Only</option>
-              <option value="WHATSAPP">WhatsApp Only</option>
-              <option value="SMS">SMS Text Only</option>
-              <option value="ALL">All Configured Channels (Email + WhatsApp + SMS)</option>
+              <option value="IN_APP" data-i18n="acc2_ch_app">In-App Alerts Only</option>
+              <option value="EMAIL" data-i18n="acc2_ch_email">Email Only</option>
+              <option value="WHATSAPP" data-i18n="acc2_ch_wa">WhatsApp Only</option>
+              <option value="SMS" data-i18n="acc2_ch_sms">SMS Text Only</option>
+              <option value="ALL" data-i18n="acc2_ch_all">All Configured Channels (Email + WhatsApp + SMS)</option>
             </select>
           </div>
         </div>
@@ -999,12 +1006,12 @@ def render_account_page(csrf_token: str) -> str:
         <table class="data-table" id="notify-outbox-table">
           <thead>
             <tr>
-              <th>Channel</th>
-              <th>Recipient</th>
-              <th>Trigger</th>
-              <th>Message</th>
-              <th>Status</th>
-              <th>Sent At (UTC)</th>
+              <th data-i18n="acc2_th_channel">Channel</th>
+              <th data-i18n="acc2_th_recipient">Recipient</th>
+              <th data-i18n="acc2_th_trigger">Trigger</th>
+              <th data-i18n="acc2_th_message">Message</th>
+              <th data-i18n="acc2_th_status">Status</th>
+              <th data-i18n="acc2_th_sent">Sent At (UTC)</th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -1012,65 +1019,70 @@ def render_account_page(csrf_token: str) -> str:
       </div>
       <div id="notify-outbox-pager" class="pager-bar hidden"></div>
 
-      <hr/>
-      <div class="dpdp-erasure-box">
-        <h3 data-i18n="dpdp_erase_h">Right to Erasure (India DPDP Act, 2023)</h3>
-        <p class="muted" data-i18n="dpdp_erase_sub">Permanently erase your account, saved FD/RD portfolio, notification history, and planner preferences.</p>
-        <form id="self-delete-form" class="nl-row" novalidate>
-          <input id="self-delete-password" type="password" maxlength="128" required placeholder="Confirm current password" />
-          <button type="submit" class="btn btn-secondary btn-sm" data-i18n="dpdp_erase_btn">Erase My Account</button>
-        </form>
-        <div id="self-delete-status" class="form-alert hidden" role="alert"></div>
-      </div>
     </section>
 
-    <section id="mfa-settings-panel" class="card hidden">
+    <section id="mfa-settings-panel" class="card hidden" data-tab="security">
       <div class="card-header">
         <div>
-          <h2>Two-Factor Authentication (Authenticator App / TOTP)</h2>
-          <p id="mfa-status-text" class="muted" aria-live="polite">Protect your VaultStep account with a 6-digit TOTP authenticator app (Google Authenticator / Authy).</p>
+          <h2 data-i18n="acc2_mfa_h">Two-Factor Authentication (Authenticator App / TOTP)</h2>
+          <p id="mfa-status-text" class="muted" aria-live="polite" data-i18n="acc2_mfa_sub">Protect your VaultStep account with a 6-digit TOTP authenticator app (Google Authenticator / Authy).</p>
         </div>
-        <button id="btn-mfa-setup" type="button" class="btn btn-primary btn-sm">Setup Authenticator MFA</button>
-        <button id="btn-mfa-disable" type="button" class="btn btn-secondary btn-sm hidden">Disable MFA</button>
+        <button id="btn-mfa-setup" type="button" class="btn btn-primary btn-sm" data-i18n="acc2_mfa_setup">Setup Authenticator MFA</button>
+        <button id="btn-mfa-disable" type="button" class="btn btn-secondary btn-sm hidden" data-i18n="acc2_mfa_off">Disable MFA</button>
       </div>
       <div id="mfa-setup-box" class="info-box hidden">
         <p>
-          <strong>Step 1:</strong> Add this secret key to your Authenticator app:
+          <strong data-i18n="acc2_step1">Step 1:</strong> Add this secret key to your Authenticator app:
           <code id="mfa-secret-code"></code>
-          <button id="btn-mfa-copy" type="button" class="btn btn-secondary btn-sm">Copy Key</button>
+          <button id="btn-mfa-copy" type="button" class="btn btn-secondary btn-sm" data-i18n="acc2_copy_key">Copy Key</button>
         </p>
         <div class="input-row">
-          <input id="mfa-verify-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="Enter 6-digit code to verify" />
-          <button id="btn-mfa-verify" type="button" class="btn btn-primary btn-sm">Verify &amp; Enable</button>
+          <input id="mfa-verify-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="Enter 6-digit code to verify" data-i18n-placeholder="acc2_ph_code_verify" />
+          <button id="btn-mfa-verify" type="button" class="btn btn-primary btn-sm" data-i18n="acc2_verify_on">Verify &amp; Enable</button>
         </div>
         <div id="mfa-setup-error" class="field-error" role="alert"></div>
       </div>
       <div id="mfa-disable-box" class="info-box hidden">
-        <p><strong>Confirm Disable MFA:</strong> Enter your current 6-digit authenticator code to disable two-factor authentication.</p>
+        <p><strong data-i18n="acc2_confirm_off">Confirm Disable MFA:</strong> Enter your current 6-digit authenticator code to disable two-factor authentication.</p>
         <div class="input-row">
-          <input id="mfa-disable-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="Current 6-digit code" />
-          <button id="btn-mfa-disable-confirm" type="button" class="btn btn-primary btn-sm">Confirm Disable</button>
+          <input id="mfa-disable-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="Current 6-digit code" data-i18n-placeholder="acc2_ph_code_now" />
+          <button id="btn-mfa-disable-confirm" type="button" class="btn btn-primary btn-sm" data-i18n="acc2_confirm">Confirm Disable</button>
         </div>
         <div id="mfa-disable-error" class="field-error" role="alert"></div>
       </div>
     </section>
 
-    <section id="superadmin-dashboard-panel" class="card hidden">
+    <section id="privacy-panel" class="card hidden" data-tab="privacy">
+      <div class="card-header"><div>
+        <h2 data-i18n="acc2_privacy_h">Your data and privacy</h2>
+        <p class="muted" data-i18n="acc2_privacy_sub">You control what VaultStep keeps. Erasing is permanent.</p>
+      </div></div>
+      <div class="dpdp-erasure-box">
+        <h3 data-i18n="dpdp_erase_h">Right to Erasure (India DPDP Act, 2023)</h3>
+        <p class="muted" data-i18n="dpdp_erase_sub">Permanently erase your account, saved FD/RD portfolio, notification history, and planner preferences.</p>
+        <form id="self-delete-form" class="nl-row" novalidate>
+          <input id="self-delete-password" type="password" maxlength="128" required placeholder="Confirm current password" data-i18n-placeholder="acc2_ph_pw_confirm" />
+          <button type="submit" class="btn btn-secondary btn-sm" data-i18n="dpdp_erase_btn">Erase My Account</button>
+        </form>
+        <div id="self-delete-status" class="form-alert hidden" role="alert"></div>
+      </div>
+    </section>
+    <section id="superadmin-dashboard-panel" class="card hidden" data-tab="admin">
       <div class="card-header">
         <div>
           <h2 data-i18n="super_dash_h">SuperAdmin Platform &amp; User Activity Dashboard</h2>
-          <p id="superadmin-dash-sub" class="muted">Loading platform summary &amp; per-user activity...</p>
+          <p id="superadmin-dash-sub" class="muted" data-i18n="acc2_loading_sa">Loading platform summary &amp; per-user activity...</p>
         </div>
         <button id="btn-refresh-superadmin" type="button" class="btn btn-secondary btn-sm" data-i18n="btn_refresh_act">Refresh Activity</button>
       </div>
       <div id="superadmin-mfa-policy-bar" class="info-box">
-        <strong>Platform MFA Policy:</strong>
+        <strong data-i18n="acc2_pol_lbl">Platform MFA Policy:</strong>
         <select id="superadmin-mfa-policy" aria-label="Platform MFA Policy">
-          <option value="off">Off (Disabled globally)</option>
-          <option value="optional">Optional (Users can enable TOTP)</option>
-          <option value="required">Required (Enforce TOTP for all users)</option>
+          <option value="off" data-i18n="acc2_pol_off">Off (Disabled globally)</option>
+          <option value="optional" data-i18n="acc2_pol_opt">Optional (Users can enable TOTP)</option>
+          <option value="required" data-i18n="acc2_pol_req">Required (Enforce TOTP for all users)</option>
         </select>
-        <button id="btn-save-mfa-policy" type="button" class="btn btn-secondary btn-sm">Save MFA Policy</button>
+        <button id="btn-save-mfa-policy" type="button" class="btn btn-secondary btn-sm" data-i18n="acc2_pol_save">Save MFA Policy</button>
         <span id="superadmin-mfa-status" class="muted" aria-live="polite"></span>
       </div>
       <div id="superadmin-kpi-grid" class="kpi-grid"></div>
@@ -1079,14 +1091,14 @@ def render_account_page(csrf_token: str) -> str:
         <table class="data-table" id="superadmin-activity-table">
           <thead>
             <tr>
-              <th>User</th>
-              <th>Role</th>
-              <th>Status</th>
-              <th>Deposits (₹ Total)</th>
-              <th>Plans Run</th>
-              <th>Alerts</th>
-              <th>Feedback</th>
-              <th>Last Activity</th>
+              <th data-i18n="acc2_th_user">User</th>
+              <th data-i18n="acc2_th_role">Role</th>
+              <th data-i18n="acc2_th_status">Status</th>
+              <th data-i18n="acc2_th_deposits">Deposits (₹ Total)</th>
+              <th data-i18n="acc2_th_plans">Plans Run</th>
+              <th data-i18n="acc2_th_alerts">Alerts</th>
+              <th data-i18n="acc2_th_feedback">Feedback</th>
+              <th data-i18n="acc2_th_last">Last Activity</th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -1098,10 +1110,10 @@ def render_account_page(csrf_token: str) -> str:
         <table class="data-table" id="superadmin-recent-table">
           <thead>
             <tr>
-              <th>Timestamp (UTC)</th>
-              <th>User / Actor</th>
-              <th>Action</th>
-              <th>Summary</th>
+              <th data-i18n="acc2_th_time">Timestamp (UTC)</th>
+              <th data-i18n="acc2_th_who">User / Actor</th>
+              <th data-i18n="acc2_th_action">Action</th>
+              <th data-i18n="acc2_th_summary">Summary</th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -1110,11 +1122,11 @@ def render_account_page(csrf_token: str) -> str:
       <div id="superadmin-recent-pager" class="pager-bar hidden"></div>
     </section>
 
-    <section id="admin-users-panel" class="card hidden">
+    <section id="admin-users-panel" class="card hidden" data-tab="admin">
       <div class="card-header">
         <div>
           <h2 data-i18n="admin_users_h">Admin User &amp; Role Management</h2>
-          <p id="admin-guest-summary" class="muted">Loading user directory...</p>
+          <p id="admin-guest-summary" class="muted" data-i18n="acc2_loading_users">Loading user directory...</p>
           <p id="admin-invite-hint" class="muted hidden"></p>
         </div>
         <button id="btn-purge-dormant" type="button" class="btn btn-secondary btn-sm" data-i18n="btn_purge_dormant">Purge Dormant Guest Sessions</button>
@@ -1124,12 +1136,12 @@ def render_account_page(csrf_token: str) -> str:
         <table class="data-table" id="admin-users-table">
           <thead>
             <tr>
-              <th>Username</th>
-              <th>Display Name</th>
-              <th>Role</th>
-              <th>Deposits</th>
-              <th>Status</th>
-              <th>Action</th>
+              <th data-i18n="acc2_th_username">Username</th>
+              <th data-i18n="acc2_th_display">Display Name</th>
+              <th data-i18n="acc2_th_role">Role</th>
+              <th data-i18n="acc2_th_deposits">Deposits</th>
+              <th data-i18n="acc2_th_status">Status</th>
+              <th data-i18n="acc2_th_action">Action</th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -1137,6 +1149,7 @@ def render_account_page(csrf_token: str) -> str:
       </div>
       <div id="admin-users-pager" class="pager-bar hidden"></div>
     </section>
+    </div>
     """
     return _layout("/account", csrf_token, body)
 

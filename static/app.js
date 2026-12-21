@@ -1384,7 +1384,7 @@
                     <td><strong>@${esc(u.username)}</strong><div class="muted">${esc(u.display_name)}</div></td>
                     <td><span class="pill">${esc(u.role)}</span></td>
                     <td><span class="${u.is_dormant ? "badge-notice" : "badge-active"}">${u.is_dormant ? "Dormant" : "Active"}</span></td>
-                    <td>${u.deposit_count} (${formatINR(u.deposit_total_inr)})</td>
+                    <td>${u.deposit_count}</td>
                     <td>${u.plans_count}</td>
                     <td>${u.alerts_count}</td>
                     <td>${u.feedback_count}</td>
@@ -1572,11 +1572,11 @@
         accountCard.innerHTML = `
           <div class="label-with-hint">
             <div>
-              <strong>Signed in as ${esc(u.display_name)} (@${esc(u.username)})</strong>
-              <span class="pill">Role: ${esc(u.role)}</span>
-              <div class="muted">Deposits tracked: ${sess.portfolio_summary.total_deposits} • Saved plans: ${(sess.history || []).length} • Rate alerts: ${(sess.alerts || []).length}</div>
+              <strong>${esc(tpl("acc2_signed_in_as", { name: u.display_name, user: "@" + u.username }))}</strong>
+              <span class="pill">${esc(u.role)}</span>
+              <div class="muted">${esc(tpl("acc2_stats", { d: sess.portfolio_summary.total_deposits, p: (sess.history || []).length, a: (sess.alerts || []).length }))}</div>
             </div>
-            <button id="btn-logout" type="button" class="btn btn-secondary btn-sm">Sign Out</button>
+            <button id="btn-logout" type="button" class="btn btn-secondary btn-sm">${esc(t("acc2_signout"))}</button>
           </div>
         `;
         document.getElementById("btn-logout").addEventListener("click", async () => {
@@ -1614,28 +1614,7 @@
       } else {
         if (notifyPanel) notifyPanel.classList.add("hidden");
         if (superPanel) superPanel.classList.add("hidden");
-        if (!hasAdmin) {
-          accountCard.innerHTML = `
-            <div class="label-with-hint">
-              <div>
-                <strong>First-Time Setup: No Admin / SuperAdmin Exists Yet</strong>
-                <div class="muted">You are the first administrator. Create your <code>SUPERADMIN</code> (or <code>ADMIN</code>) account on the right — no invite code needed!</div>
-              </div>
-              <button id="btn-bootstrap-superadmin" type="button" class="btn btn-primary btn-sm">Setup First SuperAdmin</button>
-            </div>
-          `;
-          const bootBtn = document.getElementById("btn-bootstrap-superadmin");
-          if (bootBtn && regRoleSel) {
-            bootBtn.addEventListener("click", () => {
-              regRoleSel.value = "SUPERADMIN";
-              syncAdminRegistrationUI();
-              const uname = document.getElementById("reg_username");
-              if (uname) uname.focus();
-            });
-          }
-        } else {
-          accountCard.innerHTML = `<strong>Guest Session Active</strong><div class="muted">An Admin / SuperAdmin account already exists on this server. Please <strong>Sign In on the left</strong> with your existing SuperAdmin credentials, or create a <code>USER</code> / <code>SENIOR</code> account on the right.</div>`;
-        }
+        accountCard.innerHTML = `<strong>${esc(t("acc2_guest_h"))}</strong><div class="muted">${esc(t("acc2_guest_sub"))}</div>`;
         if (adminPanel) adminPanel.classList.add("hidden");
       }
     }
@@ -1643,6 +1622,50 @@
     if (regRoleSel) {
       regRoleSel.addEventListener("change", syncAdminRegistrationUI);
     }
+
+    // ---- Tabs and sign-in / create-account switch (layout only; panels keep their own logic) ----
+    const accTabs = document.getElementById("acc-tabs");
+    const TAB_ORDER = ["alerts", "security", "privacy", "admin"];
+    let activeTab = "";
+    try { activeTab = sessionStorage.getItem("vs_acc_tab") || ""; } catch (_) {}
+    const panelsFor = (tab) => Array.from(document.querySelectorAll(`.acc-panels > [data-tab="${tab}"]`));
+    const isSignedIn = () => notifyPanel && !notifyPanel.classList.contains("hidden");
+    function syncAccTabs() {
+      if (!accTabs) return;
+      const signedIn = isSignedIn();
+      const privacy = document.getElementById("privacy-panel");
+      if (privacy) privacy.classList.toggle("hidden", !signedIn);
+      const present = signedIn ? TAB_ORDER.filter((tab) => panelsFor(tab).some((el) => !el.classList.contains("hidden"))) : [];
+      if (!present.includes(activeTab)) activeTab = present[0] || "";
+      accTabs.classList.toggle("hidden", !signedIn || present.length < 2);
+      accTabs.textContent = "";
+      present.forEach((tab) => {
+        const b = document.createElement("button");
+        b.type = "button"; b.setAttribute("role", "tab"); b.dataset.tab = tab;
+        b.className = "acc-tab" + (tab === activeTab ? " active" : "");
+        b.setAttribute("aria-selected", tab === activeTab ? "true" : "false");
+        b.textContent = t("acc2_tab_" + tab);
+        b.addEventListener("click", () => { activeTab = tab; try { sessionStorage.setItem("vs_acc_tab", tab); } catch (_) {} syncAccTabs(); });
+        accTabs.appendChild(b);
+      });
+      document.getElementById("acc-auth")?.classList.toggle("acc-off", signedIn);
+      TAB_ORDER.forEach((tab) => panelsFor(tab).forEach((el) => el.classList.toggle("acc-off", !signedIn || tab !== activeTab)));
+    }
+    const accObserver = new MutationObserver(() => syncAccTabs());
+    ["notify-settings-panel", "mfa-settings-panel", "superadmin-dashboard-panel", "admin-users-panel"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) accObserver.observe(el, { attributes: true, attributeFilter: ["class"] });
+    });
+    window.addEventListener("vs:lang-changed", () => { syncAccTabs(); refreshAccountStatus().catch(() => {}); });
+    document.querySelectorAll("[data-acc-switch]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const toRegister = b.dataset.accSwitch === "register";
+        document.getElementById("acc-card-login")?.classList.toggle("acc-off", toRegister);
+        document.getElementById("acc-card-register")?.classList.toggle("acc-off", !toRegister);
+        document.getElementById(toRegister ? "reg_username" : "login_username")?.focus();
+      });
+    });
+    syncAccTabs();
 
     function renderAuthValidationErrors(form, errBox, err, fallbackMsg) {
       form.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));

@@ -1510,3 +1510,15 @@ html[lang="hi-IN"] .rt-table thead th, html[lang="kn-IN"] .rt-table thead th { w
 
 .how-body p{margin:.4rem 0;line-height:1.55;max-width:60ch}
 .how-body .how-goal{border-left:3px solid var(--accent,#0a7d5a);padding-left:.75rem;margin:.6rem 0}
+
+/* Accounts: tabs, auth switch */
+.acc-off{display:none !important}
+.acc-tabs{display:flex;gap:.25rem;border-bottom:1px solid var(--border,#d9dee3);margin:1rem 0;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.acc-tab{appearance:none;background:none;border:0;border-bottom:3px solid transparent;padding:.7rem 1rem;font:inherit;font-weight:600;color:inherit;cursor:pointer;white-space:nowrap;min-height:44px}
+.acc-tab.active{border-bottom-color:var(--accent,#0a7d5a)}
+.acc-tab:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
+.acc-auth{max-width:30rem;margin:1rem auto}
+.acc-switch{text-align:center;margin:1rem 0 0}
+.acc-more{margin:.75rem 0}
+.acc-more>summary{cursor:pointer;font-weight:600;padding:.5rem 0}
+.acc-panels>.card{margin-bottom:1rem}
