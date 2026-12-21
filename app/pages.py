@@ -563,17 +563,21 @@ def render_rates_page(csrf_token: str) -> str:
             <option value="SFB">Small Finance Banks</option>
           </select>
         </div>
-        <form id="simulate-rate-form" class="sim-form">
-          <label for="sim-bank" data-i18n="rates_sim_lbl">Simulate Rate Move:</label>
-          <select id="sim-bank" name="bank_id">
+        <details class="guide-toggle">
+          <summary data-i18n="rates_sim_lbl">Simulate Rate Move (Dry-Run)</summary>
+          <form id="simulate-rate-form" class="sim-form">
+            <select id="sim-bank" name="bank_id">
 {sim_bank_options}
-          </select>
-          <select id="sim-delta" name="delta_bps">
-            <option value="25">+25 bps (+0.25%)</option>
-            <option value="50">+50 bps (+0.50%)</option>
-            <option value="-25">-25 bps (-0.25%)</option>
-            <option value="-50">-50 bps (-0.50%)</option>
-          </select>
+            </select>
+            <select id="sim-delta" name="delta_bps">
+              <option value="25">+25 bps (+0.25%)</option>
+              <option value="50">+50 bps (+0.50%)</option>
+              <option value="-25">-25 bps (-0.25%)</option>
+              <option value="-50">-50 bps (-0.50%)</option>
+            </select>
+            <button type="submit" class="btn btn-primary btn-sm">Simulate</button>
+          </form>
+        </details>
           <button type="submit" class="btn btn-primary btn-sm" data-i18n="rates_btn_shift">Apply Market Shift</button>
         </form>
       </div>
@@ -621,14 +625,15 @@ def render_portfolio_page(csrf_token: str) -> str:
     <section id="portfolio-alerts-banner" class="alert-strip hidden" aria-live="polite"></section>
 
     <div class="tabs" role="tablist" aria-label="Portfolio asset tabs">
-      <button id="tab-port-fdrd" type="button" class="tab active" role="tab" aria-selected="true">🏦 FD &amp; RD Deposits + Alerts</button>
-      <button id="tab-port-equity" type="button" class="tab" role="tab" aria-selected="false">📈 Equity XLS Analyzer &amp; Live Monitor</button>
+      <button id="tab-port-fdrd" type="button" class="tab active" role="tab" aria-selected="true">Deposits &amp; Alerts</button>
+      <button id="tab-port-equity" type="button" class="tab" role="tab" aria-selected="false">Equity XLS Analyzer</button>
     </div>
 
     <section id="panel-port-fdrd" class="planner-grid">
       <div class="card">
-        <h2 data-i18n="port_add_h">Add Existing FD or RD</h2>
-        <form id="portfolio-form" class="mode-form" novalidate>
+        <details class="guide-toggle">
+          <summary data-i18n="port_add_h">+ Add Existing FD or RD</summary>
+          <form id="portfolio-form" class="mode-form" novalidate>
           <div class="form-grid">
             <div class="form-field">
               <label for="dep_holder_name" data-i18n="lbl_holder">Account Holder / Family Member</label>
