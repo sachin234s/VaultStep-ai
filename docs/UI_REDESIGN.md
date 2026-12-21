@@ -27,4 +27,4 @@ English, Hindi, Kannada. Every key exists in all three dictionaries in `static/i
 - **Voice**: browser Web Speech API only. Opt-in button, hidden if unsupported, language follows the UI (en-IN/hi-IN/kn-IN), transcript goes into the text box for editing. A privacy note says the browser's speech service may send audio to its provider and VaultStep stores none. Approved header change: `Permissions-Policy: microphone=(self)` in `app/security.py`.
 - **Goals**: builder starts with one goal, add up to 3 (button or chips), remove any, always keep one.
 - Fixed: `_parse_indian_amount` crashed on stray commas.
-- Still to do: translate remaining planner wizard/results strings into hi/kn.
+- Planner results page (hero, captions, deposit cards, tune sheet, disclaimer) now fully localized (en/hi/kn); describe-it now keeps wizard state in step with the built plan and reads "5000 a month" as an income target.

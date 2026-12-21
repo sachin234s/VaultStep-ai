@@ -171,6 +171,13 @@ def parse_natural_language_goal(prompt: str) -> dict[str, Any]:
         candidate = _parse_indian_amount(income_match.group(1), income_match.group(2))
         if candidate < corpus * 0.2:
             expected_monthly = candidate
+    elif re.search(r"(?:₹|rs\.?)?\s*[\d][\d,.]*\s*(?:k|thousand)?\s*(?:a|per|each|every|/)\s*month", lower):
+        m2 = re.search(r"(?:₹|rs\.?)?\s*([\d][\d,.]*)\s*(k|thousand)?\s*(?:a|per|each|every|/)\s*month", lower)
+        candidate = _parse_indian_amount(m2.group(1), m2.group(2))
+        if 1000 <= candidate < corpus * 0.2:
+            expected_monthly = candidate
+        elif wants_income:
+            expected_monthly = round(corpus * 0.0055, -2)
     elif wants_income:
         expected_monthly = round(corpus * 0.0055, -2)  # realistic ~6.6% p.a. expectation cue
 
@@ -326,7 +333,7 @@ def understand_natural_goal(prompt: str) -> dict[str, Any]:
         add("amount", payload["corpus_inr"], not corpus_explicit)
         add("months", payload["horizon_months"], not re.search(r"\b\d{1,3}\s*(?:year|years|yr|yrs|month|months|mo|mos)\b", lower))
         if payload.get("expected_monthly_income_inr", 0) > 0:
-            add("income", payload["expected_monthly_income_inr"], not re.search(r"(?:income|pension)\s*(?:of)?\s*(?:rs\.?|₹)?\s*\d", lower))
+            add("income", payload["expected_monthly_income_inr"], not (re.search(r"(?:income|pension)\s*(?:of)?\s*(?:rs\.?|₹)?\s*\d", lower) or re.search(r"\d\s*(?:k|thousand)?\s*(?:a|per|each|every|/)\s*month", lower)))
         if payload.get("goal_context"):
             add("purpose", payload["goal_context"], False)
     add("tax", payload["tax_slab_pct"], not explicit_tax)

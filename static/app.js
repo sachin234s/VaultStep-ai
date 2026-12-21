@@ -2091,10 +2091,10 @@
     const fill = document.getElementById("wizard-progress-fill");
     const bar = document.querySelector(".wizard-progress-bar");
     const live = document.getElementById("wizard-live-status");
-    const labels = ["Goal", "Amount", "Duration", "Your Plan"];
+    const labels = [t("plnt_st_goal"), t("plnt_st_amount"), t("plnt_st_duration"), t("plnt_st_plan")];
     if (fill) fill.style.width = `${state.step * 25}%`;
     if (bar) bar.setAttribute("aria-valuenow", String(state.step));
-    if (live) live.textContent = `Step ${state.step} of 4 · ${labels[state.step - 1]}`;
+    if (live) live.textContent = tpl("plnt_step_n", { n: state.step, label: labels[state.step - 1] });
     syncUrlAndStorage(push);
     trackFunnel("wizard_step_viewed", state.step);
     const activeH1 = document.querySelector(`#wiz-step-${state.step} h1`);
@@ -2122,8 +2122,8 @@
       if (goalsBuilder) goalsBuilder.classList.toggle("hidden", state.goal !== "goals");
       if (state.goal === "goals") {
         if (stepUpWrap) stepUpWrap.classList.remove("hidden");
-        if (amtTitle) amtTitle.textContent = "How much can you save each month?";
-        if (amtLabel) amtLabel.textContent = "Monthly Savings (₹)";
+        if (amtTitle) amtTitle.textContent = t("plnt_amt_title_goals");
+        if (amtLabel) amtLabel.textContent = t("plnt_amt_lbl_goals");
         if (amtInp && Number(amtInp.value) > 200000) {
           state.amount = 35000;
           amtInp.value = "35000";
@@ -2131,8 +2131,8 @@
         }
       } else {
         if (stepUpWrap) stepUpWrap.classList.add("hidden");
-        if (amtTitle) amtTitle.textContent = "How much are you planning to invest?";
-        if (amtLabel) amtLabel.textContent = "Amount (₹)";
+        if (amtTitle) amtTitle.textContent = t("wiz_s2_h");
+        if (amtLabel) amtLabel.textContent = t("plnt_amt_lbl");
         if (amtSlider) { amtSlider.min = "50000"; amtSlider.max = "5000000"; amtSlider.step = "50000"; }
       }
       const badge = document.getElementById("wiz-amount-compact");
@@ -2174,7 +2174,7 @@
     am.setAttribute("aria-label", "Goal cost");
     const sel = document.createElement("select");
     sel.className = "wg-yrs"; sel.setAttribute("aria-label", "Every N years");
-    [1, 2, 3, 5].forEach((y) => { const o = document.createElement("option"); o.value = String(y); o.textContent = "Every " + y + "Y"; if (y === Number(yrs)) o.selected = true; sel.appendChild(o); });
+    [1, 2, 3, 5].forEach((y) => { const o = document.createElement("option"); o.value = String(y); o.textContent = tpl("plnt_every_y", { n: y }); if (y === Number(yrs)) o.selected = true; sel.appendChild(o); });
     const rm = document.createElement("button");
     rm.type = "button"; rm.className = "btn btn-secondary btn-sm wg-remove"; rm.textContent = "✕";
     row.append(nm, am, sel, rm);
@@ -2197,6 +2197,17 @@
   });
   refreshGoalRows();
   window.addEventListener("vs:lang-changed", refreshGoalRows);
+  window.addEventListener("vs:lang-changed", () => {
+    // Re-apply the parts of the wizard that JS writes (titles, step label, results text).
+    const isGoalsMode = state.goal === "goals";
+    const tl = document.getElementById("wiz-amt-title"), lb = document.getElementById("wiz-amt-label");
+    if (tl) tl.textContent = isGoalsMode ? t("plnt_amt_title_goals") : t("wiz_s2_h");
+    if (lb) lb.textContent = isGoalsMode ? t("plnt_amt_lbl_goals") : t("plnt_amt_lbl");
+    const live = document.getElementById("wizard-live-status");
+    const labs = [t("plnt_st_goal"), t("plnt_st_amount"), t("plnt_st_duration"), t("plnt_st_plan")];
+    if (live && state.step >= 1 && state.step <= 4) live.textContent = tpl("plnt_step_n", { n: state.step, label: labs[state.step - 1] });
+    if (state.step === 4 && lastPlanRaw) renderResults(lastPlanRaw);
+  });
 
   if (amtInp && amtSlider) {
     let hintTimer = null;
@@ -2304,7 +2315,9 @@
     showStep(1);
   });
 
+  let lastPlanRaw = null;
   function renderResults(raw) {
+    lastPlanRaw = raw;
     const data = (raw && raw.strategy) ? raw.strategy : (raw || {});
     const skel = document.getElementById("wiz-skeleton");
     const body = document.getElementById("wiz-results-body");
@@ -2318,16 +2331,16 @@
     const heroCap = document.getElementById("res-hero-caption");
     const assump = document.getElementById("res-assumptions-text");
     if (state.goal === "income") {
-      if (heroNum) heroNum.textContent = `₹${Math.round(s.monthly_net_income_inr || 0).toLocaleString("en-IN")} / mo after tax`;
+      if (heroNum) heroNum.textContent = tpl("plnt_hero_inc", { n: Math.round(s.monthly_net_income_inr || 0).toLocaleString("en-IN") });
       if (heroCap) {
-        let cap = `Projected maturity ${compactINR(s.total_projected_maturity_inr)} at ${s.weighted_avg_rate_pct || 0}% avg`;
+        let cap = tpl("plnt_hero_inc_cap", { mat: compactINR(s.total_projected_maturity_inr), rate: s.weighted_avg_rate_pct || 0 });
         const wantInc = Number(document.getElementById("wiz-target-income")?.value || 0);
         const gotInc = Math.round(s.monthly_net_income_inr || 0);
         if (wantInc > 0 && gotInc > 0 && gotInc < wantInc * 0.995) {
           const needed = Math.ceil((state.amount * wantInc) / gotInc / 10000) * 10000;
-          cap += `. Your target is ₹${Math.round(wantInc).toLocaleString("en-IN")}/mo, so this falls short by ₹${(wantInc - gotInc).toLocaleString("en-IN")}. Reaching it at these rates needs about ${compactINR(needed)}.`;
+          cap += tpl("plnt_hero_short", { want: Math.round(wantInc).toLocaleString("en-IN"), gap: (wantInc - gotInc).toLocaleString("en-IN"), need: compactINR(needed) });
         } else if (wantInc > 0 && gotInc >= wantInc * 0.995) {
-          cap += `. This meets your ₹${Math.round(wantInc).toLocaleString("en-IN")}/mo target.`;
+          cap += tpl("plnt_hero_met", { want: Math.round(wantInc).toLocaleString("en-IN") });
         }
         heroCap.textContent = cap;
       }
@@ -2336,21 +2349,21 @@
         const gross = Math.round(s.monthly_gross_income_inr);
         const net = Math.round(s.monthly_net_income_inr || 0);
         const taxAmt = Math.max(0, gross - net);
-        recEl.textContent = `Gross ₹${gross.toLocaleString("en-IN")} − tax ₹${taxAmt.toLocaleString("en-IN")} = ₹${net.toLocaleString("en-IN")}/mo`;
+        recEl.textContent = tpl("plnt_recon", { g: gross.toLocaleString("en-IN"), t: taxAmt.toLocaleString("en-IN"), n: net.toLocaleString("en-IN") });
       }
     } else if (state.goal === "growth") {
-      if (heroNum) heroNum.textContent = `${compactINR(s.total_projected_maturity_inr)} at maturity`;
-      if (heroCap) heroCap.textContent = `${s.weighted_avg_rate_pct || 0}% weighted rate over ${state.months} months`;
+      if (heroNum) heroNum.textContent = tpl("plnt_hero_growth", { mat: compactINR(s.total_projected_maturity_inr) });
+      if (heroCap) heroCap.textContent = tpl("plnt_hero_growth_cap", { rate: s.weighted_avg_rate_pct || 0, m: state.months });
     } else if (state.goal === "goals") {
-      if (heroNum) heroNum.textContent = `${compactINR(s.projected_5yr_surplus_corpus_inr || s.total_allocated_monthly_inr)} 5-yr surplus`;
-      if (heroCap) heroCap.textContent = `${state.stepUp}% yearly step-up · over 5 years`;
+      if (heroNum) heroNum.textContent = tpl("plnt_hero_goals", { n: compactINR(s.projected_5yr_surplus_corpus_inr || s.total_allocated_monthly_inr) });
+      if (heroCap) heroCap.textContent = tpl("plnt_hero_goals_cap", { p: state.stepUp });
     }
     if (assump) {
-      const rbiMap = { NEUTRAL: "neutral", RATE_CUT_EXPECTED: "rate cut", RATE_HIKE_EXPECTED: "rate hike" };
-      const rbiLabel = rbiMap[state.policy] || "neutral";
-      const goalLbl = state.goal === "income" ? "Monthly income" : state.goal === "growth" ? "Grow money" : "Save for goals";
-      const bankLbl = state.banks.length ? state.banks.map((b) => b.toUpperCase()).join(", ") : "Best rates (auto)";
-      assump.innerHTML = `<div class="input-row" aria-label="Your inputs"><button type="button" class="chip" data-jump="1">${goalLbl}</button><button type="button" class="chip" data-jump="2">${compactINR(state.amount)}</button><button type="button" class="chip" data-jump="3">${state.months}m</button><button type="button" class="chip" data-jump="2">${state.senior ? "60+" : "Under 60"}</button><button type="button" class="chip" id="btn-assump-banks">${bankLbl}</button></div><div class="muted">${state.tax}% tax · RBI outlook: ${rbiLabel}</div>`;
+      const rbiMap = { NEUTRAL: t("plnt_rbi_s_neutral"), RATE_CUT_EXPECTED: t("plnt_rbi_s_cut"), RATE_HIKE_EXPECTED: t("plnt_rbi_s_hike") };
+      const rbiLabel = rbiMap[state.policy] || t("plnt_rbi_s_neutral");
+      const goalLbl = state.goal === "income" ? t("plnt_goal_income") : state.goal === "growth" ? t("plnt_goal_growth") : t("plnt_goal_goals");
+      const bankLbl = state.banks.length ? state.banks.map((b) => b.toUpperCase()).join(", ") : t("plnt_banks_auto");
+      assump.innerHTML = `<div class="input-row" aria-label="Your inputs"><button type="button" class="chip" data-jump="1">${goalLbl}</button><button type="button" class="chip" data-jump="2">${compactINR(state.amount)}</button><button type="button" class="chip" data-jump="3">${state.months}m</button><button type="button" class="chip" data-jump="2">${state.senior ? "60+" : t("plnt_under60")}</button><button type="button" class="chip" id="btn-assump-banks">${bankLbl}</button></div><div class="muted">${tpl("plnt_assump_tail", { tax: state.tax, rbi: rbiLabel })}</div>`;
       assump.querySelectorAll("[data-jump]").forEach((b) => b.addEventListener("click", () => showStep(Number(b.dataset.jump))));
       document.getElementById("btn-assump-banks")?.addEventListener("click", () => document.getElementById("btn-wiz-tune")?.click());
     }
@@ -2374,15 +2387,16 @@
       goalName: x.goal_name || x.name || "",
     }));
 
+    const payLbl = (p) => ({ Monthly: t("plnt_pay_monthly"), Cumulative: t("plnt_pay_cum"), "Monthly RD": t("plnt_pay_rd") }[p] || p);
     const whereSub = document.getElementById("res-where-sub");
     const whenSub = document.getElementById("res-when-sub");
-    if (whereSub) whereSub.textContent = `${compactINR(state.amount)} is spread across ${planDeposits.length} bank${planDeposits.length === 1 ? "" : "s"} within the ₹5L insured limit.`;
+    if (whereSub) whereSub.textContent = tpl("plnt_where_sub", { amt: compactINR(state.amount), n: planDeposits.length });
     const payKinds = new Set(planDeposits.map((d) => d.payout));
     if (whenSub) whenSub.textContent = state.goal === "income"
       ? (payKinds.has("Monthly") && payKinds.has("Cumulative")
-        ? "Monthly-payout deposits pay interest every month and return your principal on these dates. Cumulative ones pay everything on their date."
-        : payKinds.has("Cumulative") ? "Each deposit pays interest and principal together on these dates." : "Each deposit pays monthly and returns your principal on these dates.")
-      : "Each deposit compounds quarterly and matures on these dates.";
+        ? t("plnt_when_mixed")
+        : payKinds.has("Cumulative") ? t("plnt_when_cum") : t("plnt_when_mon"))
+      : t("plnt_when_grow");
 
     const donut = document.getElementById("res-donut-chart");
     if (donut && !isGoals) {
@@ -2399,14 +2413,14 @@
       const legend = top4.map((d, i) => {
         const pct = Math.round((d.amount / total) * 100);
         const isSfb = d.tier === "SFB";
-        return `<div class="legend-row" data-dep="${d.letter}" tabindex="0"><span><i class="legend-dot legend-dot-${i % 4}"></i> <strong>${d.letter}</strong> · ${esc(d.bank)} (${pct}%)</span><span class="tabular-nums">${compactINR(d.amount)} · ${isSfb ? "⚠ Small finance bank" : "🛡 DICGC"}</span></div>`;
+        return `<div class="legend-row" data-dep="${d.letter}" tabindex="0"><span><i class="legend-dot legend-dot-${i % 4}"></i> <strong>${d.letter}</strong> · ${esc(d.bank)} (${pct}%)</span><span class="tabular-nums">${compactINR(d.amount)} · ${isSfb ? t("plnt_sfb_badge") : t("plnt_dicgc_badge")}</span></div>`;
       }).join("");
       const allSfb = planDeposits.length > 0 && planDeposits.every((d) => d.tier === "SFB");
       const anySfb = planDeposits.some((d) => d.tier === "SFB");
       const sfbNote = anySfb
-        ? `<p class="muted">${allSfb ? "All the banks here are small finance banks. " : ""}Small finance banks are RBI-regulated and insured by DICGC up to ₹5L per bank, like larger banks. They offer higher rates because they compete for deposits, and they carry more risk than big banks. Each amount here stays within the insured limit.</p>`
+        ? `<p class="muted">${allSfb ? t("plnt_sfb_all") : ""}${t("plnt_sfb_note")}</p>`
         : "";
-      donut.innerHTML = `<div class="donut-layout"><svg viewBox="0 0 42 42" width="120" height="120" role="img" aria-label="Where your money goes">${segs}</svg><div class="donut-legend">${legend}</div></div>${sfbNote}`;
+      donut.innerHTML = `<div class="donut-layout"><svg viewBox="0 0 42 42" width="120" height="120" role="img" aria-label="${t("plnt_where")}">${segs}</svg><div class="donut-legend">${legend}</div></div>${sfbNote}`;
     }
 
     const ladder = document.getElementById("res-ladder-chart");
@@ -2421,11 +2435,11 @@
     const checklist = document.getElementById("res-checklist");
     if (checklist) {
       checklist.innerHTML = planDeposits.map((d, i) => {
-        return `<details class="card" data-dep="${d.letter}"><summary><strong>${d.goalName ? `${d.letter} · Open RD for ${esc(d.goalName)} · ${esc(d.bank)}` : `${d.letter} · Open FD · ${esc(d.bank)}`}</strong><div class="muted tabular-nums">${compactINR(d.amount)} | ${d.tenure} mo | ${d.rate.toFixed(2)}%</div></summary><p class="muted">Payout: ${d.payout} · Tier: ${esc(d.tier)}</p>${d.amount < 25000 && !d.goalName ? `<p class="muted">Small amount: check the bank's minimum deposit before opening. You can add it to the largest deposit instead; the plan stays within the insured limit as long as that deposit stays under ₹5L.</p>` : ""}<button type="button" class="btn btn-secondary btn-sm btn-copy-dep" data-copy="${esc(d.bank)} | ${compactINR(d.amount)} | ${d.tenure}m | ${d.rate.toFixed(2)}%">Copy details</button></details>`;
+        return `<details class="card" data-dep="${d.letter}"><summary><strong>${d.goalName ? `${d.letter} · ${tpl("plnt_open_rd", { g: esc(d.goalName), b: esc(d.bank) })}` : `${d.letter} · ${tpl("plnt_open_fd", { b: esc(d.bank) })}`}</strong><div class="muted tabular-nums">${compactINR(d.amount)} | ${d.tenure} ${t("plnt_mo")} | ${d.rate.toFixed(2)}%</div></summary><p class="muted">${tpl("plnt_payout_line", { p: payLbl(d.payout), t: esc(d.tier) })}</p>${d.amount < 25000 && !d.goalName ? `<p class="muted">${t("plnt_small_dep")}</p>` : ""}<button type="button" class="btn btn-secondary btn-sm btn-copy-dep" data-copy="${esc(d.bank)} | ${compactINR(d.amount)} | ${d.tenure}m | ${d.rate.toFixed(2)}%">${t("plnt_copy")}</button></details>`;
       }).join("");
       checklist.querySelectorAll(".btn-copy-dep").forEach((b) => {
         b.addEventListener("click", async () => {
-          try { await navigator.clipboard.writeText(b.dataset.copy || ""); showToast("Deposit details copied"); } catch {}
+          try { await navigator.clipboard.writeText(b.dataset.copy || ""); showToast(t("plnt_copied")); } catch {}
         });
       });
     }
@@ -2585,7 +2599,7 @@
     state.banks = checked.map((c) => c.value);
     const step3Btn = document.getElementById("btn-step3-banks");
     if (step3Btn) {
-      if (!state.banks.length) step3Btn.textContent = "Banks: Best rates for you (auto) ›";
+      if (!state.banks.length) step3Btn.textContent = t("plnt_sel_auto");
       else {
         const names = state.banks.slice(0, 2).map((b) => b.toUpperCase());
         step3Btn.textContent = `Banks: ${names.join(", ")}${state.banks.length > 2 ? ` +${state.banks.length - 2}` : ""} ›`;
@@ -2693,6 +2707,21 @@
     nlBusy = true;
     try {
       const res = await apiFetch("/api/plan/natural", { method: "POST", body: JSON.stringify({ prompt: txt }) });
+      // Keep the wizard's state in step with what was actually built, so the results page reads correctly.
+      const pi = res.parsed_input || {};
+      if (res.parsed_mode === "monthly_goals") {
+        state.goal = "goals";
+        state.amount = Number(pi.monthly_savings_inr || state.amount);
+        if (pi.annual_step_up_pct !== undefined) state.stepUp = Number(pi.annual_step_up_pct);
+      } else {
+        state.goal = Number(pi.expected_monthly_income_inr || 0) > 0 ? "income" : "growth";
+        state.amount = Number(pi.corpus_inr || state.amount);
+        if (pi.horizon_months) state.months = Number(pi.horizon_months);
+        const ti = document.getElementById("wiz-target-income");
+        if (ti) ti.value = state.goal === "income" ? String(Math.round(pi.expected_monthly_income_inr)) : "";
+      }
+      if (pi.tax_slab_pct !== undefined) state.tax = Number(pi.tax_slab_pct);
+      state.senior = !!pi.senior_citizen;
       closeNl();
       nlShowCompose();
       showStep(4);

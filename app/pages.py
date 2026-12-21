@@ -217,8 +217,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </aside>
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=23" defer></script>
-  <script src="/static/app.js?v=42" defer></script>
+  <script src="/static/i18n.js?v=25" defer></script>
+  <script src="/static/app.js?v=45" defer></script>
 </body>
 </html>"""
 
@@ -304,14 +304,14 @@ def render_plan_wizard_page(csrf_token: str) -> str:
         </div>
         <div id="wiz-target-income-wrap" class="form-field">
           <div class="label-with-hint">
-            <label for="wiz-target-income">Target monthly income after tax (₹, optional)</label>
+            <label for="wiz-target-income" data-i18n="plnt_target_inc">Target monthly income after tax (₹, optional)</label>
             <span id="wiz-income-hint" class="hint-badge tabular-nums">Auto: highest sustainable</span>
           </div>
           <input id="wiz-target-income" type="number" class="tabular-nums" min="0" max="10000000" step="500" placeholder="Auto: highest sustainable income" />
         </div>
         <div id="wiz-stepup-wrap" class="form-field hidden">
           <div class="label-with-hint">
-            <label for="wiz-stepup-input">Yearly savings increment (%)</label>
+            <label for="wiz-stepup-input" data-i18n="plnt_stepup_lbl">Yearly savings increment (%)</label>
             <span id="wiz-stepup-val" class="hint-badge tabular-nums">10%</span>
           </div>
           <input id="wiz-stepup-input" type="range" min="0" max="30" step="5" value="10" aria-label="Yearly increment percentage" />
@@ -358,8 +358,8 @@ def render_plan_wizard_page(csrf_token: str) -> str:
           <button id="btn-goals-banks" type="button" class="btn btn-secondary btn-block">Banks: Best rates for you (auto) ›</button>
         </div>
         <div class="wizard-actions">
-          <button id="wiz-back-goals" type="button" class="btn btn-secondary">Back</button>
-          <button id="wiz-submit-goals" type="button" class="btn btn-primary btn-lg">See my plan</button>
+          <button id="wiz-back-goals" type="button" class="btn btn-secondary" data-i18n="plnt_back">Back</button>
+          <button id="wiz-submit-goals" type="button" class="btn btn-primary btn-lg" data-i18n="plnt_see_plan">See my plan</button>
         </div>
       </section>
 
@@ -373,7 +373,7 @@ def render_plan_wizard_page(csrf_token: str) -> str:
           <button type="button" class="seg-btn" data-months="60">5Y</button>
         </div>
         <div class="form-field">
-          <label for="wiz-months-custom">Or custom months (6–120)</label>
+          <label for="wiz-months-custom" data-i18n="plnt_custom_months">Or custom months (6–120)</label>
           <input id="wiz-months-custom" type="number" class="tabular-nums" min="6" max="120" value="36" />
         </div>
         <div class="form-field">
@@ -399,32 +399,32 @@ def render_plan_wizard_page(csrf_token: str) -> str:
             <p id="res-hero-caption" class="muted"></p>
             <p id="res-assumptions-line" class="assumptions-line muted">
               <span id="res-assumptions-text">20% tax · Standard · Neutral RBI · Auto banks</span>
-              <button id="btn-tune-inline" type="button" class="btn-link">Tune</button>
+              <button id="btn-tune-inline" type="button" class="btn-link" data-i18n="plnt_tune_inline">Tune</button>
             </p>
             <p id="res-choices-changed" class="muted"></p>
             <p class="muted disclaimer-line">
-              Educational estimate, not investment advice
+              <span data-i18n="plnt_disclaimer">Educational estimate, not investment advice</span>
               <button type="button" class="info-trigger" data-info="disclaimer" aria-label="About this estimate">ⓘ</button>
             </p>
           </div>
 
           <div id="res-error-card" class="card hidden" role="alert">
-            <strong id="res-error-title">Unable to generate plan</strong>
+            <strong id="res-error-title" data-i18n="plnt_err_title">Unable to generate plan</strong>
             <p id="res-error-msg" class="muted"></p>
-            <button id="btn-reset-filters" type="button" class="btn btn-secondary btn-sm">Reset filters &amp; retry</button>
+            <button id="btn-reset-filters" type="button" class="btn btn-secondary btn-sm" data-i18n="plnt_reset">Reset filters &amp; retry</button>
           </div>
 
           <div id="res-visuals-lump" class="visuals-grid">
             <div class="card">
               <div class="card-header">
-                <h2>Where your money goes <button type="button" class="info-trigger" data-info="dicgc" aria-label="DICGC ₹5L cap info">ⓘ</button></h2>
+                <h2><span data-i18n="plnt_where">Where your money goes</span> <button type="button" class="info-trigger" data-info="dicgc" aria-label="DICGC ₹5L cap info">ⓘ</button></h2>
                 <p id="res-where-sub" class="muted"></p>
               </div>
               <div id="res-donut-chart" class="chart-wrap"></div>
             </div>
             <div class="card">
               <div class="card-header">
-                <h2>When you get it back <button type="button" class="info-trigger" data-info="compounding" aria-label="Quarterly compounding info">ⓘ</button></h2>
+                <h2><span data-i18n="plnt_when">When you get it back</span> <button type="button" class="info-trigger" data-info="compounding" aria-label="Quarterly compounding info">ⓘ</button></h2>
                 <p id="res-when-sub" class="muted"></p>
               </div>
               <div id="res-ladder-chart" class="chart-wrap"></div>
@@ -433,29 +433,29 @@ def render_plan_wizard_page(csrf_token: str) -> str:
 
           <div id="res-visuals-goals" class="card hidden">
             <div class="card-header">
-              <h2>Monthly deposit vs goal cost</h2>
+              <h2 data-i18n="plnt_chart_goal">Monthly deposit vs goal cost</h2>
             </div>
             <div id="res-stepup-chart" class="chart-wrap"></div>
           </div>
 
           <div class="card">
-            <h2>Do this next</h2>
+            <h2 data-i18n="plnt_next">Do this next</h2>
             <div id="res-checklist" class="checklist-grid"></div>
           </div>
 
           <details class="guide-toggle">
-            <summary>Show the math <button type="button" class="info-trigger" data-info="tds" aria-label="TDS 194A info">ⓘ</button></summary>
+            <summary><span data-i18n="plnt_math">Show the math</span> <button type="button" class="info-trigger" data-info="tds" aria-label="TDS 194A info">ⓘ</button></summary>
             <div id="res-math-panel" class="muted"></div>
           </details>
         </div>
 
         <div class="sticky-action-bar">
-          <button id="btn-wiz-save" type="button" class="btn btn-primary">Save plan</button>
-          <button id="btn-wiz-tune" type="button" class="btn btn-secondary">Tune</button>
-          <button id="btn-wiz-restart" type="button" class="btn-link btn-danger-link">Start over</button>
+          <button id="btn-wiz-save" type="button" class="btn btn-primary" data-i18n="plnt_save">Save plan</button>
+          <button id="btn-wiz-tune" type="button" class="btn btn-secondary" data-i18n="plnt_tune">Tune</button>
+          <button id="btn-wiz-restart" type="button" class="btn-link btn-danger-link" data-i18n="plnt_restart">Start over</button>
           <span id="restart-confirm-bar" class="hidden">
-            <button id="btn-wiz-restart-yes" type="button" class="btn btn-secondary btn-sm">Confirm</button>
-            <button id="btn-wiz-restart-no" type="button" class="btn-link btn-sm">Cancel</button>
+            <button id="btn-wiz-restart-yes" type="button" class="btn btn-secondary btn-sm" data-i18n="plnt_confirm">Confirm</button>
+            <button id="btn-wiz-restart-no" type="button" class="btn-link btn-sm" data-i18n="plnt_cancel">Cancel</button>
           </span>
         </div>
       </section>
@@ -496,13 +496,13 @@ def render_plan_wizard_page(csrf_token: str) -> str:
     <div id="tune-sheet-backdrop" class="sheet-backdrop hidden" aria-hidden="true"></div>
     <div id="tune-sheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-label="Tune plan assumptions">
       <div class="sheet-head">
-        <h2>Tune plan</h2>
+        <h2 data-i18n="plnt_tune_title">Tune plan</h2>
         <button id="btn-close-tune-sheet" type="button" class="btn btn-secondary btn-sm" aria-label="Close">✕</button>
       </div>
       <div class="form-field">
-        <label for="tune-tax">Tax Bracket (%)</label>
+        <label for="tune-tax" data-i18n="plnt_tax_lbl">Tax bracket (%)</label>
         <select id="tune-tax">
-          <option value="0">0% (Exempt)</option>
+          <option value="0" data-i18n="plnt_tax_zero">0% (Exempt)</option>
           <option value="5">5%</option>
           <option value="10">10%</option>
           <option value="20" selected>20%</option>
@@ -510,11 +510,11 @@ def render_plan_wizard_page(csrf_token: str) -> str:
         </select>
       </div>
       <div class="form-field">
-        <label for="tune-policy">RBI Rate Outlook</label>
+        <label for="tune-policy" data-i18n="plnt_rbi_lbl">RBI rate outlook</label>
         <select id="tune-policy">
-          <option value="NEUTRAL" selected>Neutral</option>
-          <option value="RATE_CUT_EXPECTED">Rate Cut Expected</option>
-          <option value="RATE_HIKE_EXPECTED">Rate Hike Expected</option>
+          <option value="NEUTRAL" selected data-i18n="plnt_rbi_neutral">Neutral</option>
+          <option value="RATE_CUT_EXPECTED" data-i18n="plnt_rbi_cut">Rate cut expected</option>
+          <option value="RATE_HIKE_EXPECTED" data-i18n="plnt_rbi_hike">Rate hike expected</option>
         </select>
       </div>
       <div class="form-field">

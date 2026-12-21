@@ -127,5 +127,13 @@ class TestPlannerEndpoints(unittest.TestCase):
         self.assertIn("camera=()", r.headers["Permissions-Policy"])
 
 
+class MonthlyPhraseTests(unittest.TestCase):
+    def test_amount_per_month_is_read_as_income_target(self):
+        from app.ai_layer import parse_natural_language_goal
+        r = parse_natural_language_goal("I have 10 lakh for 3 years and want 5000 a month")
+        self.assertEqual(r["payload"]["expected_monthly_income_inr"], 5000.0)
+
+
 if __name__ == "__main__":
     unittest.main()
+
