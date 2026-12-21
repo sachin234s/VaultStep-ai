@@ -31,8 +31,12 @@ PAGE_META: dict[str, dict[str, str]] = {
         "description": "Step-by-step Indian FD & RD strategy wizard.",
     },
     "/portfolio": {
-        "title": f"My Existing FDs, RDs & Maturity Alerts | {APP_NAME}",
+        "title": f"My Deposits: FD & RD Maturity Tracker | {APP_NAME}",
         "description": "Track your existing Indian bank FDs and RDs, receive 5-day and 1-month maturity alerts, check per-holder ₹5L DICGC safety, and get AI reinvestment strategies.",
+    },
+    "/equity": {
+        "title": f"My Equity Holdings Analyzer | {APP_NAME}",
+        "description": "Upload your broker holdings to see sector concentration, LTCG/STCG tax windows and what to watch. Educational analytics only, not investment advice.",
     },
     "/rates": {
         "title": f"Indian Bank FD & RD Interest Rates & Alerts | {APP_NAME}",
@@ -88,10 +92,10 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=18" />
+  <link rel="stylesheet" href="/static/styles.css?v=24" />
 </head>
 <body data-page="{escape_html(path)}">
-  <div id="top-load-bar" class="top-load-bar{' is-active' if path in ('/', '/portfolio', '/rates', '/account') else ''}" role="progressbar" aria-label="Loading page content" aria-hidden="true"></div>
+  <div id="top-load-bar" class="top-load-bar{' is-active' if path in ('/', '/portfolio', '/equity', '/rates', '/account') else ''}" role="progressbar" aria-label="Loading page content" aria-hidden="true"></div>
   <a class="skip-link" href="#main-content">Skip to main content</a>
   <header class="site-header">
     <div class="container header-inner">
@@ -102,6 +106,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
       <nav class="main-nav" aria-label="Primary navigation">
         <a href="/plan" data-i18n="nav_planner" class="{'active' if path in ('/', '/plan') else ''}">Plan</a>
         <a href="/portfolio" data-i18n="nav_portfolio" class="{'active' if path == '/portfolio' else ''}">Deposits</a>
+        <a href="/equity" data-i18n="nav_equity" class="{'active' if path == '/equity' else ''}">Equity</a>
         <a href="/rates" data-i18n="nav_rates" class="{'active' if path == '/rates' else ''}">Rates</a>
         <a href="/account" data-i18n="nav_account" class="{'active' if path == '/account' else ''}">Account</a>
       </nav>
@@ -141,7 +146,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
         <h3 data-i18n="footer_h1">Platform &amp; Compliance</h3>
         <ul class="footer-links">
           <li><a href="/" data-i18n="nav_planner">Dual-Mode Strategy Planner</a></li>
-          <li><a href="/portfolio" data-i18n="nav_portfolio">Existing FD/RD Tracker &amp; Maturity Alerts</a></li>
+          <li><a href="/portfolio" data-i18n="foot_deposits">FD/RD tracker and maturity alerts</a></li>
+          <li><a href="/equity" data-i18n="foot_equity">Equity holdings analyzer</a></li>
           <li><a href="/rates" data-i18n="nav_rates">Live Bank Rate Matrix &amp; Alerts</a></li>
           <li><a href="/account" data-i18n="nav_account">Account &amp; Role Management</a></li>
           <li><a href="/privacy" data-i18n="nav_privacy">Privacy Policy (DPDP Act 2023)</a></li>
@@ -214,8 +220,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </aside>
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=13" defer></script>
-  <script src="/static/app.js?v=28" defer></script>
+  <script src="/static/i18n.js?v=19" defer></script>
+  <script src="/static/app.js?v=35" defer></script>
 </body>
 </html>"""
 
@@ -612,33 +618,77 @@ def render_rates_page(csrf_token: str) -> str:
 def render_portfolio_page(csrf_token: str) -> str:
     dep_bank_options = _bank_options_html(use_short=False)
     body = f"""
-    <section class="page-header">
-      <div class="label-with-hint">
-        <div>
-          <h1 data-i18n="port_title">My Existing FDs, RDs &amp; Maturity Alerts</h1>
-          <p class="muted" data-i18n="port_sub">Track deposits across family members, get alerted 1 month &amp; 5 days before maturity, and view personalized reinvestment strategies.</p>
-        </div>
-        <button id="btn-load-sample-portfolio" type="button" class="btn btn-secondary btn-sm" data-i18n="btn_sample_port">Load Sample Family Deposits (4-Day &amp; 22-Day Alerts)</button>
+    <section class="page-header port-head">
+      <div>
+        <h1 data-i18n="port_title">My deposits</h1>
+        <p class="muted" data-i18n="port_sub">Track deposits across family members, get alerted 1 month &amp; 5 days before maturity, and see what to do with the money.</p>
+      </div>
+      <div class="port-head-actions">
+        <button id="btn-open-add-dep" type="button" class="btn btn-primary" data-i18n="dep_add">Add deposit</button>
+        <button id="btn-load-sample-portfolio" type="button" class="btn btn-link btn-sm" data-i18n="btn_sample_port">Load sample family deposits</button>
       </div>
     </section>
 
-    <section id="port-hero-card" class="card hero-result-card">
-      <h1 id="port-hero-number" class="hero-number tabular-nums">₹0</h1>
-      <p id="port-hero-caption" class="muted">Loading your deposits...</p>
+    <section id="port-hero-card" class="port-summary">
+      <div class="ps-item">
+        <span class="ps-label" data-i18n="dep_maturity_value">Maturity value</span>
+        <strong id="port-hero-number" class="ps-value tabular-nums">&#8377;&mdash;</strong>
+        <span id="port-hero-caption" class="ps-note muted" data-i18n="dep_loading">Loading your deposits...</span>
+      </div>
+      <div class="ps-item">
+        <span class="ps-label" data-i18n="dep_next">Next to mature</span>
+        <strong id="port-next" class="ps-value">&mdash;</strong>
+        <span id="port-next-note" class="ps-note muted"></span>
+      </div>
+      <div class="ps-item">
+        <span class="ps-label" data-i18n="dep_needs_action">Needs action</span>
+        <strong id="port-action" class="ps-value tabular-nums">&mdash;</strong>
+        <span id="port-action-note" class="ps-note muted"></span>
+      </div>
     </section>
 
-    <section id="portfolio-alerts-banner" class="alert-strip hidden" aria-live="polite"></section>
+    <section id="port-runway" class="port-runway hidden"></section>
 
-    <div class="tabs" role="tablist" aria-label="Portfolio asset tabs">
-      <button id="tab-port-fdrd" type="button" class="tab active" role="tab" aria-selected="true">Deposits &amp; Alerts</button>
-      <button id="tab-port-equity" type="button" class="tab" role="tab" aria-selected="false">Equity XLS Analyzer</button>
-    </div>
+    <section id="panel-port-fdrd" class="port-layout">
+      <div class="port-main">
+        <div class="port-list-head">
+          <h2 data-i18n="port_list_h">Deposits, soonest first</h2>
+        </div>
+        <div id="portfolio-list" class="dep-list">
+          <p class="muted loading-inline"><span class="spinner" aria-hidden="true"></span> <span data-i18n="dep_loading">Loading your deposits...</span></p>
+        </div>
+        <div id="portfolio-pager" class="pager-bar hidden"></div>
+      </div>
 
-    <section id="panel-port-fdrd" class="planner-grid">
-      <div class="card">
-        <details class="guide-toggle">
-          <summary data-i18n="port_add_h">+ Add Existing FD or RD</summary>
-          <form id="portfolio-form" class="mode-form" novalidate>
+      <aside class="port-rail">
+        <section id="portfolio-alerts-banner" class="rail-block hidden" aria-live="polite"></section>
+        <section class="rail-block">
+          <h3 class="rail-h" data-i18n="dep_insurance_h">Deposit insurance</h3>
+          <div id="portfolio-dicgc-box"></div>
+        </section>
+        <section class="rail-block">
+          <label class="rail-h" for="port-policy-select" data-i18n="dep_outlook_h">Rate outlook for rollover ideas</label>
+          <select id="port-policy-select">
+            <option value="RATE_CUT_EXPECTED" selected data-i18n="dep_out_cut">Rate cut expected</option>
+            <option value="HOLD_NEUTRAL" data-i18n="dep_out_hold">Rates on hold</option>
+            <option value="RATE_HIKE_EXPECTED" data-i18n="dep_out_hike">Rate hike expected</option>
+          </select>
+        </section>
+        <section class="rail-block">
+          <h3 class="rail-h" data-i18n="dep_shares_h">Own shares as well?</h3>
+          <p class="muted rail-fine" data-i18n="dep_shares_p">See concentration, tax windows and what to watch in your stock holdings.</p>
+          <a class="btn btn-secondary btn-sm" href="/equity" data-i18n="dep_shares_btn">Open equity analyzer</a>
+        </section>
+        <div id="portfolio-summary-kpis" class="hidden"></div>
+      </aside>
+    </section>
+
+    <dialog id="add-dep-dialog" class="dep-dialog" aria-labelledby="add-dep-title">
+      <div class="dep-dialog-head">
+        <h2 id="add-dep-title" data-i18n="dep_dialog_h">Add a deposit</h2>
+        <button id="btn-close-add-dep" type="button" class="btn btn-secondary btn-sm" data-i18n="dep_close">Close</button>
+      </div>
+      <form id="portfolio-form" class="mode-form" novalidate>
           <div class="form-grid">
             <div class="form-field">
               <label for="dep_holder_name" data-i18n="lbl_holder">Account Holder / Family Member</label>
@@ -688,82 +738,87 @@ def render_portfolio_page(csrf_token: str) -> str:
             <input id="dep_notes" name="notes" type="text" maxlength="160" placeholder="e.g. Emergency FD or Car down payment" />
           </div>
           <div id="portfolio-form-error" class="form-alert hidden" role="alert"></div>
-          <button id="btn-portfolio-submit" type="submit" class="btn btn-primary btn-block" data-i18n="btn_save_dep">Save Deposit &amp; Check Alerts</button>
+          <button id="btn-portfolio-submit" type="submit" class="btn btn-primary btn-block" data-i18n="btn_save_dep">Save deposit</button>
         </form>
-      </div>
+    </dialog>
 
-      <div class="card">
-        <div class="card-header">
-          <h2 data-i18n="port_list_h">Tracked Deposits &amp; Reinvestment Playbook</h2>
-          <select id="port-policy-select" aria-label="Reinvestment policy outlook">
-            <option value="RATE_CUT_EXPECTED" selected>Rate-Cut Expected</option>
-            <option value="HOLD_NEUTRAL">Neutral / Hold</option>
-            <option value="RATE_HIKE_EXPECTED">Rate-Hike Expected</option>
-          </select>
-        </div>
-        <div id="portfolio-summary-kpis" class="kpi-grid"></div>
-        <div id="portfolio-dicgc-box"></div>
-        <div id="portfolio-list" class="split-cards">
-          <p class="muted loading-inline"><span class="spinner" aria-hidden="true"></span> Loading your deposits...</p>
-        </div>
-        <div id="portfolio-pager" class="pager-bar hidden"></div>
-      </div>
-    </section>
-
-    <!-- Unique Indian Equity XLS/CSV + FD/RD Wealth Bridge & Multi-Agent Analyzer -->
-    <section id="panel-port-equity" class="card copilot-section hidden">
-      <div class="card-header">
-        <div>
-          <h2 data-i18n="eq_bridge_h">Equity XLS / CSV Portfolio Analyzer &amp; FD/RD Rebalance Bridge</h2>
-          <p class="muted" data-i18n="eq_bridge_sub">Upload your broker .xlsx or .csv holdings (PAN/Aadhaar scrubbed automatically) to monitor sector concentration, LTCG/STCG tax windows, earnings watchpoints, and profit-to-FD sweeps.</p>
-        </div>
-        <button id="btn-load-sample-equity" type="button" class="btn btn-secondary btn-sm" data-i18n="eq_btn_sample">Load Sample Equity Portfolio (8 Stocks)</button>
-      </div>
-      <div id="equity-abnormal-banner" class="alert-strip hidden" role="alert" aria-live="assertive"></div>
-      <div class="sebi-warning-box" role="note">
-        <strong>SEBI Regulatory Warning (Educational Simulation):</strong> VaultStep is NOT a SEBI-registered Investment Adviser or Research Analyst. Stock concentration flags, LTCG/STCG tax windows, earnings watchpoints, and profit-to-FD suggestions are AI-assisted educational analytics—not Buy/Sell recommendations or price predictions.
-      </div>
-      <form id="equity-upload-form" class="mode-form" novalidate>
-        <div class="eq-upload-grid">
-          <div class="form-field">
-            <label for="equity-file">Broker Holdings File (.xlsx, .csv, .xls — max 512 KB)</label>
-            <input id="equity-file" type="file" accept=".xlsx,.csv,.xls,.txt" />
-          </div>
-          <div class="form-field">
-            <label for="equity-goal">Monitoring &amp; Analytics Goal</label>
-            <input id="equity-goal" type="text" maxlength="240" value="Monitor my equity portfolio for concentration, earnings risks, STCG/LTCG tax, and safe FD profit-sweep ideas." />
-          </div>
-          <button id="btn-equity-analyze" type="submit" class="btn btn-primary" data-i18n="eq_btn_analyze">Upload &amp; Run Agentic Analysis</button>
-        </div>
-        <div class="eq-actions-row">
-          <label class="muted"><input type="checkbox" id="equity-live-search" disabled /> Include live NSE earnings &amp; disclosure web search (SuperAdmin only)</label>
-          <label class="muted"><input type="checkbox" id="equity-auto-monitor" checked /> Real-time anomaly monitor (60s auto-scan)</label>
-          <button id="btn-equity-ask-only" type="button" class="btn btn-secondary btn-sm">Re-Run Goal on Current Holdings</button>
-          <button id="btn-clear-equity" type="button" class="btn btn-secondary btn-sm">Clear Equity Data (DPDP)</button>
-        </div>
-        <div id="equity-error" class="form-alert hidden" role="alert"></div>
-      </form>
-      <div id="equity-kpis" class="kpi-grid hidden"></div>
-      <div id="equity-insights" class="hidden"></div>
-      <div id="equity-copilot-box" class="hidden" aria-live="polite"></div>
-      <div id="equity-table-wrap" class="table-wrap hidden">
-        <table class="data-table" id="equity-holdings-table">
-          <thead>
-            <tr>
-              <th>Stock</th>
-              <th>Sector</th>
-              <th>Invested / Current</th>
-              <th>P&amp;L</th>
-              <th>Weight &amp; Tax</th>
-              <th>Educational Action Cue &amp; Watch</th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </div>
-    </section>
     """
     return _layout("/portfolio", csrf_token, body)
+
+
+def render_equity_page(csrf_token: str) -> str:
+    body = """
+    <section class="page-header port-head">
+      <div>
+        <h1 data-i18n="eq_title">My equity</h1>
+        <p class="muted" data-i18n="eq_sub">See where your stock holdings are concentrated and what is worth a look.</p>
+      </div>
+      <div class="port-head-actions">
+        <button id="btn-open-upload-eq" type="button" class="btn btn-primary" data-i18n="eq_upload">Upload holdings</button>
+        <button id="btn-load-sample-equity" type="button" class="btn btn-link btn-sm" data-i18n="eq_btn_sample">Load sample portfolio</button>
+      </div>
+    </section>
+
+    <details class="eq-notice">
+      <summary><span data-i18n="eq_notice_short">Educational analytics, not investment advice.</span> <span class="eq-notice-more" data-i18n="eq_notice_more">Read more</span></summary>
+      <p data-i18n="eq_notice_full">VaultStep is not a SEBI-registered Investment Adviser or Research Analyst. Concentration flags, LTCG/STCG tax windows, earnings watchpoints and profit-to-FD ideas are AI-assisted and educational. They are not buy or sell recommendations or price predictions.</p>
+    </details>
+
+    <details id="equity-abnormal-banner" class="eq-alert hidden" role="alert"></details>
+
+    <section id="equity-kpis" class="port-summary hidden"></section>
+
+    <section id="equity-sectors" class="eq-sectors hidden"></section>
+
+    <section id="equity-empty" class="dep-list dep-empty">
+      <p><strong data-i18n="eq_empty_h">No equity holdings yet.</strong></p>
+      <p class="muted" data-i18n="eq_empty_p">Upload a .xlsx or .csv export from your broker (PAN and Aadhaar numbers are removed automatically), or load a sample to look around.</p>
+      <div class="port-head-actions eq-empty-actions">
+        <button type="button" class="btn btn-primary" data-open-upload data-i18n="eq_upload">Upload holdings</button>
+      </div>
+    </section>
+
+    <section id="equity-layout" class="port-layout hidden">
+      <div class="port-main">
+        <div class="port-list-head"><h2 data-i18n="eq_holdings_h">Holdings, largest first</h2></div>
+        <div id="equity-holdings" class="dep-list"></div>
+        <div id="equity-copilot-box" class="hidden" aria-live="polite"></div>
+      </div>
+
+      <aside class="port-rail">
+        <div id="equity-insights"></div>
+        <details class="rail-block rail-fold">
+          <summary class="rail-h" data-i18n="eq_monitor_h">Monitoring and data</summary>
+          <label class="rail-check"><input type="checkbox" id="equity-auto-monitor" checked /> <span data-i18n="eq_scan">Scan for unusual moves every 60 seconds</span></label>
+          <label class="rail-check"><input type="checkbox" id="equity-live-search" disabled /> <span data-i18n="eq_live">Include live NSE disclosures (SuperAdmin only)</span></label>
+          <div class="rail-actions">
+            <button id="btn-equity-ask-only" type="button" class="btn btn-secondary btn-sm" data-i18n="eq_rerun">Re-run goal check</button>
+            <button id="btn-clear-equity" type="button" class="btn btn-link btn-sm" data-i18n="eq_clear">Clear equity data</button>
+          </div>
+        </details>
+      </aside>
+    </section>
+
+    <dialog id="upload-eq-dialog" class="dep-dialog" aria-labelledby="upload-eq-title">
+      <div class="dep-dialog-head">
+        <h2 id="upload-eq-title" data-i18n="eq_upload">Upload holdings</h2>
+        <button id="btn-close-upload-eq" type="button" class="btn btn-secondary btn-sm" data-i18n="dep_close">Close</button>
+      </div>
+      <form id="equity-upload-form" class="mode-form" novalidate>
+        <div class="form-field">
+          <label for="equity-file" data-i18n="eq_file_lbl">Broker holdings file (.xlsx, .csv or .xls, up to 512 KB)</label>
+          <input id="equity-file" type="file" accept=".xlsx,.csv,.xls,.txt" />
+        </div>
+        <div class="form-field">
+          <label for="equity-goal" data-i18n="eq_goal_lbl">What should we check?</label>
+          <input id="equity-goal" type="text" maxlength="240" value="Monitor my equity portfolio for concentration, earnings risks, STCG/LTCG tax, and safe FD profit-sweep ideas." />
+        </div>
+        <div id="equity-error" class="form-alert hidden" role="alert"></div>
+        <button id="btn-equity-analyze" type="submit" class="btn btn-primary btn-block" data-i18n="eq_btn_analyze">Upload and analyze</button>
+      </form>
+    </dialog>
+    """
+    return _layout("/equity", csrf_token, body)
 
 
 def render_account_page(csrf_token: str) -> str:
@@ -842,8 +897,6 @@ def render_account_page(csrf_token: str) -> str:
             <select id="reg_role">
               <option value="USER" selected>Individual / Family Saver (USER)</option>
               <option value="SENIOR">Senior Citizen 60+ (SENIOR — +0.50% &amp; ₹1L TDS)</option>
-              <option value="ADMIN">Bank Rate Admin (ADMIN)</option>
-              <option value="SUPERADMIN">Super Admin (SUPERADMIN — First-User Owner Setup)</option>
             </select>
           </div>
           <div id="reg_bootstrap_hint" class="info-box hidden"></div>

@@ -25,6 +25,7 @@ from app.security import (
     verify_password,
 )
 from app.telemetry import _JsonLogFormatter, configure_logging, get_logger
+from tests._helpers import seed_superadmin
 from tests.test_security_and_api import _InMemoryHandler, _parse_raw_http_response
 
 
@@ -208,13 +209,11 @@ class TestSecurityHardening(unittest.TestCase):
         csrf = json.loads(s_body.decode("utf-8"))["csrf_token"]
 
         # Bootstrap SuperAdmin
+        seed_superadmin(self.db_path, "sec_super", "SuperSecure123")
         st_sup, _, sup_raw = self._req(
-            "POST",
-            "/api/auth/register",
-            {"username": "sec_super", "password": "SuperSecure123", "role": "SUPERADMIN"},
-            csrf=csrf,
+            "POST", "/api/auth/login", {"username": "sec_super", "password": "SuperSecure123"}, csrf=csrf
         )
-        self.assertEqual(st_sup, 201)
+        self.assertEqual(st_sup, 200)
         sup_csrf = json.loads(sup_raw.decode("utf-8"))["csrf_token"]
 
         # Sole SUPERADMIN self-delete must fail cleanly (422)

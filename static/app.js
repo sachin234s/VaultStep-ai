@@ -140,16 +140,16 @@
     if (!containerEl || !copilot) return;
     containerEl.classList.remove("hidden");
     const traceHtml = (copilot.agent_trace || [])
-      .map((step) => `<span class="agent-step-pill">${esc(step)}</span>`)
+      .map((step) => `<span class="agent-step-pill">${esc(svText(step))}</span>`)
       .join("");
     const citesHtml = (copilot.citations || []).length
-      ? `<div class="muted"><strong>Grounded Sources:</strong><ul class="citation-list">${copilot.citations
+      ? `<div class="muted"><strong>${esc(t("sv_src"))}:</strong><ul class="citation-list">${copilot.citations
           .map((c) => `<li><a href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.title || c.url)}</a></li>`)
           .join("")}</ul></div>`
       : "";
     containerEl.innerHTML = `
       <div class="agent-trace-row">${traceHtml}<span class="pill">${esc(copilot.model || "multi-agent")}</span></div>
-      <div class="copilot-answer-box">${esc(copilot.answer || "")}</div>
+      <div class="copilot-answer-box">${esc(String(copilot.answer || "").split("\n").map((ln) => (ln.startsWith("• ") ? "• " + svText(ln.slice(2)) : svText(ln))).join("\n"))}</div>
       ${citesHtml}
     `;
   }
@@ -331,7 +331,7 @@
   async function submitGlobalCopilotPrompt(text) {
     if (!copilotOutput) return;
     if (copilotError) copilotError.textContent = "";
-    await withButtonBusy(btnCopilotAsk, "Analyzing...", async () => {
+    await withButtonBusy(btnCopilotAsk, t("busy_analyzing"), async () => {
       copilotOutput.classList.remove("hidden");
       copilotOutput.innerHTML = '<span class="loading-inline"><span class="spinner" aria-hidden="true"></span> Running multi-agent tools...</span>';
       try {
@@ -368,6 +368,65 @@
 
   const i18n = window.VS_I18N || { getLang: () => "en", setLang: () => {}, t: (k) => k, applyTranslations: () => {} };
   const t = (k) => i18n.t(k);
+  // Fill {name} placeholders so word order can differ per language.
+  const tpl = (k, vars = {}) => t(k).replace(/\{(\w+)\}/g, (_, n) => (vars[n] !== undefined ? vars[n] : `{${n}}`));
+
+  // Server-written sentences (equity analysis, DICGC notes) are matched to their fixed shape and
+  // rebuilt from translations. Anything that does not match is shown as the server wrote it.
+  const SV_RULES = [
+    [/^High Sector Concentration: (.+) is ([\d.]+)% of equity/, "sv_sec_conc", ["s", "p"]],
+    [/^Abnormal Sector Skew: (.+) is ([\d.]+)% of your equity/, "sv_sec_skew", ["s", "p"]],
+    [/^Safety Cushion Alert: Equities form ([\d.]+)% of your combined (\S+) wealth/, "sv_cushion", ["p", "w"]],
+    [/^Single-Stock Concentration: (\S+) is ([\d.]+)% of equity/, "sv_stock_conc", ["s", "p"]],
+    [/^Single-Stock Skew: (\S+) is ([\d.]+)% of equity/, "sv_stock_skew", ["s", "p"]],
+    [/^Drawdown Alert: (\S+) is down (-?[\d.]+)% \((.+?)\) /, "sv_drawdown", ["s", "p", "a"]],
+    [/^Outsized Gain: (\S+) is up \+?([\d.]+)%/, "sv_gain", ["s", "p"]],
+    [/^Tax Window: (\S+) reaches LTCG .* in (\d+) day/, "sv_taxwin", ["s", "n"]],
+    [/^Tax-Harvesting Window: You hold (\S+) in LTCG gains; up to (\S+) can/, "sv_harvest", ["a", "b"]],
+    [/^Equity-to-FD Safety Bridge: Sweeping ~(\S+) of/, "sv_bridge", ["a"]],
+    [/^Wealth Mix Balanced/, "sv_balanced", []],
+    [/^Goal Alignment Applied: Reviewed against your objective \S+ "(.*)"\.?$/, "sv_goal", ["g"]],
+    [/^Rebalance \/ Harvest LTCG/, "sv_cue_rebal", []],
+    [/^Profit-Lock Watch/, "sv_cue_lock", []],
+    [/^Drawdown & Earnings Review/, "sv_cue_draw", []],
+    [/^Wait (\d+)d for LTCG Tax Rate/, "sv_cue_wait", ["n"]],
+    [/^Monitor Quarterly Disclosures/, "sv_cue_mon", []],
+    [/^\+([\d.]+)% LTCG eligible .*overweight ([\d.]+)%/, "sv_why_rebal", ["p", "w"]],
+    [/^Strong \+([\d.]+)% long-term gain/, "sv_why_lock", ["p"]],
+    [/^Down (-?[\d.]+)% vs cost/, "sv_why_draw", ["p"]],
+    [/^Currently STCG .*holding (\d+) more day/, "sv_why_wait", ["n"]],
+    [/^Balanced weight; watch next quarterly/, "sv_why_mon", []],
+    [/^LTCG \(>=1Y\)$/, "sv_ltcg", []],
+    [/^STCG \(<1Y\)$/, "sv_stcg", []],
+    [/^Orchestrator Agent:/, "sv_tr_orch", []],
+    [/^Deposit Risk Agent:/, "sv_tr_dep", []],
+    [/^Equity Quant & Tax Agent:/, "sv_tr_eq", []],
+    [/^Equity Holdings \((\d+) stocks\): Value (\S+) \(Unrealized P&L (\S+) \/ ([+\-\d.]+)%\), ([\d.]+)% of combined/, "sv_eqh", ["n", "v", "g", "p", "w"]],
+    [/^FD\/RD Portfolio: (\d+) tracked deposit\(s\), projected maturity (\S+)\./, "sv_fdp", ["n", "a"]],
+    [/^(.+): combined maturity exposure \((.+?)\) exceeds/, "sv_dicgc", ["who", "a"]],
+  ];
+  const SV_SECTORS = { "Banking": "bank", "IT Services": "it", "Energy & Telecom": "enrg_tel", "Energy": "enrg", "Power": "pwr", "Telecom": "tel", "Auto": "auto", "Pharma": "pharma", "FMCG": "fmcg", "Diversified": "div" };
+  const svText = (msg) => {
+    const m0 = String(msg == null ? "" : msg);
+    for (const [re, key, names] of SV_RULES) {
+      const m = re.exec(m0);
+      if (m) {
+        const vars = {};
+        names.forEach((n, i) => { vars[n] = m[i + 1]; });
+        if (key === "sv_why_draw") vars.p = String(vars.p).replace("-", "");
+        return tpl(key, vars);
+      }
+    }
+    return m0;
+  };
+  const svSector = (name) => (SV_SECTORS[name] ? t("sv_sec_" + SV_SECTORS[name]) : name);
+  const svMaturity = (a) => {
+    const amt = (/\((₹[^)]*)\)/.exec(a.message || "") || [])[1] || "";
+    const who = `${a.holder_name} • ${a.bank_name} ${a.deposit_type}${amt ? " (" + amt + ")" : ""}`;
+    const key = a.stage === "MATURED" ? "sv_al_matured" : a.stage === "URGENT_5_DAY" ? "sv_al_urgent" : "sv_al_notice";
+    return tpl(key, { who, n: Math.max(0, a.days_to_maturity) });
+  };
+  const dateLocale = () => ({ hi: "hi-IN", kn: "kn-IN" }[i18n.getLang()] || "en-IN");
 
   i18n.applyTranslations();
 
@@ -532,7 +591,7 @@
       simForm.addEventListener("submit", async (e) => {
         e.preventDefault();
         const submitBtn = simForm.querySelector('button[type="submit"]');
-        await withButtonBusy(submitBtn, "Updating...", async () => {
+        await withButtonBusy(submitBtn, t("busy_updating"), async () => {
           const bankId = document.getElementById("sim-bank").value;
           const deltaBps = Number(document.getElementById("sim-delta").value);
           const sess = lastSessionSnapshot || await getSessionSnapshot().catch(() => ({}));
@@ -571,70 +630,155 @@
       matInput.value = dt.toISOString().slice(0, 10);
     }
 
+    const fmtDay = (iso) => {
+      const dt = new Date(`${iso}T00:00:00`);
+      return Number.isNaN(dt.getTime()) ? String(iso) : dt.toLocaleDateString(dateLocale(), { day: "numeric", month: "short", year: "numeric" });
+    };
+    const daysLabel = (n) => (n <= 0 ? t("dep_matured") : n === 1 ? t("dep_days_one") : tpl("dep_days_other", { n }));
+    const daysBare = (n) => (n <= 0 ? t("dep_matured") : n === 1 ? t("dep_bare_one") : tpl("dep_bare_other", { n }));
+    const stageOf = (d) =>
+      d.alert_stage === "URGENT_5_DAY" || d.alert_stage === "MATURED" || d.days_to_maturity <= 5
+        ? "urgent"
+        : d.alert_stage === "NOTICE_1_MONTH" || d.days_to_maturity <= 30
+        ? "notice"
+        : "active";
+    const shortBank = (n) => { const m = String(n).match(/\(([^)]+)\)/); return m ? m[1] : String(n).replace(/ (Small Finance )?Bank.*$/i, ""); };
+
+    // Timeline of maturities. A square-root scale keeps deposits that mature within days of
+    // each other readable next to ones that mature in a year or two.
+    function renderRunway(deposits) {
+      const runway = document.getElementById("port-runway");
+      if (!runway) return;
+      if (!deposits.length) {
+        runway.classList.add("hidden");
+        runway.innerHTML = "";
+        return;
+      }
+      const maxDays = Math.max(90, ...deposits.map((d) => Math.max(0, d.days_to_maturity)));
+      const pos = (days) => Math.min(1, Math.sqrt(Math.max(0, days) / maxDays)) * 100;
+      const ticks = [[0, "dep_tick_today"], [30, "dep_tick_1m"], [180, "dep_tick_6m"], [365, "dep_tick_1y"], [730, "dep_tick_2y"]].filter(([n]) => n <= maxDays);
+      const sorted = deposits.slice().sort((x, y) => x.days_to_maturity - y.days_to_maturity);
+      runway.setAttribute("aria-label", t("dep_runway_aria"));
+      runway.classList.remove("hidden");
+      runway.innerHTML = `
+        <div class="runway-track">
+          ${ticks.map(([n, key]) => `<span class="runway-tick" data-pos="${pos(n).toFixed(2)}"><i></i>${esc(t(key))}</span>`).join("")}
+          ${sorted
+            .map(
+              (d, i) => `<button type="button" class="runway-dot stage-${stageOf(d)} ${i % 2 ? "flip" : ""}" data-pos="${pos(d.days_to_maturity).toFixed(2)}" data-dep-jump="${d.id}"
+                aria-label="${esc(d.bank_name)} ${esc(d.deposit_type)}, ${esc(daysLabel(d.days_to_maturity))}, ${esc(tpl("dep_matures_on", { date: fmtDay(d.maturity_date) }))}">
+                <span class="runway-pin"></span>
+                <span class="runway-label">${esc(shortBank(d.bank_name))} ${esc(d.deposit_type)}</span>
+              </button>`
+            )
+            .join("")}
+        </div>`;
+      // CSP forbids inline style attributes; positioning through the DOM API is allowed.
+      runway.querySelectorAll("[data-pos]").forEach((el) => { el.style.left = `${el.dataset.pos}%`; });
+      runway.querySelectorAll("[data-dep-jump]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const row = portList.querySelector(`[data-dep-row="${btn.dataset.depJump}"]`);
+          if (!row) return;
+          row.open = true;
+          row.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+          const sum = row.querySelector("summary");
+          if (sum) sum.focus({ preventScroll: true });
+        });
+      });
+    }
+
     function renderPortfolio(portfolio) {
       const s = portfolio.summary;
-      portKpis.innerHTML = `
-        <div class="kpi"><span>${esc(t("port_kpi_tracked"))}</span><strong>${s.total_deposits}</strong></div>
-        <div class="kpi"><span>${esc(t("port_kpi_alerts"))}</span><strong>${s.urgent_5_day_count} / ${s.notice_1_month_count}</strong></div>
-        <div class="kpi"><span>${esc(t("port_kpi_mat_total"))}</span><strong>${formatINR(s.total_estimated_maturity_inr)}</strong></div>
-      `;
+      const deposits = (portfolio.deposits || []).slice().sort((x, y) => x.days_to_maturity - y.days_to_maturity);
 
+      // Summary band
+      const heroNum = document.getElementById("port-hero-number");
+      const heroCap = document.getElementById("port-hero-caption");
+      const nextEl = document.getElementById("port-next");
+      const nextNote = document.getElementById("port-next-note");
+      const actEl = document.getElementById("port-action");
+      const actNote = document.getElementById("port-action-note");
+      heroCap.removeAttribute("data-i18n");
+      if (s.total_deposits > 0) {
+        heroNum.textContent = formatINR(s.total_estimated_maturity_inr);
+        heroCap.textContent = s.total_deposits === 1 ? t("dep_count_one") : tpl("dep_count_other", { n: s.total_deposits });
+        const nx = deposits[0];
+        nextEl.textContent = nx ? daysBare(nx.days_to_maturity) : "—";
+        nextNote.textContent = nx ? `${shortBank(nx.bank_name)} ${nx.deposit_type}, ${fmtDay(nx.maturity_date)}` : "";
+        const due = s.urgent_5_day_count + s.notice_1_month_count;
+        actEl.textContent = String(due);
+        actNote.textContent = due
+          ? tpl("dep_due_split", { u: s.urgent_5_day_count, m: s.notice_1_month_count })
+          : t("dep_due_none");
+      } else {
+        heroNum.textContent = "₹—";
+        heroCap.textContent = t("dep_none");
+        nextEl.textContent = "—";
+        nextNote.textContent = "";
+        actEl.textContent = "—";
+        actNote.textContent = "";
+      }
+
+      // Rail: what is coming up
       if (portfolio.maturity_alerts && portfolio.maturity_alerts.length) {
         portAlerts.classList.remove("hidden");
-        portAlerts.innerHTML = `🔔 <strong>${esc(t("port_alert_h"))}</strong><br/>` + portfolio.maturity_alerts.map((a) => `• ${esc(a.message)}`).join("<br/>");
+        portAlerts.innerHTML = `<h3 class="rail-h">${esc(t("dep_coming_up"))}</h3><ul class="rail-list">${portfolio.maturity_alerts
+          .map((a) => `<li>${esc(svMaturity(a))}</li>`)
+          .join("")}</ul>`;
       } else {
         portAlerts.classList.add("hidden");
+        portAlerts.innerHTML = "";
       }
 
       if (portfolio.dicgc_warnings && portfolio.dicgc_warnings.length) {
-        portDicgc.innerHTML = `<div class="banner-warn"><strong>DICGC ₹5L:</strong> ${portfolio.dicgc_warnings.map((w) => esc(w)).join(" | ")}</div>`;
+        portDicgc.innerHTML = portfolio.dicgc_warnings.map((w) => `<p class="rail-warn">${esc(svText(w))}</p>`).join("") +
+          `<p class="muted rail-fine">${esc(t("dep_dicgc_fine"))}</p>`;
       } else {
-        portDicgc.innerHTML = s.total_deposits > 0 ? `<div class="banner-ok">${esc(t("port_dicgc_ok"))}</div>` : "";
+        portDicgc.innerHTML = s.total_deposits > 0 ? `<p class="rail-ok">${esc(t("port_dicgc_ok"))}</p>` : `<p class="muted">${esc(t("dep_dicgc_add"))}</p>`;
       }
 
-      if (!portfolio.deposits.length) {
-        portList.innerHTML = `<p class="muted">${esc(t("port_empty"))}</p>`;
+      renderRunway(deposits);
+
+      if (!deposits.length) {
+        portList.innerHTML = `<div class="dep-empty">
+          <p><strong>${esc(t("dep_empty_h"))}</strong></p>
+          <p class="muted">${esc(t("dep_empty_p"))}</p>
+          <button type="button" class="btn btn-primary" data-open-add>${esc(t("dep_add"))}</button>
+        </div>`;
+        portList.querySelectorAll("[data-open-add]").forEach((b) => b.addEventListener("click", openAddDeposit));
         return;
       }
 
-      portList.innerHTML = portfolio.deposits
+      portList.innerHTML = deposits
         .map((d) => {
-          const badgeClass = d.alert_stage === "URGENT_5_DAY" || d.alert_stage === "MATURED"
-            ? "badge-urgent"
-            : d.alert_stage === "NOTICE_1_MONTH"
-            ? "badge-notice"
-            : "badge-active";
-          const badgeLabel = d.days_to_maturity <= 0
-            ? "MATURED"
-            : `${d.days_to_maturity} day(s) left`;
           const re = d.reinvestment_plan;
-          return `<div class="split-card">
-            <div class="split-card-top">
-              <div>
-                <span class="${badgeClass}">${esc(badgeLabel)}</span>
-                <strong> ${esc(d.holder_name)}${d.holder_is_senior ? " (60+)" : ""} — ${esc(d.bank_name)} (${esc(d.deposit_type)})</strong><br/>
-                <span class="muted">${d.deposit_type === "RD" ? "Monthly: " : "Principal: "}${formatINR(d.principal_or_monthly_inr)} @ ${Number(d.interest_rate_pct).toFixed(2)}% • Matures: ${esc(d.maturity_date)} ${d.auto_renew ? "• Auto-Renew ON" : ""}</span>
-                ${d.notes ? `<div class="muted">Note: ${esc(d.notes)}</div>` : ""}
+          const stage = stageOf(d);
+          const amt = d.deposit_type === "RD" ? `₹${Number(d.principal_or_monthly_inr).toLocaleString("en-IN")}${t("dep_monthly")}` : formatINR(d.principal_or_monthly_inr);
+          return `<details class="dep-row stage-${stage}" data-dep-row="${d.id}">
+            <summary>
+              <span class="dep-chip stage-${stage}">${esc(daysLabel(d.days_to_maturity))}</span>
+              <span class="dep-who">
+                <strong>${esc(d.bank_name)} <span class="dep-type">${esc(d.deposit_type)}</span></strong>
+                <small>${esc(d.holder_name)}${d.holder_is_senior ? " (60+)" : ""} · ${esc(tpl("dep_meta", { amt, rate: Number(d.interest_rate_pct).toFixed(2) }))}${d.auto_renew ? ` · ${esc(t("dep_auto_on"))}` : ""}</small>
+              </span>
+              <span class="dep-date">${esc(fmtDay(d.maturity_date))}</span>
+              <span class="dep-val tabular-nums">${formatINR(d.estimated_maturity_inr)}</span>
+            </summary>
+            <div class="dep-body">
+              ${d.notes ? `<p class="dep-note">${esc(d.notes)}</p>` : ""}
+              <p class="dep-next"><strong>${esc(t("dep_rollover"))}</strong> ${esc(re.summary)}</p>
+              <ul class="exec-steps-list steps-plain">${re.steps.map((st) => `<li>${esc(st)}</li>`).join("")}</ul>
+              <div class="dep-actions">
+                <button type="button" class="btn btn-secondary btn-sm btn-ics-dep" data-dep-idx="${d.id}">${esc(t("dep_ics"))}</button>
+                <button type="button" class="btn btn-link btn-sm btn-del-dep" data-dep-id="${d.id}">${esc(t("port_btn_remove"))}</button>
               </div>
-              <div class="split-card-metrics">
-                <strong>${formatINR(d.estimated_maturity_inr)}</strong><br/>
-                <span class="muted">${esc(t("port_est_mat"))}</span>
-              </div>
             </div>
-            <div class="reinvest-summary">
-              <strong>${esc(t("port_ai_reinvest"))}</strong> ${esc(re.summary)}
-            </div>
-            <details class="exec-details">
-              <summary>${esc(t("expand_steps"))}</summary>
-              <ul class="exec-steps-list">${re.steps.map((st) => `<li>${esc(st)}</li>`).join("")}</ul>
-            </details>
-            <div class="dep-actions">
-              <button type="button" class="btn btn-secondary btn-sm btn-ics-dep" data-dep-idx="${d.id}">📅 Add to Calendar (.ics)</button>
-              <button type="button" class="btn btn-secondary btn-sm btn-del-dep" data-dep-id="${d.id}">${esc(t("port_btn_remove"))}</button>
-            </div>
-          </div>`;
+          </details>`;
         })
         .join("");
+      // Open the most urgent deposit by default so the page leads with what needs doing.
+      const first = portList.querySelector(".dep-row.stage-urgent, .dep-row.stage-notice");
+      if (first) first.open = true;
 
       portList.querySelectorAll(".btn-ics-dep").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -673,7 +817,7 @@
           a.click();
           a.remove();
           URL.revokeObjectURL(url);
-          showToast("Calendar reminder (.ics) downloaded ✓");
+          showToast(`${t("dep_ics_done")} ✓`);
         });
       });
 
@@ -689,6 +833,20 @@
       renderPager(portPager, portfolio.pagination, (p) => loadPortfolio(p));
     }
 
+    const addDepDialog = document.getElementById("add-dep-dialog");
+    function openAddDeposit() {
+      if (addDepDialog && typeof addDepDialog.showModal === "function" && !addDepDialog.open) addDepDialog.showModal();
+    }
+    const btnOpenAdd = document.getElementById("btn-open-add-dep");
+    if (btnOpenAdd) btnOpenAdd.addEventListener("click", openAddDeposit);
+    const btnCloseAdd = document.getElementById("btn-close-add-dep");
+    if (btnCloseAdd) btnCloseAdd.addEventListener("click", () => addDepDialog && addDepDialog.close());
+    if (addDepDialog) {
+      addDepDialog.addEventListener("click", (e) => {
+        if (e.target === addDepDialog) addDepDialog.close();
+      });
+    }
+
     let portAbortCtrl = null;
     let portReqSeq = 0;
 
@@ -698,7 +856,7 @@
       portAbortCtrl = new AbortController();
       const mySeq = ++portReqSeq;
       if (portList) {
-        portList.innerHTML = '<p class="muted loading-inline"><span class="spinner" aria-hidden="true"></span> Loading your deposits...</p>';
+        portList.innerHTML = `<p class="muted loading-inline"><span class="spinner" aria-hidden="true"></span> ${esc(t("dep_loading"))}</p>`;
       }
       const pol = portPolicy ? portPolicy.value : "RATE_CUT_EXPECTED";
       const params = new URLSearchParams({
@@ -723,7 +881,7 @@
       const submitBtn = portfolioForm.querySelector('button[type="submit"]');
       errBox.classList.add("hidden");
       portfolioForm.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
-      await withButtonBusy(submitBtn, "Saving...", async () => {
+      await withButtonBusy(submitBtn, t("busy_saving"), async () => {
         try {
           await apiFetch("/api/portfolio", {
             method: "POST",
@@ -741,6 +899,7 @@
             }),
           });
           await loadPortfolio(1);
+          if (addDepDialog && addDepDialog.open) addDepDialog.close();
         } catch (err) {
           errBox.textContent = err.message || "Check deposit fields.";
           errBox.classList.remove("hidden");
@@ -756,7 +915,7 @@
 
     const btnSamplePort = document.getElementById("btn-load-sample-portfolio");
     btnSamplePort.addEventListener("click", async () => {
-      await withButtonBusy(btnSamplePort, "Loading...", async () => {
+      await withButtonBusy(btnSamplePort, t("busy_loading"), async () => {
         await apiFetch("/api/portfolio/sample", { method: "POST", body: "{}" });
         await loadPortfolio(1);
       });
@@ -764,8 +923,17 @@
     if (portPolicy) portPolicy.addEventListener("change", () => loadPortfolio(currPortPage));
     window.addEventListener("vs:lang-changed", () => loadPortfolio(currPortPage));
 
-    // Equity XLS / CSV Portfolio Analyzer & FD/RD Rebalance Bridge
-    const eqForm = document.getElementById("equity-upload-form");
+    loadPortfolio(1);
+    // Equity used to be a tab on this page; keep old ?tab=equity links working.
+    if (new URLSearchParams(window.location.search).get("tab") === "equity") {
+      window.location.replace("/equity");
+    }
+    return;
+  }
+
+  // ======================== EQUITY PAGE LOGIC ========================
+  const eqForm = document.getElementById("equity-upload-form");
+  if (eqForm) {
     const eqFileInput = document.getElementById("equity-file");
     const eqGoalInput = document.getElementById("equity-goal");
     const eqLiveSearch = document.getElementById("equity-live-search");
@@ -773,114 +941,148 @@
     const eqErr = document.getElementById("equity-error");
     const eqAbnBanner = document.getElementById("equity-abnormal-banner");
     const eqKpis = document.getElementById("equity-kpis");
+    const eqSectors = document.getElementById("equity-sectors");
     const eqInsights = document.getElementById("equity-insights");
     const eqCopilotBox = document.getElementById("equity-copilot-box");
-    const eqTableWrap = document.getElementById("equity-table-wrap");
-    const eqTbody = document.querySelector("#equity-holdings-table tbody");
+    const eqList = document.getElementById("equity-holdings");
+    const eqLayout = document.getElementById("equity-layout");
+    const eqEmpty = document.getElementById("equity-empty");
+    const eqDialog = document.getElementById("upload-eq-dialog");
+    let lastEquity = null;
 
-    const tabPortFdRd = document.getElementById("tab-port-fdrd");
-    const tabPortEq = document.getElementById("tab-port-equity");
-    const panelPortFdRd = document.getElementById("panel-port-fdrd");
-    const panelPortEq = document.getElementById("panel-port-equity");
-    function switchPortfolioTab(tab) {
-      const applySwitch = () => {
-        const isEq = tab === "equity";
-        if (tabPortFdRd) {
-          tabPortFdRd.classList.toggle("active", !isEq);
-          tabPortFdRd.setAttribute("aria-selected", isEq ? "false" : "true");
-        }
-        if (tabPortEq) {
-          tabPortEq.classList.toggle("active", isEq);
-          tabPortEq.setAttribute("aria-selected", isEq ? "true" : "false");
-        }
-        if (panelPortFdRd) panelPortFdRd.classList.toggle("hidden", isEq);
-        if (panelPortEq) panelPortEq.classList.toggle("hidden", !isEq);
-      };
-      if (typeof document.startViewTransition === "function") {
-        document.startViewTransition(applySwitch);
-      } else {
-        applySwitch();
-      }
+    function openEqUpload() {
+      if (eqDialog && typeof eqDialog.showModal === "function" && !eqDialog.open) eqDialog.showModal();
     }
-    if (tabPortFdRd) tabPortFdRd.addEventListener("click", () => switchPortfolioTab("fdrd"));
-    if (tabPortEq) tabPortEq.addEventListener("click", () => switchPortfolioTab("equity"));
-    if (new URLSearchParams(window.location.search).get("tab") === "equity") {
-      switchPortfolioTab("equity");
+    document.getElementById("btn-open-upload-eq")?.addEventListener("click", openEqUpload);
+    document.querySelectorAll("[data-open-upload]").forEach((b) => b.addEventListener("click", openEqUpload));
+    document.getElementById("btn-close-upload-eq")?.addEventListener("click", () => eqDialog && eqDialog.close());
+    if (eqDialog) eqDialog.addEventListener("click", (e) => { if (e.target === eqDialog) eqDialog.close(); });
+
+    const signed = (n) => `${n >= 0 ? "+" : ""}${formatINR(n)}`;
+    const pct = (n) => `${n > 0 ? "+" : ""}${n}%`;
+
+    // One stacked bar: share of the portfolio by sector (top four, the rest grouped).
+    function renderSectors(holdings) {
+      const bySector = new Map();
+      holdings.forEach((h) => bySector.set(svSector(h.sector), (bySector.get(svSector(h.sector)) || 0) + (Number(h.weight_pct) || 0)));
+      const ranked = [...bySector.entries()].sort((x, y) => y[1] - x[1]);
+      const top = ranked.slice(0, 4);
+      const rest = ranked.slice(4).reduce((sum, [, w]) => sum + w, 0);
+      if (rest > 0) top.push([t("eq_other"), rest]);
+      eqSectors.classList.remove("hidden");
+      eqSectors.innerHTML = `
+        <h2 class="eq-sectors-h">${esc(t("eq_sectors_h"))}</h2>
+        <div class="sector-bar" role="img" aria-label="${esc(top.map(([n, w]) => `${n} ${w.toFixed(1)}%`).join(", "))}">
+          ${top.map(([n, w], i) => `<span class="sector-seg seg-${i + 1}" data-w="${w.toFixed(2)}" title="${esc(n)} ${w.toFixed(1)}%"></span>`).join("")}
+        </div>
+        <ul class="sector-legend">
+          ${top.map(([n, w], i) => `<li><i class="dot seg-${i + 1}"></i>${esc(n)} <b>${w.toFixed(1)}%</b></li>`).join("")}
+        </ul>`;
+      eqSectors.querySelectorAll("[data-w]").forEach((el) => { el.style.width = `${el.dataset.w}%`; });
     }
 
     function renderEquityAnalysis(analysis) {
-      if (!analysis || !eqKpis || !eqTableWrap || !eqTbody) return;
+      if (!analysis || !eqKpis || !eqList) return;
+      lastEquity = analysis;
       const s = analysis.summary || {};
       if (!s.holdings_count) {
-        eqKpis.classList.add("hidden");
-        eqInsights.classList.add("hidden");
-        eqTableWrap.classList.add("hidden");
-        if (eqAbnBanner) eqAbnBanner.classList.add("hidden");
-        if (eqCopilotBox) eqCopilotBox.classList.add("hidden");
+        [eqKpis, eqSectors, eqLayout, eqAbnBanner, eqCopilotBox].forEach((el) => el && el.classList.add("hidden"));
+        if (eqEmpty) eqEmpty.classList.remove("hidden");
         return;
       }
+      if (eqEmpty) eqEmpty.classList.add("hidden");
+      eqKpis.classList.remove("hidden");
+      if (eqLayout) eqLayout.classList.remove("hidden");
+
+      // Compact alert: a one-line bar that opens to the details.
       const abn = analysis.abnormal_alerts || [];
       if (eqAbnBanner) {
         if (abn.length) {
           eqAbnBanner.classList.remove("hidden");
-          eqAbnBanner.innerHTML =
-            `🚨 <strong>Real-Time Abnormal Behaviour Detected (${abn.length}):</strong><br/>` +
-            abn.map((a) => `• ${esc(a.message)}`).join("<br/>");
+          eqAbnBanner.innerHTML = `<summary>${esc(abn.length === 1 ? t("eq_unusual_one") : tpl("eq_unusual_other", { n: abn.length }))}</summary>
+            <ul class="rail-list">${abn.map((a) => `<li>${esc(svText(a.message))}</li>`).join("")}</ul>`;
         } else {
           eqAbnBanner.classList.add("hidden");
         }
       }
-      eqKpis.classList.remove("hidden");
-      eqInsights.classList.remove("hidden");
-      eqTableWrap.classList.remove("hidden");
-      const pnlClass = s.unrealized_pnl_inr >= 0 ? "pnl-pos" : "pnl-neg";
-      eqKpis.innerHTML = `
-        <div class="kpi"><span>Equity Portfolio Value</span><strong>${formatINR(s.total_equity_inr)}</strong><span class="muted">${s.holdings_count} stock(s) • ${s.equity_share_pct}% of combined wealth</span></div>
-        <div class="kpi"><span>Unrealized Gain / Loss</span><strong class="${pnlClass}">${formatINR(s.unrealized_pnl_inr)} (${s.unrealized_pnl_pct > 0 ? "+" : ""}${s.unrealized_pnl_pct}%)</strong><span class="muted">Invested: ${formatINR(s.total_invested_inr)}</span></div>
-        <div class="kpi"><span>FD / RD Safety Base</span><strong>${formatINR(s.total_fd_rd_inr)}</strong><span class="muted">LTCG: ${formatINR(s.ltcg_gain_inr)} | STCG: ${formatINR(s.stcg_gain_inr)}</span></div>
-      `;
 
+      // Summary band: value, gain/loss, and how equity sits next to the person's FD/RD savings.
+      const up = s.unrealized_pnl_inr >= 0;
+      const eqShare = Number(s.equity_share_pct) || 0;
+      const hasFd = (s.total_fd_rd_inr || 0) > 0;
+      const stocks = s.holdings_count === 1 ? tpl("eq_stocks_one", { amt: formatINR(s.total_invested_inr) }) : tpl("eq_stocks_other", { n: s.holdings_count, amt: formatINR(s.total_invested_inr) });
+      eqKpis.innerHTML = `
+        <div class="ps-item">
+          <span class="ps-label">${esc(t("eq_val"))}</span>
+          <strong class="ps-value tabular-nums">${formatINR(s.total_equity_inr)}</strong>
+          <span class="ps-note muted">${esc(stocks)}</span>
+        </div>
+        <div class="ps-item">
+          <span class="ps-label">${esc(t("eq_gain"))}</span>
+          <strong class="ps-value tabular-nums ${up ? "pnl-pos" : "pnl-neg"}">${signed(s.unrealized_pnl_inr)}</strong>
+          <span class="ps-note muted">${esc(tpl("eq_gain_note", { pct: pct(s.unrealized_pnl_pct), lt: formatINR(s.ltcg_gain_inr), st: formatINR(s.stcg_gain_inr) }))}</span>
+        </div>
+        <div class="ps-item">
+          <span class="ps-label">${esc(t("eq_mix"))}</span>
+          ${hasFd
+            ? `<strong class="ps-value tabular-nums">${eqShare}% / ${Math.round((100 - eqShare) * 10) / 10}%</strong>
+               <span class="mix-bar" aria-hidden="true"><i data-w="${eqShare}"></i></span>
+               <span class="ps-note muted">${esc(tpl("eq_mix_deposits", { amt: formatINR(s.total_fd_rd_inr) }))} <a href="/portfolio">${esc(t("eq_view_deposits"))}</a></span>`
+            : `<strong class="ps-value">&mdash;</strong>
+               <span class="ps-note muted">${esc(t("eq_mix_empty")).replace("{link}", `<a href="/portfolio">${esc(t("eq_add_deposits"))}</a>`)}</span>`}
+        </div>`;
+      eqKpis.querySelectorAll("[data-w]").forEach((el) => { el.style.width = `${el.dataset.w}%`; });
+
+      renderSectors(analysis.holdings || []);
+
+      // Rail: only what is worth acting on. Notes are folded away until wanted.
       const flags = analysis.risk_flags || [];
       const recs = analysis.recommendations || [];
-      const sweepHref = s.suggested_fd_sweep_inr >= 25000
-        ? `<div class="banner-ok"><strong>Suggested Safe Rebalance:</strong> Consider sweeping ~${formatINR(s.suggested_fd_sweep_inr)} of LTCG gains into a staggered VaultStep FD/RD ladder. <a href="/?sweep=${Math.round(s.suggested_fd_sweep_inr)}">Build Profit-Lock FD Plan →</a></div>`
+      const sweep = s.suggested_fd_sweep_inr >= 25000
+        ? `<section class="rail-block rail-bridge"><h3 class="rail-h">${esc(t("eq_lock_h"))}</h3>
+             <p class="rail-fine">${esc(tpl("eq_lock_p", { amt: formatINR(s.suggested_fd_sweep_inr) }))}</p>
+             <a class="btn btn-primary btn-sm" href="/?sweep=${Math.round(s.suggested_fd_sweep_inr)}">${esc(t("eq_lock_btn"))}</a></section>`
         : "";
-      const wealthViz = buildDonutSvg("Wealth Mix (Equity vs Safe FD/RD)", [
-        { label: "Equity Holdings", value: s.total_equity_inr || 0 },
-        { label: "Safe FD / RD", value: s.total_fd_rd_inr || 0 },
-      ]);
       eqInsights.innerHTML = `
-        <div class="bento-viz-grid">
-          ${wealthViz}
-          <div class="viz-card">
-            <h4>Agentic Tax &amp; Wealth-Bridge Insights</h4>
-            ${recs.map((r) => `<div>• ${esc(r)}</div>`).join("")}
-          </div>
-        </div>
-        ${flags.length ? `<div class="banner-warn"><strong>Concentration &amp; Risk Alerts:</strong>${flags.map((f) => `<div>• ${esc(f)}</div>`).join("")}</div>` : ""}
-        ${sweepHref}
-      `;
+        ${flags.length ? `<section class="rail-block"><h3 class="rail-h">${esc(t("eq_watch_h"))}</h3><ul class="rail-list">${flags.map((f) => `<li>${esc(svText(f))}</li>`).join("")}</ul></section>` : ""}
+        ${sweep}
+        ${recs.length ? `<details class="rail-block rail-fold"><summary class="rail-h">${esc(t("eq_notes_h"))} (${recs.length})</summary><ul class="rail-list">${recs.map((r) => `<li>${esc(svText(r))}</li>`).join("")}</ul></details>` : ""}`;
 
-      eqTbody.innerHTML = (analysis.holdings || [])
+      // Holdings: one calm row each; details open on demand (same pattern as My Deposits).
+      eqList.innerHTML = (analysis.holdings || [])
+        .slice()
+        .sort((x, y) => (y.weight_pct || 0) - (x.weight_pct || 0))
         .map((h) => {
-          const pc = h.pnl_inr >= 0 ? "pnl-pos" : "pnl-neg";
-          return `<tr>
-            <td><strong>${esc(h.symbol)}</strong><div class="muted">${esc(h.company_name)}</div></td>
-            <td>${esc(h.sector)}</td>
-            <td>${formatINR(h.invested_inr)}<div class="muted">Now: ${formatINR(h.current_inr)}</div></td>
-            <td class="${pc}">${formatINR(h.pnl_inr)}<div>(${h.pnl_pct > 0 ? "+" : ""}${h.pnl_pct}%)</div></td>
-            <td>${h.weight_pct}%<div class="muted">${esc(h.tax_bucket)}</div></td>
-            <td><span class="pill">${esc(h.educational_cue)}</span><div class="muted">${esc(h.scenario_note)}</div></td>
-          </tr>`;
+          const gain = h.pnl_inr >= 0;
+          return `<details class="dep-row eq-row ${gain ? "is-up" : "is-down"}">
+            <summary>
+              <span class="dep-who"><strong>${esc(h.symbol)}</strong><small>${esc(h.company_name)}</small></span>
+              <span class="eq-weight"><span class="wbar"><i data-w="${Math.min(100, Number(h.weight_pct) || 0)}"></i></span><b>${h.weight_pct}%</b></span>
+              <span class="dep-val tabular-nums">${formatINR(h.current_inr)}</span>
+              <span class="eq-chip ${gain ? "pnl-pos" : "pnl-neg"}">${pct(h.pnl_pct)}</span>
+            </summary>
+            <div class="dep-body">
+              <dl class="eq-facts">
+                <div><dt>${esc(t("eq_invested"))}</dt><dd>${formatINR(h.invested_inr)}</dd></div>
+                <div><dt>${esc(t("eq_pnl"))}</dt><dd class="${gain ? "pnl-pos" : "pnl-neg"}">${signed(h.pnl_inr)}</dd></div>
+                <div><dt>${esc(t("eq_sector"))}</dt><dd>${esc(svSector(h.sector))}</dd></div>
+                <div><dt>${esc(t("eq_tax"))}</dt><dd>${esc(svText(h.tax_bucket))}</dd></div>
+              </dl>
+              <p><span class="pill">${esc(svText(h.educational_cue))}</span></p>
+              <p class="muted">${esc(svText(h.scenario_note))}</p>
+            </div>
+          </details>`;
         })
         .join("");
+      eqList.querySelectorAll("[data-w]").forEach((el) => { el.style.width = `${el.dataset.w}%`; });
     }
+    window.addEventListener("vs:lang-changed", () => { if (lastEquity) renderEquityAnalysis(lastEquity); });
 
     async function runEquityGoalCopilot() {
       if (!eqCopilotBox) return;
       const goal = (eqGoalInput && eqGoalInput.value.trim()) || "Monitor my equity portfolio for concentration, earnings risks, STCG/LTCG tax, and FD profit-sweep ideas.";
       eqCopilotBox.classList.remove("hidden");
-      eqCopilotBox.innerHTML = '<span class="loading-inline"><span class="spinner" aria-hidden="true"></span> Multi-agent copilot analyzing holdings &amp; disclosures...</span>';
+      eqCopilotBox.innerHTML = `<span class="loading-inline"><span class="spinner" aria-hidden="true"></span> ${esc(t("eq_analyzing"))}</span>`;
       try {
         const res = await apiFetch("/api/copilot/ask", {
           method: "POST",
@@ -903,17 +1105,17 @@
         const submitBtn = document.getElementById("btn-equity-analyze");
         const file = eqFileInput && eqFileInput.files && eqFileInput.files[0];
         if (!file) {
-          await withButtonBusy(submitBtn, "Analyzing...", () => runEquityGoalCopilot());
+          await withButtonBusy(submitBtn, t("busy_analyzing"), () => runEquityGoalCopilot());
           return;
         }
         if (file.size > 512 * 1024) {
           if (eqErr) {
-            eqErr.textContent = "File exceeds 512 KB upload limit.";
+            eqErr.textContent = t("eq_err_size");
             eqErr.classList.remove("hidden");
           }
           return;
         }
-        await withButtonBusy(submitBtn, "Parsing & Analyzing...", async () => {
+        await withButtonBusy(submitBtn, t("busy_analyzing"), async () => {
           try {
             const b64 = await new Promise((resolve, reject) => {
               const reader = new FileReader();
@@ -931,6 +1133,7 @@
               }),
             });
             renderEquityAnalysis(res.analysis);
+            if (eqDialog && eqDialog.open) eqDialog.close();
             await runEquityGoalCopilot();
           } catch (err) {
             if (eqErr) {
@@ -946,7 +1149,7 @@
     if (btnSampleEq) {
       btnSampleEq.addEventListener("click", async () => {
         if (eqErr) eqErr.classList.add("hidden");
-        await withButtonBusy(btnSampleEq, "Loading...", async () => {
+        await withButtonBusy(btnSampleEq, t("busy_loading"), async () => {
           const res = await apiFetch("/api/equity/sample", { method: "POST", body: "{}" });
           renderEquityAnalysis(res.analysis);
           await runEquityGoalCopilot();
@@ -956,20 +1159,20 @@
 
     const btnAskEqOnly = document.getElementById("btn-equity-ask-only");
     if (btnAskEqOnly) {
-      btnAskEqOnly.addEventListener("click", () => withButtonBusy(btnAskEqOnly, "Running...", runEquityGoalCopilot));
+      btnAskEqOnly.addEventListener("click", () => withButtonBusy(btnAskEqOnly, t("busy_running"), runEquityGoalCopilot));
     }
 
     const btnClearEq = document.getElementById("btn-clear-equity");
     if (btnClearEq) {
       btnClearEq.addEventListener("click", async () => {
-        await withButtonBusy(btnClearEq, "Clearing...", async () => {
+        await withButtonBusy(btnClearEq, t("busy_clearing"), async () => {
           const res = await apiFetch("/api/equity/clear", { method: "POST", body: "{}" });
           renderEquityAnalysis(res.analysis);
         });
       });
     }
 
-    loadPortfolio(1);
+
     apiFetch("/api/equity", { method: "GET" })
       .then((r) => {
         renderEquityAnalysis(r.analysis);
@@ -1249,7 +1452,7 @@
     const btnPurge = document.getElementById("btn-purge-dormant");
     if (btnPurge) {
       btnPurge.addEventListener("click", async () => {
-        await withButtonBusy(btnPurge, "Purging...", async () => {
+        await withButtonBusy(btnPurge, t("busy_purging"), async () => {
           const res = await apiFetch("/api/admin/users/purge-dormant", { method: "POST", body: "{}" });
           if (adminStatus) {
             adminStatus.textContent = `Purged ${res.purged.purged_guest_sessions} dormant guest session(s).`;
@@ -1372,7 +1575,7 @@
       const submitBtn = loginFormEl.querySelector('button[type="submit"]');
       errBox.classList.add("hidden");
       loginFormEl.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
-      await withButtonBusy(submitBtn, "Signing in...", async () => {
+      await withButtonBusy(submitBtn, t("busy_signing_in"), async () => {
         try {
           const res = await apiFetch("/api/auth/login", {
             method: "POST",
@@ -1624,7 +1827,7 @@
       const submitBtn = registerFormEl.querySelector('button[type="submit"]');
       errBox.classList.add("hidden");
       registerFormEl.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
-      await withButtonBusy(submitBtn, "Creating account...", async () => {
+      await withButtonBusy(submitBtn, t("busy_creating"), async () => {
         try {
           const res = await apiFetch("/api/auth/register", {
             method: "POST",
@@ -1652,7 +1855,7 @@
         e.preventDefault();
         const submitBtn = notifyForm.querySelector('button[type="submit"]');
         if (notifyStatus) notifyStatus.classList.add("hidden");
-        await withButtonBusy(submitBtn, "Saving...", async () => {
+        await withButtonBusy(submitBtn, t("busy_saving"), async () => {
           try {
             const res = await apiFetch("/api/account/notifications", {
               method: "POST",
@@ -1681,7 +1884,7 @@
     if (btnTestNotify) {
       btnTestNotify.addEventListener("click", async () => {
         if (notifyStatus) notifyStatus.classList.add("hidden");
-        await withButtonBusy(btnTestNotify, "Sending...", async () => {
+        await withButtonBusy(btnTestNotify, t("busy_sending"), async () => {
           try {
             const res = await apiFetch("/api/notifications/test", { method: "POST", body: "{}" });
             if (notifyStatus) {
@@ -1708,7 +1911,7 @@
         if (selfDelStatus) selfDelStatus.classList.add("hidden");
         const pwEl = document.getElementById("self-delete-password");
         const pw = pwEl ? pwEl.value : "";
-        await withButtonBusy(submitBtn, "Deleting...", async () => {
+        await withButtonBusy(submitBtn, t("busy_deleting"), async () => {
           try {
             const res = await apiFetch("/api/account/delete", {
               method: "POST",
@@ -2719,7 +2922,7 @@
           }
         }
         if (!payload) return;
-        await withButtonBusy(btn, "Saving...", async () => {
+        await withButtonBusy(btn, t("busy_saving"), async () => {
           await apiFetch("/api/portfolio", { method: "POST", body: JSON.stringify(payload) });
           btn.textContent = "Tracked in My Deposits ✓";
           btn.disabled = true;

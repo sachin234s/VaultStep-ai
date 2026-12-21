@@ -369,7 +369,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
         if status >= 400:
             _LOG.warning("HTTP %s %s -> %d (%.2fms)", method, path, status, dur_ms, extra={**extra, "event": "http.warn"})
         elif method == "POST" or path.startswith("/api/") or path in {
-            "/", "/portfolio", "/rates", "/account", "/privacy", "/terms", "/thank-you"
+            "/", "/portfolio", "/equity", "/rates", "/account", "/privacy", "/terms", "/thank-you"
         }:
             _LOG.info("HTTP %s %s -> %d (%.2fms)", method, path, status, dur_ms, extra={**extra, "event": "http.access"})
         else:
@@ -399,6 +399,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
                 "  <url><loc>/</loc><priority>1.0</priority></url>\n"
                 "  <url><loc>/portfolio</loc><priority>0.9</priority></url>\n"
+                "  <url><loc>/equity</loc><priority>0.7</priority></url>\n"
                 "  <url><loc>/rates</loc><priority>0.9</priority></url>\n"
                 "  <url><loc>/account</loc><priority>0.7</priority></url>\n"
                 "  <url><loc>/privacy</loc><priority>0.5</priority></url>\n"
@@ -484,6 +485,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
                 "  <url><loc>/</loc><priority>1.0</priority></url>\n"
                 "  <url><loc>/portfolio</loc><priority>0.9</priority></url>\n"
+                "  <url><loc>/equity</loc><priority>0.7</priority></url>\n"
                 "  <url><loc>/rates</loc><priority>0.9</priority></url>\n"
                 "  <url><loc>/account</loc><priority>0.7</priority></url>\n"
                 "  <url><loc>/privacy</loc><priority>0.5</priority></url>\n"
@@ -513,6 +515,10 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return
         if path == "/portfolio":
             self._send_html(200, render_portfolio_page(csrf), sid, is_new)
+            return
+        if path == "/equity":
+            from app.pages import render_equity_page
+            self._send_html(200, render_equity_page(csrf), sid, is_new)
             return
         if path == "/rates":
             self._send_html(200, render_rates_page(csrf), sid, is_new)
@@ -831,12 +837,12 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 self._send_json(422, {"error": "delta_bps must be non-zero between -200 and +200."}, sid, is_new)
                 return
             try:
-                result = simulate_rate_change(bank_id, delta_bps, db_path=self.db_path)
+                # Public what-if: must never persist rates or notify anyone.
+                result = simulate_rate_change(bank_id, delta_bps, db_path=self.db_path, dry_run=True)
             except ValueError as exc:
                 self._send_json(404, {"error": str(exc)}, sid, is_new)
                 return
-            triggered_items = result.pop("triggered_alerts", [])
-            dispatch_triggered_rate_alerts(triggered_items, db_path=self.db_path)
+            result.pop("triggered_alerts", None)
             self._send_json(200, {"simulation": result, "alerts": get_rate_alerts(sid, db_path=self.db_path)}, sid, is_new)
             return
 

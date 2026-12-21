@@ -10,6 +10,7 @@ from http import cookies
 from pathlib import Path
 from types import SimpleNamespace
 
+from tests._helpers import seed_superadmin
 from app.db import init_db
 from app.rates_policy import seed_rates_if_empty
 from app.security import SlidingWindowRateLimiter
@@ -105,7 +106,7 @@ class TestSecurityAndAPI(unittest.TestCase):
         return status, json.loads(body.decode("utf-8"))
 
     def test_20_point_launch_routes_and_security_headers(self) -> None:
-        pages = ["/", "/portfolio", "/rates", "/account", "/privacy", "/terms", "/thank-you"]
+        pages = ["/", "/portfolio", "/equity", "/rates", "/account", "/privacy", "/terms", "/thank-you"]
         titles = set()
         for p in pages:
             status, headers, body = self._get(p)
@@ -340,19 +341,13 @@ class TestSecurityAndAPI(unittest.TestCase):
         self.assertEqual(p2["pagination"]["total_pages"], 2)
 
         # 3. /api/notifications, /api/admin/users, /api/superadmin/dashboard pagination
-        self._post_json(
-            "/api/auth/register",
-            {
-                "username": "pg_super",
-                "display_name": "Pager Super",
-                "role": "SUPERADMIN",
-                "email": "pg@example.com",
-                "phone": "9876543210",
-                "notify_channel": "ALL",
-                "password": "Pager1234",
-            },
-            csrf_token=csrf,
+        seed_superadmin(self.db_path, "pg_super", "Pager1234", "pg@example.com", "9876543210", "ALL")
+        st_login, _ = self._post_json(
+            "/api/auth/login", {"username": "pg_super", "password": "Pager1234"}, csrf_token=csrf
         )
+        self.assertEqual(st_login, 200)
+        # Login adopts the guest portfolio; refreshing it dispatches the maturity notifications (3 channels x 2 deposits).
+        self._get("/api/portfolio")
         # Sample deposits already triggered 2*3=6 outbox notifications; verify page 2 of size 4 has 2 rows
         st_n2, _, n2_bytes = self._get("/api/notifications?page=2&page_size=4")
         self.assertEqual(st_n2, 200)
