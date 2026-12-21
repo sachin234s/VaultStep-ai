@@ -1491,3 +1491,17 @@ html[lang="hi-IN"] .rt-table thead th, html[lang="kn-IN"] .rt-table thead th { w
   .rt-table th, .rt-table td { padding: 10px 7px; font-size: 0.88rem; }
   .rt-table thead th { white-space: normal; font-size: 0.72rem; }
 }
+
+/* Planner: describe-it sheet, understood card, goals */
+.nl-tools{display:flex;align-items:center;gap:.75rem;margin:.5rem 0}
+.nl-note{font-size:.8125rem;margin:.25rem 0 .5rem}
+.nl-u-title{font-size:1rem;margin:0 0 .5rem}
+.nl-u-list{display:grid;grid-template-columns:minmax(0,10rem) minmax(0,1fr);gap:.35rem .75rem;margin:0 0 .5rem}
+.nl-u-list dt{color:var(--muted,#667);font-size:.875rem}
+.nl-u-list dd{margin:0;font-weight:600;overflow-wrap:anywhere}
+.nl-assumed{display:inline-block;margin-left:.25rem;padding:0 .4rem;border-radius:999px;border:1px solid currentColor;font-size:.75rem;font-weight:500;opacity:.8}
+.nl-u-actions{display:flex;gap:.5rem;flex-wrap:wrap;justify-content:flex-end}
+.wiz-goal-row .wg-remove{flex:0 0 auto;min-width:2.5rem}
+.wiz-goal-row .wg-remove:disabled{opacity:.35;cursor:not-allowed}
+#btn-nl-mic[aria-pressed="true"]{outline:2px solid currentColor}
+@media (max-width:480px){.nl-u-list{grid-template-columns:1fr}.nl-u-list dt{margin-top:.4rem}}

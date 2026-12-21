@@ -441,7 +441,8 @@ class TestPortfolioAndRoles(unittest.TestCase):
             {"prompt": "I have 10 lakh'; DROP TABLE users; --"},
             csrf,
         )
-        self.assertEqual(st_sqli, 200)
+        # The planner now refuses prompts that look like an attack (422); nothing is executed either way.
+        self.assertEqual(st_sqli, 422)
 
         # Brute-force login rate limit triggers HTTP 429 after 8 attempts
         statuses = []

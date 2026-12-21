@@ -98,6 +98,7 @@
         const err = new Error(data.error || "Request failed");
         err.fieldErrors = data.field_errors || {};
         err.status = resp.status;
+        err.code = data.code || "";
         throw err;
       }
       return data;
@@ -2147,14 +2148,55 @@
   const stepUpVal = document.getElementById("wiz-stepup-val");
   const seniorToggle = document.getElementById("wiz-senior-toggle");
 
-  document.getElementById("btn-add-goal")?.addEventListener("click", () => {
-    const list = document.getElementById("wiz-goals-list");
-    if (!list || list.querySelectorAll(".wiz-goal-row").length >= 3) return;
+  // Goals builder: starts with one goal; add up to 3, remove any (keeps at least one).
+  const goalListEl = document.getElementById("wiz-goals-list");
+  const tt = (k, fb) => { const v = i18n.t(k); return v === k ? fb : v; };
+  function refreshGoalRows() {
+    if (!goalListEl) return;
+    const rows = goalListEl.querySelectorAll(".wiz-goal-row");
+    rows.forEach((r) => {
+      const rm = r.querySelector(".wg-remove");
+      if (rm) { rm.disabled = rows.length <= 1; rm.setAttribute("aria-label", tt("plnx_goal_remove", "Remove goal")); }
+    });
+    const addBtn = document.getElementById("btn-add-goal");
+    if (addBtn) addBtn.disabled = rows.length >= 3;
+    document.querySelectorAll(".goal-type-chip").forEach((c) => { c.disabled = rows.length >= 3; });
+  }
+  function addWizGoal(name, amt, yrs) {
+    if (!goalListEl || goalListEl.querySelectorAll(".wiz-goal-row").length >= 3) return;
     const row = document.createElement("div");
     row.className = "input-row wiz-goal-row";
-    row.innerHTML = `<input type="text" class="wg-name" value="Jewellery" placeholder="Goal name" aria-label="Goal name" /><input type="number" class="wg-amt tabular-nums" value="500000" min="5000" step="5000" placeholder="Cost ₹" aria-label="Goal cost" /><select class="wg-yrs" aria-label="Every N years"><option value="1">Every 1Y</option><option value="2">Every 2Y</option><option value="3" selected>Every 3Y</option><option value="5">Every 5Y</option></select>`;
-    list.appendChild(row);
+    const nm = document.createElement("input");
+    nm.type = "text"; nm.className = "wg-name"; nm.value = name; nm.maxLength = 60;
+    nm.setAttribute("aria-label", "Goal name");
+    const am = document.createElement("input");
+    am.type = "number"; am.className = "wg-amt tabular-nums"; am.value = String(amt); am.min = "5000"; am.step = "5000";
+    am.setAttribute("aria-label", "Goal cost");
+    const sel = document.createElement("select");
+    sel.className = "wg-yrs"; sel.setAttribute("aria-label", "Every N years");
+    [1, 2, 3, 5].forEach((y) => { const o = document.createElement("option"); o.value = String(y); o.textContent = "Every " + y + "Y"; if (y === Number(yrs)) o.selected = true; sel.appendChild(o); });
+    const rm = document.createElement("button");
+    rm.type = "button"; rm.className = "btn btn-secondary btn-sm wg-remove"; rm.textContent = "✕";
+    row.append(nm, am, sel, rm);
+    goalListEl.appendChild(row);
+    refreshGoalRows();
+    nm.focus();
+  }
+  goalListEl?.addEventListener("click", (e) => {
+    const rm = e.target.closest && e.target.closest(".wg-remove");
+    if (!rm || rm.disabled) return;
+    const rows = goalListEl.querySelectorAll(".wiz-goal-row");
+    if (rows.length <= 1) return;
+    rm.closest(".wiz-goal-row").remove();
+    refreshGoalRows();
+    document.getElementById("btn-add-goal")?.focus();
   });
+  document.getElementById("btn-add-goal")?.addEventListener("click", () => addWizGoal("Custom", 150000, 2));
+  document.querySelectorAll(".goal-type-chip").forEach((c) => {
+    c.addEventListener("click", () => addWizGoal(c.dataset.gname || "Goal", Number(c.dataset.gamt || 100000), Number(c.dataset.gyrs || 2)));
+  });
+  refreshGoalRows();
+  window.addEventListener("vs:lang-changed", refreshGoalRows);
 
   if (amtInp && amtSlider) {
     let hintTimer = null;
@@ -2244,8 +2286,8 @@
     for (const r of rows) {
       const nm = (r.querySelector(".wg-name")?.value || "").trim();
       const amt = Number(r.querySelector(".wg-amt")?.value || 0);
-      if (!nm) { if (errEl) errEl.textContent = "Enter a name for every goal."; return; }
-      if (amt < 5000) { if (errEl) errEl.textContent = "Each goal cost must be at least ₹5,000."; return; }
+      if (!nm) { if (errEl) errEl.textContent = tt("plnx_goal_name_err", "Enter a name for every goal."); return; }
+      if (amt < 5000) { if (errEl) errEl.textContent = tt("plnx_goal_amt_err", "Each goal cost must be at least ₹5,000."); return; }
     }
     document.getElementById("wiz-step-goals")?.classList.add("hidden");
     runPlan();
@@ -2586,20 +2628,120 @@
     cb.addEventListener("change", updateBankPickerUI);
   });
 
-  document.getElementById("wiz-nl-form")?.addEventListener("submit", async (e) => {
+  // ---- Describe it instead: check -> "here is what I understood" -> build ----
+  const nlEl = (id) => document.getElementById(id);
+  const nlErrText = (err) => {
+    const code = err && err.code;
+    if (code === "too_short" || code === "unsafe" || code === "off_topic") return tt("plnx_err_" + code, err.message);
+    return err && err.message ? err.message : tt("plnx_err_generic", "Could not read that. Try including an amount and a duration.");
+  };
+  const nlShowCompose = () => { nlEl("nl-compose")?.classList.remove("hidden"); nlEl("nl-understood")?.classList.add("hidden"); nlEl("wiz-nl-input")?.focus(); };
+  const nlFmt = (it) => {
+    const inr = (n) => "₹" + Number(n || 0).toLocaleString("en-IN");
+    switch (it.key) {
+      case "monthly_savings": return inr(it.value) + " / " + tt("plnx_u_month", "month");
+      case "step_up": case "tax": return Number(it.value) + "%";
+      case "amount": case "income": return inr(it.value) + (it.key === "income" ? " / " + tt("plnx_u_month", "month") : "");
+      case "months": { const m = Number(it.value); return m % 12 === 0 ? (m / 12) + " " + tt("plnx_u_years", "years") : m + " " + tt("plnx_u_months", "months"); }
+      case "senior": return it.value ? tt("plnx_yes", "Yes") : tt("plnx_no", "No");
+      case "goals": return (it.value || []).map((g) => g.name + " " + inr(g.target) + " / " + g.every_years + "y").join("; ");
+      default: return String(it.value);
+    }
+  };
+  function nlRenderUnderstood(data) {
+    const dl = nlEl("nl-u-list");
+    if (!dl) return;
+    dl.textContent = "";
+    (data.items || []).forEach((it) => {
+      const dt = document.createElement("dt");
+      dt.textContent = tt("plnx_k_" + it.key, it.key);
+      const dd = document.createElement("dd");
+      dd.textContent = nlFmt(it);
+      if (it.assumed) {
+        const tag = document.createElement("span");
+        tag.className = "nl-assumed";
+        tag.textContent = tt("plnx_assumed", "assumed");
+        dd.append(" ", tag);
+      }
+      dl.append(dt, dd);
+    });
+    nlEl("nl-compose")?.classList.add("hidden");
+    nlEl("nl-understood")?.classList.remove("hidden");
+    nlEl("btn-nl-build")?.focus();
+  }
+  let nlBusy = false;
+  nlEl("wiz-nl-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const txt = (document.getElementById("wiz-nl-input")?.value || "").trim();
-    const errEl = document.getElementById("wiz-nl-error");
+    if (nlBusy) return;
+    const txt = (nlEl("wiz-nl-input")?.value || "").trim();
+    const errEl = nlEl("wiz-nl-error");
     if (errEl) errEl.textContent = "";
+    if (txt.length < 6) { if (errEl) errEl.textContent = tt("plnx_err_too_short", "Please add an amount and how long."); return; }
+    nlBusy = true;
+    try {
+      const data = await apiFetch("/api/plan/understand", { method: "POST", body: JSON.stringify({ prompt: txt }) });
+      nlRenderUnderstood(data);
+    } catch (err) {
+      if (errEl) errEl.textContent = nlErrText(err);
+    } finally { nlBusy = false; }
+  });
+  nlEl("btn-nl-edit")?.addEventListener("click", nlShowCompose);
+  nlEl("btn-nl-build")?.addEventListener("click", async () => {
+    if (nlBusy) return;
+    const txt = (nlEl("wiz-nl-input")?.value || "").trim();
+    const errEl = nlEl("wiz-nl-error");
+    nlBusy = true;
     try {
       const res = await apiFetch("/api/plan/natural", { method: "POST", body: JSON.stringify({ prompt: txt }) });
       closeNl();
+      nlShowCompose();
       showStep(4);
       renderResults(res);
     } catch (err) {
-      if (errEl) errEl.textContent = err.message || "Could not parse goal. Try including an amount and duration.";
-    }
+      nlShowCompose();
+      if (errEl) errEl.textContent = nlErrText(err);
+    } finally { nlBusy = false; }
   });
+
+  // ---- Voice input (browser Web Speech API; opt-in; hidden when unsupported) ----
+  (function initVoice() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const btn = nlEl("btn-nl-mic");
+    if (!SR || !btn) return;
+    btn.classList.remove("hidden");
+    nlEl("nl-voice-note")?.classList.remove("hidden");
+    const status = nlEl("nl-voice-status");
+    const input = nlEl("wiz-nl-input");
+    let rec = null, listening = false, base = "";
+    const setUi = (on, msg) => {
+      listening = on;
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.textContent = on ? tt("plnx_mic_stop", "Stop") : tt("plnx_mic", "Speak");
+      if (status) status.textContent = msg || "";
+    };
+    btn.addEventListener("click", () => {
+      if (listening && rec) { rec.stop(); return; }
+      rec = new SR();
+      const lg = i18n.getLang();
+      rec.lang = lg === "hi" ? "hi-IN" : lg === "kn" ? "kn-IN" : "en-IN";
+      rec.interimResults = true;
+      rec.continuous = false;
+      rec.maxAlternatives = 1;
+      base = (input.value || "").trim();
+      rec.onresult = (ev) => {
+        let txt = "";
+        for (let i = 0; i < ev.results.length; i++) txt += ev.results[i][0].transcript;
+        input.value = ((base ? base + " " : "") + txt).slice(0, 350);
+      };
+      rec.onerror = (ev) => {
+        const denied = ev.error === "not-allowed" || ev.error === "service-not-allowed";
+        setUi(false, denied ? tt("plnx_voice_denied", "Microphone is blocked. Allow it in your browser, or type instead.") : tt("plnx_voice_err", "Could not hear that. Try again or type."));
+      };
+      rec.onend = () => { if (listening) setUi(false, ""); };
+      try { rec.start(); setUi(true, tt("plnx_listening", "Listening…")); } catch (e) { setUi(false, tt("plnx_voice_err", "Could not hear that. Try again or type.")); }
+    });
+    window.addEventListener("vs:lang-changed", () => { if (rec && listening) rec.stop(); setUi(false, ""); });
+  })();
 
   document.getElementById("btn-apply-tune")?.addEventListener("click", () => {
     state.tax = Number(document.getElementById("tune-tax")?.value || 20);

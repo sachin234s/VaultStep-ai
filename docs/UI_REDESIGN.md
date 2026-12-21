@@ -19,3 +19,12 @@ English, Hindi, Kannada. Every key exists in all three dictionaries in `static/i
 - Static files are cached for 24 hours. Bump the `?v=` numbers in `app/pages.py` whenever `styles.css`, `i18n.js` or `app.js` change.
 - Run locally without touching real data: `unset VAULTSTEP_TURSO_URL VAULTSTEP_TURSO_TOKEN; VAULTSTEP_DB_PATH=/tmp/vs-preview.db VAULTSTEP_CONTACT_EMAIL=support@vaultstep.in python main.py`
 - Before merging any change, follow `docs/CR_CHECKLIST.md`.
+
+## Planner: describe-it, voice, guardrails, goals (CR)
+
+- **Describe it instead** is a two-step flow: `POST /api/plan/understand` (new, additive; builds and saves nothing) returns what was read from the text with `assumed` flags. The user sees "Here is what I understood", then edits their words or builds via the existing `/api/plan/natural`. The parser is rule-based (en/hi/kn words and digits). No LLM, and the UI does not claim "AI".
+- **Guardrails** (`app/planner_guard.py`): requests must be about FD/RD planning. Prompt injection, scripts/SQL, secrets, and laundering/tax-evasion/fraud wording are refused. 422 bodies carry an additive `code` (`too_short`, `unsafe`, `off_topic`) and the UI shows a localized message. The copilot keyword guard matches whole words and shares the unsafe list.
+- **Voice**: browser Web Speech API only. Opt-in button, hidden if unsupported, language follows the UI (en-IN/hi-IN/kn-IN), transcript goes into the text box for editing. A privacy note says the browser's speech service may send audio to its provider and VaultStep stores none. Approved header change: `Permissions-Policy: microphone=(self)` in `app/security.py`.
+- **Goals**: builder starts with one goal, add up to 3 (button or chips), remove any, always keep one.
+- Fixed: `_parse_indian_amount` crashed on stray commas.
+- Still to do: translate remaining planner wizard/results strings into hi/kn.

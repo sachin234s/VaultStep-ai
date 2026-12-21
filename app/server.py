@@ -20,7 +20,8 @@ from app.agent_engine import (
     parse_holdings_file,
     run_vaultstep_copilot,
 )
-from app.ai_layer import apply_feedback_learning, generate_strategy_narrative, parse_natural_language_goal
+from app.ai_layer import apply_feedback_learning, generate_strategy_narrative, parse_natural_language_goal, understand_natural_goal
+from app.planner_guard import GUARD_MESSAGES, check_planner_prompt
 from app.assets import (
     FAVICON_SVG,
     get_apple_touch_png,
@@ -760,7 +761,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"strategy": strategy, "preferences": prefs, "history_item": history_item}, sid, is_new)
             return
 
-        if path == "/api/plan/natural":
+        if path in ("/api/plan/natural", "/api/plan/understand"):
             prompt = sanitize_text(data.get("prompt", ""), max_len=350)
             if len(prompt) < 6:
                 self._send_json(
@@ -777,6 +778,19 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                     sid,
                     is_new,
                 )
+                return
+            guard_code = check_planner_prompt(prompt)
+            if guard_code:
+                _LOG.info("Planner prompt refused code=%s", guard_code, extra={"path": path, "status": 422, "event": "planner_guard"})
+                self._send_json(
+                    422,
+                    {"error": GUARD_MESSAGES[guard_code], "code": guard_code, "field_errors": {"prompt": GUARD_MESSAGES[guard_code]}},
+                    sid,
+                    is_new,
+                )
+                return
+            if path == "/api/plan/understand":
+                self._send_json(200, understand_natural_goal(prompt), sid, is_new)
                 return
             parsed_goal = parse_natural_language_goal(prompt)
             if isinstance(data.get("selected_banks"), list):

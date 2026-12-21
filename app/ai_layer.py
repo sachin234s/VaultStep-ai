@@ -12,7 +12,11 @@ from app.math_engine import format_inr
 
 
 def _parse_indian_amount(raw_num: str, unit: str | None) -> float:
-    val = float(raw_num.replace(",", ""))
+    cleaned = raw_num.replace(",", "").strip(".")
+    try:
+        val = float(cleaned)
+    except ValueError:  # a stray "," or "." is not a number
+        return 0.0
     if not unit:
         return val
     u = unit.lower()
@@ -27,8 +31,10 @@ def _parse_indian_amount(raw_num: str, unit: str | None) -> float:
 
 def parse_natural_language_goal(prompt: str) -> dict[str, Any]:
     """Extract structured Mode A or Mode B parameters from plain-English Indian saver prompts."""
+    from app.planner_guard import normalize_text
+
     text = prompt.strip()
-    lower = text.lower()
+    lower = normalize_text(text)
 
     senior = any(k in lower for k in ("senior", "retired", "retirement", "60+", "parents"))
     tax_match = re.search(r"(\d{1,2})\s*%?\s*tax", lower)
@@ -290,3 +296,39 @@ def apply_feedback_learning(
         "updated_preferences": updated,
         "learned_actions": learned_actions or ["Logged your feedback to refine future explanations and rankings."],
     }
+
+
+def understand_natural_goal(prompt: str) -> dict[str, Any]:
+    """Say what the parser read from the text and what it had to assume, without building a plan."""
+    from app.planner_guard import normalize_text
+
+    lower = normalize_text(prompt)
+    parsed = parse_natural_language_goal(prompt)
+    payload = parsed["payload"]
+    items: list[dict[str, Any]] = []
+
+    def add(key: str, value: Any, assumed: bool) -> None:
+        items.append({"key": key, "value": value, "assumed": assumed})
+
+    explicit_tax = bool(re.search(r"(\d{1,2})\s*%?\s*tax", lower))
+    explicit_senior = any(k in lower for k in ("senior", "retired", "retirement", "60+", "parents"))
+    if parsed["mode"] == "monthly_goals":
+        explicit_amt = bool(re.search(r"(?:save|saving|invest)\s*(?:rs\.?|₹)?\s*[\d,.]+", lower))
+        add("monthly_savings", payload["monthly_savings_inr"], not explicit_amt)
+        add("step_up", payload["annual_step_up_pct"], not re.search(r"(?:increment|step[\s-]*up|hike)", lower))
+        add("goals", [{"name": g["name"], "target": g["target_amount_inr"], "every_years": g["cadence_years"]} for g in payload["goals"]], False)
+    else:
+        corpus_explicit = any(
+            float(re.sub(r"[^\d.]", "", m.group(1)) or 0) * (100000 if m.group(2) and m.group(2).startswith("l") else 10000000 if m.group(2) and m.group(2).startswith("c") else 1000 if m.group(2) and m.group(2) in ("k", "thousand") else 1) >= 5000
+            for m in re.finditer(r"([\d,.]+)\s*(l|lac|lacs|lakh|lakhs|cr|crore|crores|k|thousand)?\b(?!\s*(?:year|month|%))", lower)
+            if re.search(r"\d", m.group(1))
+        )
+        add("amount", payload["corpus_inr"], not corpus_explicit)
+        add("months", payload["horizon_months"], not re.search(r"\b\d{1,3}\s*(?:year|years|yr|yrs|month|months|mo|mos)\b", lower))
+        if payload.get("expected_monthly_income_inr", 0) > 0:
+            add("income", payload["expected_monthly_income_inr"], not re.search(r"(?:income|pension)\s*(?:of)?\s*(?:rs\.?|₹)?\s*\d", lower))
+        if payload.get("goal_context"):
+            add("purpose", payload["goal_context"], False)
+    add("tax", payload["tax_slab_pct"], not explicit_tax)
+    add("senior", bool(payload["senior_citizen"]), not explicit_senior and not payload["senior_citizen"])
+    return {"mode": parsed["mode"], "items": items}

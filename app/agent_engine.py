@@ -615,10 +615,14 @@ _BLOCKED_PATTERNS = (
 
 def is_in_domain_query(query: str) -> bool:
     """Ensure the AI Copilot only answers Indian FD, RD, bank-rate, and equity-bridge queries."""
-    q = (query or "").strip().lower()
-    if any(bad in q for bad in _BLOCKED_PATTERNS):
+    from app.planner_guard import _UNSAFE, normalize_text
+
+    raw = (query or "").strip()
+    q = normalize_text(raw)
+    if any(bad in q for bad in _BLOCKED_PATTERNS) or _UNSAFE.search(raw) or _UNSAFE.search(q):
         return False
-    return any(kw in q for kw in _DOMAIN_KEYWORDS)
+    # Match whole words (or word starts), so "migrate" no longer counts as "rate".
+    return any(re.search(rf"\b{re.escape(kw)}", q) for kw in _DOMAIN_KEYWORDS)
 
 
 def run_vaultstep_copilot(

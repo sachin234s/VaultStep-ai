@@ -92,7 +92,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=28" />
+  <link rel="stylesheet" href="/static/styles.css?v=29" />
 </head>
 <body data-page="{escape_html(path)}">
   <div id="top-load-bar" class="top-load-bar{' is-active' if path in ('/', '/portfolio', '/equity', '/rates', '/account') else ''}" role="progressbar" aria-label="Loading page content" aria-hidden="true"></div>
@@ -217,8 +217,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </aside>
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=22" defer></script>
-  <script src="/static/app.js?v=41" defer></script>
+  <script src="/static/i18n.js?v=23" defer></script>
+  <script src="/static/app.js?v=42" defer></script>
 </body>
 </html>"""
 
@@ -328,17 +328,17 @@ def render_plan_wizard_page(csrf_token: str) -> str:
 
       <!-- Step 3 (Goals): Your goals -->
       <section id="wiz-step-goals" class="wizard-step card hidden" data-step="goals">
-        <h1 tabindex="-1" class="wizard-h1">Your goals (max 3)</h1>
+        <h1 tabindex="-1" class="wizard-h1" data-i18n="plnx_goals_title">Your goals</h1>
         <div class="label-with-hint">
-          <span class="muted">Each goal uses its own recurring cycle.</span>
-          <button id="btn-add-goal" type="button" class="btn btn-secondary btn-sm">+ Add goal</button>
+          <span class="muted" data-i18n="plnx_goals_sub">Start with one goal. Add up to two more, or remove any you don't need.</span>
+          <button id="btn-add-goal" type="button" class="btn btn-secondary btn-sm" data-i18n="plnx_goal_add">+ Add goal</button>
         </div>
-        <div class="tier-select-row" aria-label="Quick-add goal types">
-          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Travel" data-gamt="120000" data-gyrs="1">Travel</button>
-          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Jewellery" data-gamt="500000" data-gyrs="3">Jewellery</button>
-          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Gadgets" data-gamt="100000" data-gyrs="2">Gadgets</button>
-          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Education" data-gamt="300000" data-gyrs="3">Education</button>
-          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Custom" data-gamt="150000" data-gyrs="2">Custom</button>
+        <div class="tier-select-row" role="group" aria-label="Quick-add goal types">
+          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Travel" data-gamt="120000" data-gyrs="1" data-i18n="plnx_chip_travel">Travel</button>
+          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Jewellery" data-gamt="500000" data-gyrs="3" data-i18n="plnx_chip_jewellery">Jewellery</button>
+          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Gadgets" data-gamt="100000" data-gyrs="2" data-i18n="plnx_chip_gadgets">Gadgets</button>
+          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Education" data-gamt="300000" data-gyrs="3" data-i18n="plnx_chip_education">Education</button>
+          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Custom" data-gamt="150000" data-gyrs="2" data-i18n="plnx_chip_custom">Custom</button>
         </div>
         <div id="wiz-goals-list" class="checklist-grid">
           <div class="input-row wiz-goal-row">
@@ -350,16 +350,7 @@ def render_plan_wizard_page(csrf_token: str) -> str:
               <option value="3">Every 3Y</option>
               <option value="5">Every 5Y</option>
             </select>
-          </div>
-          <div class="input-row wiz-goal-row">
-            <input type="text" class="wg-name" value="Jewellery" placeholder="Goal name" aria-label="Goal name" />
-            <input type="number" class="wg-amt tabular-nums" value="500000" min="5000" step="5000" placeholder="Cost ₹" aria-label="Goal cost" />
-            <select class="wg-yrs" aria-label="Every N years">
-              <option value="1">Every 1Y</option>
-              <option value="2">Every 2Y</option>
-              <option value="3" selected>Every 3Y</option>
-              <option value="5">Every 5Y</option>
-            </select>
+            <button type="button" class="btn btn-secondary btn-sm wg-remove" aria-label="Remove goal">✕</button>
           </div>
         </div>
         <div id="wiz-goals-error" class="field-error" role="alert"></div>
@@ -474,13 +465,30 @@ def render_plan_wizard_page(csrf_token: str) -> str:
     <div id="nl-sheet-backdrop" class="sheet-backdrop hidden" aria-hidden="true"></div>
     <div id="nl-sheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-label="Describe your goal">
       <div class="sheet-head">
-        <h2>Describe your goal</h2>
+        <h2 data-i18n="plnx_title">Describe your goal</h2>
         <button id="btn-close-nl-sheet" type="button" class="btn btn-secondary btn-sm" aria-label="Close">✕</button>
       </div>
       <form id="wiz-nl-form" novalidate>
-        <textarea id="wiz-nl-input" rows="3" maxlength="350" placeholder="e.g. Invest ₹10 lakh for 3 years for monthly income"></textarea>
-        <div id="wiz-nl-error" class="field-error" role="alert"></div>
-        <button type="submit" class="btn btn-primary btn-block">Build plan</button>
+        <div id="nl-compose">
+          <textarea id="wiz-nl-input" rows="3" maxlength="350" data-i18n-placeholder="plnx_hint" placeholder="e.g. Invest ₹10 lakh for 3 years for monthly income" aria-describedby="wiz-nl-error nl-voice-note"></textarea>
+          <div class="nl-tools">
+            <button id="btn-nl-mic" type="button" class="btn btn-secondary btn-sm hidden" aria-pressed="false" data-i18n="plnx_mic">Speak</button>
+            <span id="nl-voice-status" class="muted" role="status" aria-live="polite"></span>
+          </div>
+          <p id="nl-voice-note" class="muted nl-note hidden" data-i18n="plnx_voice_note">Voice uses your browser's speech service, which may send audio to its provider. VaultStep does not store audio. You can edit the text before anything is built.</p>
+          <p class="muted nl-note" data-i18n="plnx_privacy_note">Please don't type PAN, Aadhaar, account numbers or passwords.</p>
+          <div id="wiz-nl-error" class="field-error" role="alert"></div>
+          <button id="btn-nl-check" type="submit" class="btn btn-primary btn-block" data-i18n="plnx_check">Check my request</button>
+        </div>
+        <div id="nl-understood" class="hidden" aria-live="polite">
+          <h3 class="nl-u-title" data-i18n="plnx_understood">Here is what I understood</h3>
+          <dl id="nl-u-list" class="nl-u-list"></dl>
+          <p class="muted nl-note" data-i18n="plnx_assumed_note">Items marked "assumed" were not in your words. Edit your words if any are wrong.</p>
+          <div class="nl-u-actions">
+            <button id="btn-nl-edit" type="button" class="btn btn-secondary" data-i18n="plnx_edit">Edit my words</button>
+            <button id="btn-nl-build" type="button" class="btn btn-primary" data-i18n="plnx_build">Build this plan</button>
+          </div>
+        </div>
       </form>
     </div>
 
