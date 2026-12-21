@@ -99,3 +99,6 @@ Requirement: a signed-in user can ask the chatbot questions and get support on V
 - Public registration can no longer create ADMIN at all (shared admin code now only matters for the first SuperAdmin). SuperAdmin invites are not possible.
 - If the email can't be sent, no invite is created and the API says so (503). **Requires SMTP on each Vercel project: `VAULTSTEP_SMTP_HOST`, `VAULTSTEP_SMTP_PORT` (587), `VAULTSTEP_SMTP_USER`, `VAULTSTEP_SMTP_PASS`, `VAULTSTEP_SMTP_FROM`.** Without it, verification and invites are unavailable by design.
 - Open: gate email alerts on verified email; password reset by verified email; phone verification; per-instance limiter (S-1) is not relied on for these flows.
+
+## Runbook: lost SuperAdmin credentials (operator only)
+`scripts/manage_users.py` (`list`, `create-superadmin NAME`, `reset-password NAME`). Run on your own computer with the target database's `VAULTSTEP_TURSO_URL` / `VAULTSTEP_TURSO_TOKEN` exported in that terminal session (copy from the Vercel project; never commit or paste them). It shows the target database host and requires typing YES, then prompts for the password with hidden input. A reset also turns MFA off and ends the account's sessions. Use it deliberately: it can touch production.
