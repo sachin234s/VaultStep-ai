@@ -114,6 +114,8 @@ from app.security import (
     generate_csrf_token,
     hash_password,
     is_admin_role,
+    has_permission,
+    can_delete_user,
     is_same_origin_request,
     is_valid_admin_invite,
     sanitize_text,
@@ -649,7 +651,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             if not self._check_admin_rate_limit(sid):
                 return
             _, current_user = resolve_owner_key(sid, self.db_path)
-            if not current_user or not is_admin_role(current_user["role"]):
+            if not current_user or not has_permission(current_user["role"], "users.view_directory"):
                 self._send_json(403, {"error": "Admin role required."}, sid, is_new)
                 return
             qs = parse_qs(parsed.query)
@@ -663,7 +665,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             if not self._check_admin_rate_limit(sid):
                 return
             _, current_user = resolve_owner_key(sid, self.db_path)
-            if not current_user or current_user["role"] != "SUPERADMIN":
+            if not current_user or not has_permission(current_user["role"], "dashboard.view"):
                 self._send_json(403, {"error": "SuperAdmin role required."}, sid, is_new)
                 return
             qs = parse_qs(parsed.query)
@@ -1467,7 +1469,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             requested_search = bool(data.get("include_live_search", False))
             byok_key = str(data.get("byok_gemini_key", "") or "").strip()
             owner_key, current_user = resolve_owner_key(sid, self.db_path)
-            is_super = bool(current_user and current_user.get("role") == "superadmin")
+            is_super = bool(current_user and has_permission(current_user.get("role"), "copilot.server_key"))
             if byok_key:
                 if not current_user:
                     self._send_json(401, {"error": "Sign in required to use your own Gemini API key (BYOK)."}, sid, is_new)
@@ -1497,7 +1499,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             if not self._check_admin_rate_limit(sid):
                 return
             _, current_user = resolve_owner_key(sid, self.db_path)
-            if not current_user or not is_admin_role(current_user["role"]):
+            if not current_user or not has_permission(current_user["role"], "rates.publish"):
                 self._send_json(403, {"error": "Admin role required to publish official rate updates."}, sid, is_new)
                 return
             bank_id = sanitize_text(data.get("bank_id", ""), max_len=30).lower()
@@ -1529,8 +1531,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             if not self._check_admin_rate_limit(sid):
                 return
             _, current_user = resolve_owner_key(sid, self.db_path)
-            if not current_user or not is_admin_role(current_user["role"]):
-                self._send_json(403, {"error": "Admin role required."}, sid, is_new)
+            if not current_user or not has_permission(current_user["role"], "users.change_role"):
+                self._send_json(403, {"error": "Only a SuperAdmin can change roles."}, sid, is_new)
                 return
             try:
                 target_uid = int(data.get("user_id", 0))
@@ -1567,7 +1569,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             if not self._check_admin_rate_limit(sid):
                 return
             _, current_user = resolve_owner_key(sid, self.db_path)
-            if not current_user or not is_admin_role(current_user["role"]):
+            if not current_user or not has_permission(current_user["role"], "users.delete"):
                 self._send_json(403, {"error": "Admin role required."}, sid, is_new)
                 return
             try:
@@ -1584,8 +1586,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             if not target_user:
                 self._send_json(404, {"error": "User not found."}, sid, is_new)
                 return
-            if target_user["role"] == "SUPERADMIN" and current_user["role"] != "SUPERADMIN":
-                self._send_json(403, {"error": "Only a SUPERADMIN can delete another SUPERADMIN account."}, sid, is_new)
+            if not can_delete_user(current_user["role"], target_user["role"]):
+                self._send_json(403, {"error": "Only a SUPERADMIN can delete Admin or SuperAdmin accounts."}, sid, is_new)
                 return
             admin_delete_user(target_uid, db_path=self.db_path)
             _LOG.info(
@@ -1603,7 +1605,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             if not self._check_admin_rate_limit(sid):
                 return
             _, current_user = resolve_owner_key(sid, self.db_path)
-            if not current_user or not is_admin_role(current_user["role"]):
+            if not current_user or not has_permission(current_user["role"], "guests.purge"):
                 self._send_json(403, {"error": "Admin role required."}, sid, is_new)
                 return
             purged = admin_purge_dormant(sid, db_path=self.db_path)

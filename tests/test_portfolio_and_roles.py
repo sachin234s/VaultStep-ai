@@ -209,11 +209,11 @@ class TestPortfolioAndRoles(unittest.TestCase):
         )
         self.assertEqual(st_lock, 403)
 
-        # Upgrade rahul_k to SENIOR, then delete rahul_k
+        # An ADMIN cannot change roles at all (SuperAdmin only), but can delete ordinary accounts
         st_role, _ = self._post(
-            "/api/admin/users/role", {"user_id": rahul_row["id"], "role": "SENIOR"}, admin_csrf
+            "/api/admin/users/role", {"user_id": rahul_row["id"], "role": "ADMIN"}, admin_csrf
         )
-        self.assertEqual(st_role, 200)
+        self.assertEqual(st_role, 403)
 
         st_del, del_body = self._post(
             "/api/admin/users/delete", {"user_id": rahul_row["id"]}, admin_csrf

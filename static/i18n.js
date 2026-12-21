@@ -674,6 +674,7 @@
       acc2_signout: "Sign out",
       acc2_guest_h: "You are using VaultStep as a guest",
       acc2_guest_sub: "Planning works fully without an account. Sign in to keep your deposits and alerts across devices.",
+      acc2_delete: "Delete",
     },
     hi: {
       wiz_s1_h: "आप अपने पैसे से क्या चाहते हैं?",
@@ -1345,6 +1346,7 @@
       acc2_signout: "साइन आउट",
       acc2_guest_h: "आप VaultStep को अतिथि के रूप में इस्तेमाल कर रहे हैं",
       acc2_guest_sub: "बिना खाते के भी योजना पूरी तरह काम करती है। अपनी जमा और अलर्ट सभी डिवाइस पर रखने के लिए साइन इन करें।",
+      acc2_delete: "हटाएँ",
     },
     kn: {
       wiz_s1_h: "ನಿಮ್ಮ ಹಣದಿಂದ ನೀವು ಏನು ಬಯಸುತ್ತೀರಿ?",
@@ -2016,6 +2018,7 @@
       acc2_signout: "ಸೈನ್ ಔಟ್",
       acc2_guest_h: "ನೀವು VaultStep ಅನ್ನು ಅತಿಥಿಯಾಗಿ ಬಳಸುತ್ತಿದ್ದೀರಿ",
       acc2_guest_sub: "ಖಾತೆ ಇಲ್ಲದೆಯೂ ಯೋಜನೆ ಸಂಪೂರ್ಣ ಕೆಲಸ ಮಾಡುತ್ತದೆ. ನಿಮ್ಮ ಠೇವಣಿ ಮತ್ತು ಎಚ್ಚರಿಕೆಗಳನ್ನು ಎಲ್ಲಾ ಸಾಧನಗಳಲ್ಲಿ ಇಡಲು ಸೈನ್ ಇನ್ ಮಾಡಿ.",
+      acc2_delete: "ಅಳಿಸಿ",
     },
   };
 

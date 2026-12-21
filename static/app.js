@@ -1468,14 +1468,18 @@
       adminTbody.innerHTML = data.users
         .map((u) => {
           const isSelf = Number(u.id) === Number(currentUserId);
-          const lockedSuper = u.role === "SUPERADMIN" && activeActorRole !== "SUPERADMIN";
+          const isSuperActor = activeActorRole === "SUPERADMIN";
+          const lockedSuper = u.role === "SUPERADMIN" && !isSuperActor;
+          const adminCannotDelete = !isSuperActor && !["USER", "SENIOR"].includes(u.role); // ADMIN manages ordinary accounts only
           const disableActions = isSelf || lockedSuper;
+          const disableRole = disableActions || !isSuperActor; // only a SuperAdmin changes roles
+          const disableDelete = disableActions || adminCannotDelete;
           const canAssignSuper = activeActorRole === "SUPERADMIN" || u.role === "SUPERADMIN";
           return `<tr>
             <td><strong>@${esc(u.username)}</strong>${isSelf ? ' <span class="pill">You</span>' : ""}</td>
             <td>${esc(u.display_name)}</td>
             <td>
-              <select class="admin-role-select" data-uid="${u.id}" ${disableActions ? "disabled" : ""}>
+              <select class="admin-role-select" data-uid="${u.id}" aria-label="${esc(t("acc2_th_role"))}" ${disableRole ? "disabled" : ""}>
                 <option value="USER" ${u.role === "USER" ? "selected" : ""}>USER</option>
                 <option value="SENIOR" ${u.role === "SENIOR" ? "selected" : ""}>SENIOR</option>
                 <option value="ADMIN" ${u.role === "ADMIN" ? "selected" : ""}>ADMIN</option>
@@ -1485,7 +1489,7 @@
             <td>${u.deposit_count}</td>
             <td><span class="${u.is_dormant ? "badge-notice" : "badge-active"}">${u.is_dormant ? "Dormant" : "Active"}</span></td>
             <td>
-              <button type="button" class="btn btn-secondary btn-sm admin-del-btn" data-uid="${u.id}" ${disableActions ? "disabled" : ""}>Delete</button>
+              <button type="button" class="btn btn-secondary btn-sm admin-del-btn" data-uid="${u.id}" ${disableDelete ? "disabled" : ""}>${esc(t("acc2_delete"))}</button>
             </td>
           </tr>`;
         })

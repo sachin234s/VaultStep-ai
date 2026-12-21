@@ -90,6 +90,32 @@ def is_admin_role(role: str | None) -> bool:
     return str(role or "").upper() in ADMIN_ROLES
 
 
+# One table decides who may do what. Add a capability here, then guard the endpoint with it.
+PERMISSIONS: dict[str, frozenset[str]] = {
+    "users.view_directory": frozenset({"ADMIN", "SUPERADMIN"}),
+    "users.change_role": frozenset({"SUPERADMIN"}),
+    "users.delete": frozenset({"ADMIN", "SUPERADMIN"}),  # ADMIN limited to non-admin targets, see can_delete_user
+    "guests.purge": frozenset({"ADMIN", "SUPERADMIN"}),
+    "rates.publish": frozenset({"ADMIN", "SUPERADMIN"}),  # ADMIN will additionally need fresh MFA (build step 5)
+    "dashboard.view": frozenset({"SUPERADMIN"}),
+    "copilot.server_key": frozenset({"SUPERADMIN"}),
+}
+
+
+def has_permission(role: str | None, permission: str) -> bool:
+    """True when the role is allowed the named capability. Unknown permissions are denied."""
+    return str(role or "").upper() in PERMISSIONS.get(permission, frozenset())
+
+
+def can_delete_user(actor_role: str | None, target_role: str | None) -> bool:
+    """SUPERADMIN may delete anyone (the last-SuperAdmin rule is enforced elsewhere); ADMIN only ordinary accounts."""
+    actor = str(actor_role or "").upper()
+    target = str(target_role or "").upper()
+    if actor == "SUPERADMIN":
+        return True
+    return actor == "ADMIN" and target in ("USER", "SENIOR")
+
+
 def is_valid_admin_invite(code: Any) -> bool:
     """Verify secondary admin invite code in constant time."""
     invite = sanitize_text(code or "", max_len=100)

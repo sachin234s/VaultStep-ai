@@ -47,3 +47,11 @@ Every privileged action (allowed or denied) writes one audit row: actor, action,
 5. Rate publish MFA re-check; daily cap on server-key search.
 6. TOTP secret encryption with migration.
 7. Active sessions and "sign out everywhere", data export, email/phone verification.
+
+## Decisions (21 Dec 2026)
+- Rate publish: SuperAdmin, or Admin with fresh MFA (the MFA re-check lands in build step 5; until then Admin can publish as before).
+- Server Gemini key: SuperAdmin only, with a daily cap (cap lands in step 5).
+- Admin manages ordinary accounts only; roles are changed by SuperAdmin only.
+
+## Progress
+- Step 1 done: `PERMISSIONS` table, `has_permission`, `can_delete_user` in `app/security.py`; directory, dashboard, rates, role change, delete, purge and copilot server-key checks now use them. Fixed the lowercase "superadmin" bug. Behaviour changes: an Admin can no longer change roles or delete Admin/SuperAdmin accounts; the admin table greys out those actions. Tests: `tests/test_rbac.py`.
