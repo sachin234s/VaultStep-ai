@@ -88,8 +88,13 @@ MAX_MONTHLY_SAVINGS_INR = 10_000_000.0  # ₹1 Crore/month
 # Contact & Brand Metadata (for Privacy, Terms, Footer)
 APP_NAME = "VaultStep"
 APP_TAGLINE = "Real-Time Indian Bank FD & RD AI Investment Strategy Planner"
-CONTACT_EMAIL = "support@vaultstep.example.in"
-CONTACT_ADDRESS = "VaultStep FinTech Lab, 4th Floor, Indiranagar 100 Feet Rd, Bengaluru, Karnataka 560038, India"
+CONTACT_EMAIL = os.environ.get("VAULTSTEP_CONTACT_EMAIL", "support@vaultstep.example.in").strip()
+CONTACT_ADDRESS = os.environ.get(
+    "VAULTSTEP_CONTACT_ADDRESS",
+    "VaultStep FinTech Lab, 4th Floor, Indiranagar 100 Feet Rd, Bengaluru, Karnataka 560038, India",
+).strip()
+if os.environ.get("VERCEL_ENV") == "production" and "example.in" in CONTACT_EMAIL:
+    raise RuntimeError("VAULTSTEP_CONTACT_EMAIL must be set to a non-placeholder address in production.")
 GRIEVANCE_OFFICER = "Grievance & Data Protection Desk (DPDP Act 2023)"
 
 # Optional Live Notification Gateways (falls back to POC Outbox when unset)
