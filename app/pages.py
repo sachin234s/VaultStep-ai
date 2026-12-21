@@ -92,7 +92,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=30" />
+  <link rel="stylesheet" href="/static/styles.css?v=31" />
 </head>
 <body data-page="{escape_html(path)}">
   <div id="top-load-bar" class="top-load-bar{' is-active' if path in ('/', '/portfolio', '/equity', '/rates', '/account') else ''}" role="progressbar" aria-label="Loading page content" aria-hidden="true"></div>
@@ -217,8 +217,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </aside>
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=27" defer></script>
-  <script src="/static/app.js?v=48" defer></script>
+  <script src="/static/i18n.js?v=28" defer></script>
+  <script src="/static/app.js?v=49" defer></script>
 </body>
 </html>"""
 
@@ -407,6 +407,11 @@ def render_plan_wizard_page(csrf_token: str) -> str:
               <span data-i18n="plnt_disclaimer">Educational estimate, not investment advice</span>
               <button type="button" class="info-trigger" data-info="disclaimer" aria-label="About this estimate">ⓘ</button>
             </p>
+          </div>
+
+          <div id="res-how" class="card hidden">
+            <h2 data-i18n="plnt_how_title">How this reaches your goal</h2>
+            <div id="res-how-body" class="how-body"></div>
           </div>
 
           <div id="res-error-card" class="card hidden" role="alert">

@@ -2051,6 +2051,12 @@
 
   function compactINR(n) {
     const v = Number(n || 0);
+    const lg = i18n.getLang();
+    if (lg !== "en") {
+      if (v >= 10000000) return "₹" + tpl("plnt_unit_cr", { n: (v / 10000000).toFixed(2) });
+      if (v >= 100000) return "₹" + tpl("plnt_unit_l", { n: (v / 100000).toFixed(1) });
+      if (v >= 1000) return "₹" + tpl("plnt_unit_k", { n: Math.round(v / 1000) });
+    }
     if (v >= 10000000) return `₹${(v / 10000000).toFixed(2)}Cr`;
     if (v >= 100000) return `₹${(v / 100000).toFixed(1)}L`;
     if (v >= 1000) return `₹${Math.round(v / 1000)}k`;
@@ -2162,7 +2168,7 @@
     if (addBtn) addBtn.disabled = rows.length >= 3;
     document.querySelectorAll(".goal-type-chip").forEach((c) => { c.disabled = rows.length >= 3; });
   }
-  function addWizGoal(name, amt, yrs) {
+  function addWizGoal(name, amt, yrs, quiet) {
     if (!goalListEl || goalListEl.querySelectorAll(".wiz-goal-row").length >= 3) return;
     const row = document.createElement("div");
     row.className = "input-row wiz-goal-row";
@@ -2180,7 +2186,7 @@
     row.append(nm, am, sel, rm);
     goalListEl.appendChild(row);
     refreshGoalRows();
-    nm.focus();
+    if (!quiet) nm.focus();
   }
   goalListEl?.addEventListener("click", (e) => {
     const rm = e.target.closest && e.target.closest(".wg-remove");
@@ -2388,6 +2394,47 @@
     }));
 
     const payLbl = (p) => ({ Monthly: t("plnt_pay_monthly"), Cumulative: t("plnt_pay_cum"), "Monthly RD": t("plnt_pay_rd") }[p] || p);
+    // ---- How this reaches your goal (rule-based, from the plan's own numbers) ----
+    const howCard = document.getElementById("res-how"), howBody = document.getElementById("res-how-body");
+    if (howCard && howBody) {
+      const lines = [];
+      const inr = (n) => Math.round(n || 0).toLocaleString("en-IN");
+      const tenures = planDeposits.map((d) => d.tenure);
+      if (state.goal === "income") {
+        const net = Math.round(s.monthly_net_income_inr || 0);
+        const want = Math.round(Number(document.getElementById("wiz-target-income")?.value || 0));
+        if (want > 0 && net >= want * 0.995) lines.push(tpl("plnt_how_inc_met", { want: inr(want), net: inr(net) }));
+        else if (want > 0 && net > 0) lines.push(tpl("plnt_how_inc_short", { want: inr(want), net: inr(net), gap: inr(want - net), need: compactINR(Math.ceil((state.amount * want) / net / 10000) * 10000) }));
+        else lines.push(tpl("plnt_how_inc_none", { net: inr(net) }));
+        const mon = planDeposits.filter((d) => d.payout === "Monthly"), cum = planDeposits.filter((d) => d.payout !== "Monthly");
+        if (mon.length) lines.push(tpl("plnt_how_inc_mon", { amt: compactINR(mon.reduce((a, d) => a + d.amount, 0)), n: mon.length, gross: inr(s.monthly_gross_income_inr), tax: state.tax }));
+        if (cum.length) lines.push(tpl("plnt_how_inc_cum", { amt: compactINR(cum.reduce((a, d) => a + d.amount, 0)), n: cum.length }));
+        if (tenures.length) lines.push(tpl("plnt_how_inc_end", { m: state.months, first: Math.min(...tenures) }));
+      } else if (state.goal === "growth") {
+        const mat = Number(s.total_projected_maturity_inr || 0);
+        lines.push(tpl("plnt_how_growth", { amt: compactINR(state.amount), mat: compactINR(mat), m: state.months, gain: compactINR(Math.max(0, mat - state.amount)) }));
+        if (tenures.length) lines.push(tpl("plnt_how_growth_tip", { first: Math.min(...tenures), last: Math.max(...tenures) }));
+      } else if (state.goal === "goals") {
+        (data.goal_allocations || []).forEach((g) => {
+          const covered = Number(g.projected_net_maturity_inr || 0) >= Number(g.future_target_inr || 0) * 0.995;
+          lines.push({ goal: tpl("plnt_how_goal", {
+            name: g.goal_name, today: compactINR(g.today_target_inr), future: compactINR(g.future_target_inr), infl: g.inflation_pct, cad: g.cadence_years,
+            rd: inr(g.monthly_rd_required_inr), mo: g.cadence_months, bank: g.bank_name, rate: Number(g.rd_rate_pct || 0).toFixed(2),
+            mat: compactINR(g.projected_net_maturity_inr), verdict: t(covered ? "plnt_how_covered" : "plnt_how_notcovered") }) });
+        });
+        const sur = data.surplus_allocation;
+        if (sur && Number(sur.monthly_rd_required_inr) > 0) lines.push(tpl("plnt_how_surplus", { n: inr(sur.monthly_rd_required_inr) }));
+        if (s.feasible_year_1) lines.push(tpl("plnt_how_fit", { sav: inr(s.year1_monthly_savings_inr), need: inr(s.total_monthly_goal_rd_inr) }));
+        else lines.push(tpl("plnt_how_nofit", { sav: inr(s.year1_monthly_savings_inr), gap: inr(s.year1_shortfall_inr) }));
+      }
+      howBody.textContent = "";
+      lines.forEach((ln) => {
+        const p = document.createElement("p");
+        if (ln && ln.goal) { p.className = "how-goal"; p.textContent = ln.goal; } else p.textContent = ln;
+        howBody.appendChild(p);
+      });
+      howCard.classList.toggle("hidden", !lines.length);
+    }
     const plainEl = document.getElementById("res-plain-summary");
     if (plainEl) {
       const nBanks = new Set(planDeposits.map((d) => d.bank)).size;
@@ -2733,6 +2780,10 @@
       if (res.parsed_mode === "monthly_goals") {
         state.goal = "goals";
         state.amount = Number(pi.monthly_savings_inr || state.amount);
+        if (goalListEl && Array.isArray(pi.goals) && pi.goals.length) {
+          goalListEl.textContent = "";
+          pi.goals.slice(0, 3).forEach((g) => addWizGoal(g.name, g.target_amount_inr, [1, 2, 3, 5].reduce((a, b) => (Math.abs(b - g.cadence_years) < Math.abs(a - g.cadence_years) ? b : a)), true));
+        }
         if (pi.annual_step_up_pct !== undefined) state.stepUp = Number(pi.annual_step_up_pct);
       } else {
         state.goal = Number(pi.expected_monthly_income_inr || 0) > 0 ? "income" : "growth";

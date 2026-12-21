@@ -28,3 +28,5 @@ English, Hindi, Kannada. Every key exists in all three dictionaries in `static/i
 - **Goals**: builder starts with one goal, add up to 3 (button or chips), remove any, always keep one.
 - Fixed: `_parse_indian_amount` crashed on stray commas.
 - Planner results page (hero, captions, deposit cards, tune sheet, disclaimer) now fully localized (en/hi/kn); describe-it now keeps wizard state in step with the built plan and reads "5000 a month" as an income target.
+- **"How this reaches your goal"** card on results: rule-based, built from the plan's own numbers (income met/short and why, growth gain, per-goal RD amount vs inflation-adjusted cost). Localized en/hi/kn. Amounts show lakh/crore words in hi/kn.
+- **Describe-it goals**: the parser now reads any of travel, jewellery, gadgets, education, car, home, wedding (max 3), each with its own cost and cadence; "X a month" and Hindi/Kannada word order are understood. The wizard's goal rows are filled from what was built.

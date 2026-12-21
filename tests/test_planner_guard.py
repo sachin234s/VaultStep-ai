@@ -134,6 +134,35 @@ class MonthlyPhraseTests(unittest.TestCase):
         self.assertEqual(r["payload"]["expected_monthly_income_inr"], 5000.0)
 
 
+class MultiGoalParsingTests(unittest.TestCase):
+    def test_every_named_goal_is_kept(self):
+        r = parse_natural_language_goal("I can save 30000 a month for travel and jewellery")
+        self.assertEqual(r["mode"], "monthly_goals")
+        self.assertEqual(r["payload"]["monthly_savings_inr"], 30000.0)
+        self.assertEqual(len(r["payload"]["goals"]), 2)
+
+    def test_goal_costs_and_cadence_read_from_each_clause(self):
+        r = parse_natural_language_goal("save 30000 per month for travel 2 lakh and jewellery 5 lakh every 2 years")
+        g = {x["name"]: x for x in r["payload"]["goals"]}
+        self.assertEqual(g["Annual Travel & Holidays"]["target_amount_inr"], 200000.0)
+        self.assertEqual(g["Jewellery / Gold Milestone"]["target_amount_inr"], 500000.0)
+        self.assertEqual(g["Jewellery / Gold Milestone"]["cadence_years"], 2)
+
+    def test_more_goal_types_and_cap_of_three(self):
+        r = parse_natural_language_goal("20000 a month for gadgets, education, a wedding and a car")
+        self.assertEqual(len(r["payload"]["goals"]), 3)
+
+    def test_hindi_and_kannada_goal_sentences(self):
+        for text in ("मैं हर महीने 30000 बचा सकता हूँ यात्रा और गहनों के लिए",
+                     "ನಾನು ಪ್ರತಿ ತಿಂಗಳು 25000 ಉಳಿಸಬಹುದು ಪ್ರವಾಸ ಮತ್ತು ಆಭರಣಕ್ಕಾಗಿ"):
+            r = parse_natural_language_goal(text)
+            self.assertEqual(r["mode"], "monthly_goals", text)
+            self.assertEqual(len(r["payload"]["goals"]), 2, text)
+
+    def test_lump_sum_with_goal_words_stays_lump_sum(self):
+        self.assertEqual(parse_natural_language_goal("invest 10 lakh for travel and jewellery")["mode"], "lump_sum")
+
+
 if __name__ == "__main__":
     unittest.main()
 

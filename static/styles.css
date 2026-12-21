@@ -1507,3 +1507,6 @@ html[lang="hi-IN"] .rt-table thead th, html[lang="kn-IN"] .rt-table thead th { w
 @media (max-width:480px){.nl-u-list{grid-template-columns:1fr}.nl-u-list dt{margin-top:.4rem}}
 
 .plain-summary{margin:.5rem auto 0;max-width:46rem;font-size:1rem;line-height:1.5;text-align:center}
+
+.how-body p{margin:.4rem 0;line-height:1.55;max-width:60ch}
+.how-body .how-goal{border-left:3px solid var(--accent,#0a7d5a);padding-left:.75rem;margin:.6rem 0}
