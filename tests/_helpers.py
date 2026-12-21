@@ -21,3 +21,9 @@ def seed_superadmin(
         email=email, phone=phone, notify_channel=notify_channel, db_path=db_path
     )
     assert err is None and user is not None, err
+
+
+def seed_admin(db_path: Path, username: str, password: str) -> None:
+    """Create an ADMIN directly (public registration and invites are the only runtime routes)."""
+    from app.db import create_user
+    create_user(username, username, "ADMIN", hash_password(password), db_path=db_path)

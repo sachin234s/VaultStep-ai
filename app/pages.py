@@ -92,7 +92,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=32" />
+  <link rel="stylesheet" href="/static/styles.css?v=33" />
 </head>
 <body data-page="{escape_html(path)}">
   <div id="top-load-bar" class="top-load-bar{' is-active' if path in ('/', '/portfolio', '/equity', '/rates', '/account') else ''}" role="progressbar" aria-label="Loading page content" aria-hidden="true"></div>
@@ -217,8 +217,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </aside>
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=32" defer></script>
-  <script src="/static/app.js?v=53" defer></script>
+  <script src="/static/i18n.js?v=33" defer></script>
+  <script src="/static/app.js?v=54" defer></script>
 </body>
 </html>"""
 
@@ -998,6 +998,26 @@ def render_account_page(csrf_token: str) -> str:
         <div id="notify-save-status" class="info-box hidden" aria-live="polite"></div>
         <button type="submit" class="btn btn-secondary btn-sm" data-i18n="btn_save_notify">Save Notification Settings</button>
       </form>
+      <div id="email-verify-box" class="info-box hidden">
+        <strong data-i18n="acc3_ev_h">Verify your email</strong>
+        <span id="ev-state" class="pill"></span>
+        <p id="ev-need" class="muted hidden" data-i18n="acc3_ev_need">Add and save an email address above to verify it.</p>
+        <div id="ev-controls" class="ev-row">
+          <button id="ev-send" type="button" class="btn btn-secondary btn-sm" data-i18n="acc3_ev_send">Send code</button>
+          <input id="ev-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" data-i18n-placeholder="acc3_ev_code_ph" aria-label="6-digit code" />
+          <button id="ev-check" type="button" class="btn btn-primary btn-sm" data-i18n="acc3_ev_check">Verify</button>
+        </div>
+        <div id="ev-msg" class="muted" aria-live="polite"></div>
+      </div>
+      <div id="invite-redeem-box" class="info-box hidden">
+        <strong data-i18n="acc3_inv_h">Have an admin invite?</strong>
+        <p class="muted" data-i18n="acc3_inv_sub">Verify your email first. An invite works only for the email address it was sent to.</p>
+        <div class="ev-row">
+          <input id="inv-token" type="text" autocomplete="off" maxlength="80" placeholder="Paste invite code" data-i18n-placeholder="acc3_inv_ph" aria-label="Invite code" />
+          <button id="inv-redeem" type="button" class="btn btn-secondary btn-sm" data-i18n="acc3_inv_btn">Use invite</button>
+        </div>
+        <div id="inv-msg" class="muted" aria-live="polite"></div>
+      </div>
       <h3 class="superadmin-sub-heading" data-i18n="outbox_h">Dispatched Notification Outbox</h3>
       <div class="table-wrap">
         <table class="data-table" id="notify-outbox-table">
@@ -1117,6 +1137,20 @@ def render_account_page(csrf_token: str) -> str:
         </table>
       </div>
       <div id="superadmin-recent-pager" class="pager-bar hidden"></div>
+
+      <h3 class="superadmin-sub-heading" data-i18n="acc3_si_h">Invite an admin</h3>
+      <p class="muted" data-i18n="acc3_si_sub">Enter the person's email. They get a one-time code that works only for that address, for 48 hours.</p>
+      <div class="ev-row">
+        <input id="si-email" type="email" maxlength="120" placeholder="name@example.com" data-i18n-placeholder="acc3_si_ph" aria-label="Email" />
+        <button id="si-send" type="button" class="btn btn-secondary btn-sm" data-i18n="acc3_si_btn">Send invite</button>
+      </div>
+      <div id="si-msg" class="muted" aria-live="polite"></div>
+      <div class="table-wrap">
+        <table class="data-table" id="si-pending-table">
+          <thead><tr><th data-i18n="acc3_si_th_email">Email</th><th data-i18n="acc3_si_th_exp">Expires (UTC)</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
 
       <h3 class="superadmin-sub-heading" data-i18n="acc2_audit_h">Admin action log</h3>
       <div class="table-wrap">

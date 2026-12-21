@@ -1395,6 +1395,7 @@
             : '<tr><td colspan="8" class="muted">No registered user activity yet.</td></tr>';
           renderPager(superUsersPager, dash.user_pagination, (p) => loadSuperAdminDashboard(p, currSuperRecentPage));
         }
+        renderPendingInvites(dash.pending_invites || []);
         const auditBody = document.querySelector("#superadmin-audit-table tbody");
         if (auditBody) {
           const rows = dash.audit_log || [];
@@ -1430,6 +1431,127 @@
     if (btnRefreshSuper) {
       btnRefreshSuper.addEventListener("click", () => loadSuperAdminDashboard(1, 1));
     }
+
+    // ---- Email verification + admin invites (account page) ----
+    let evUser = null;
+    function evMsg(id, key, vars) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = key ? (vars ? tpl(key, vars) : t(key)) : "";
+    }
+    function syncEmailVerifyUI(u) {
+      evUser = u || null;
+      const box = document.getElementById("email-verify-box");
+      const inv = document.getElementById("invite-redeem-box");
+      if (!box || !inv) return;
+      if (!u) {
+        box.classList.add("hidden");
+        inv.classList.add("hidden");
+        return;
+      }
+      const verified = Boolean(u.email_verified);
+      const hasEmail = Boolean(u.email);
+      box.classList.remove("hidden");
+      const st = document.getElementById("ev-state");
+      st.textContent = t(verified ? "acc3_ev_yes" : "acc3_ev_no");
+      document.getElementById("ev-need").classList.toggle("hidden", hasEmail);
+      document.getElementById("ev-controls").classList.toggle("hidden", !hasEmail || verified);
+      inv.classList.toggle("hidden", u.role !== "USER");
+    }
+    function evErrorKey(err) {
+      const map = { invalid: "acc3_ev_invalid", expired: "acc3_ev_expired", locked: "acc3_ev_locked", email_unavailable: "acc3_ev_unavail" };
+      if (err && err.status === 429 && !err.code) return "acc3_ev_wait";
+      return map[err && err.code] || "acc3_ev_wait";
+    }
+    function bindEmailInvite() {
+      const send = document.getElementById("ev-send");
+      const check = document.getElementById("ev-check");
+      const redeem = document.getElementById("inv-redeem");
+      const siSend = document.getElementById("si-send");
+      const siTbody = document.querySelector("#si-pending-table tbody");
+      if (send) {
+        send.addEventListener("click", async () => {
+          evMsg("ev-msg", "");
+          await withButtonBusy(send, t("busy_saving"), async () => {
+            try {
+              await apiFetch("/api/account/email/send-code", { method: "POST", body: "{}" });
+              evMsg("ev-msg", "acc3_ev_sent");
+            } catch (err) {
+              evMsg("ev-msg", evErrorKey(err));
+            }
+          });
+        });
+      }
+      if (check) {
+        check.addEventListener("click", async () => {
+          const code = (document.getElementById("ev-code").value || "").trim();
+          await withButtonBusy(check, t("busy_saving"), async () => {
+            try {
+              await apiFetch("/api/account/email/verify", { method: "POST", body: JSON.stringify({ code }) });
+              evMsg("ev-msg", "acc3_ev_done");
+              document.getElementById("ev-code").value = "";
+              await refreshAccountStatus(true);
+            } catch (err) {
+              evMsg("ev-msg", err && err.code ? evErrorKey(err) : "acc3_ev_invalid");
+            }
+          });
+        });
+      }
+      if (redeem) {
+        redeem.addEventListener("click", async () => {
+          const token = (document.getElementById("inv-token").value || "").trim();
+          await withButtonBusy(redeem, t("busy_saving"), async () => {
+            try {
+              await apiFetch("/api/account/redeem-invite", { method: "POST", body: JSON.stringify({ token }) });
+              document.getElementById("inv-token").value = "";
+              evMsg("inv-msg", "acc3_inv_ok");
+              await refreshAccountStatus(true);
+            } catch (err) {
+              evMsg("inv-msg", err && err.code === "unverified" ? "acc3_inv_unver" : "acc3_inv_bad");
+            }
+          });
+        });
+      }
+      if (siSend) {
+        siSend.addEventListener("click", async () => {
+          const email = (document.getElementById("si-email").value || "").trim();
+          await withButtonBusy(siSend, t("busy_saving"), async () => {
+            try {
+              await apiFetch("/api/superadmin/invites", { method: "POST", body: JSON.stringify({ email }) });
+              evMsg("si-msg", "acc3_si_sent", { email });
+              document.getElementById("si-email").value = "";
+              await loadSuperAdminDashboard();
+            } catch (err) {
+              evMsg("si-msg", err && err.code === "email_unavailable" ? "acc3_ev_unavail" : "acc3_si_bad_email");
+            }
+          });
+        });
+      }
+      if (siTbody) {
+        siTbody.addEventListener("click", async (ev) => {
+          const btn = ev.target.closest("button[data-revoke]");
+          if (!btn) return;
+          try {
+            await apiFetch("/api/superadmin/invites/revoke", { method: "POST", body: JSON.stringify({ id: Number(btn.dataset.revoke) }) });
+            await loadSuperAdminDashboard();
+          } catch (err) {
+            /* already used or revoked: the refresh below shows the real state */
+            await loadSuperAdminDashboard();
+          }
+        });
+      }
+    }
+    function renderPendingInvites(list) {
+      const tb = document.querySelector("#si-pending-table tbody");
+      if (!tb) return;
+      tb.innerHTML = list && list.length
+        ? list
+            .map(
+              (i) => `<tr><td>${esc(i.email)}</td><td>${esc(i.expires_at)}</td><td><button type="button" class="btn btn-secondary btn-sm" data-revoke="${Number(i.id)}">${esc(t("acc3_si_revoke"))}</button></td></tr>`
+            )
+            .join("")
+        : `<tr><td colspan="3" class="muted">${esc(t("acc3_si_none"))}</td></tr>`;
+    }
+    bindEmailInvite();
 
     function syncAdminRegistrationUI() {
       if (!regRoleSel) return;
@@ -1613,6 +1735,7 @@
           if (pChan) pChan.value = u.notify_channel || "IN_APP";
           renderNotificationOutbox(sess.notifications || [], sess.notifications_pagination);
         }
+        syncEmailVerifyUI(u);
         const parallelLoads = [];
         if (u.role === "SUPERADMIN") {
           parallelLoads.push(loadSuperAdminDashboard());
@@ -1627,6 +1750,7 @@
         if (parallelLoads.length) await Promise.all(parallelLoads);
       } else {
         if (notifyPanel) notifyPanel.classList.add("hidden");
+        syncEmailVerifyUI(null);
         if (superPanel) superPanel.classList.add("hidden");
         accountCard.innerHTML = `<strong>${esc(t("acc2_guest_h"))}</strong><div class="muted">${esc(t("acc2_guest_sub"))}</div>`;
         if (adminPanel) adminPanel.classList.add("hidden");

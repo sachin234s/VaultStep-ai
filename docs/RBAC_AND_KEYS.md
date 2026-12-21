@@ -92,3 +92,10 @@ Requirement: a signed-in user can ask the chatbot questions and get support on V
 - Shown to SuperAdmin in the dashboard ("Admin action log"). Retained after user erasure as a security record (classified in the erasure test).
 - Per-user rupee totals removed from the server query; recent-activity lines no longer show deposit amounts (aggregate portfolio total remains).
 - Open: log refused/403 attempts; planner prompt text still appears in SuperAdmin "recent activity" (review for DPDP minimisation).
+
+## Progress: step 4 done — email verification + per-person email-bound admin invites
+- `users.email_verified`; changing the saved email resets it. Verification: 6-digit code emailed (hashed at rest, 15 min expiry, 5 attempts, 60s resend cooldown, DB-enforced so it works across serverless instances). The code is never returned by the API.
+- `admin_invites`: token hashed (SHA-256), bound to ONE email, single use, 48h expiry, SuperAdmin can revoke; new invite for same email replaces the old one. The token is delivered only by email to that address. Redeem (`POST /api/account/redeem-invite`) needs a signed-in USER whose email is verified AND equals the invite email; promotes to ADMIN atomically. Wrong attempts are rate-limited and audited (`invite.redeem_failed`).
+- Public registration can no longer create ADMIN at all (shared admin code now only matters for the first SuperAdmin). SuperAdmin invites are not possible.
+- If the email can't be sent, no invite is created and the API says so (503). **Requires SMTP on each Vercel project: `VAULTSTEP_SMTP_HOST`, `VAULTSTEP_SMTP_PORT` (587), `VAULTSTEP_SMTP_USER`, `VAULTSTEP_SMTP_PASS`, `VAULTSTEP_SMTP_FROM`.** Without it, verification and invites are unavailable by design.
+- Open: gate email alerts on verified email; password reset by verified email; phone verification; per-instance limiter (S-1) is not relied on for these flows.

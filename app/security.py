@@ -99,6 +99,7 @@ PERMISSIONS: dict[str, frozenset[str]] = {
     "rates.publish": frozenset({"ADMIN", "SUPERADMIN"}),  # ADMIN will additionally need fresh MFA (build step 5)
     "dashboard.view": frozenset({"SUPERADMIN"}),
     "copilot.server_key": frozenset({"SUPERADMIN"}),
+    "invites.manage": frozenset({"SUPERADMIN"}),
 }
 
 
@@ -528,11 +529,8 @@ def validate_register_payload(
                 "A SuperAdmin already exists on this instance. Please Sign In on the left, "
                 "or register as a normal user and ask your SuperAdmin to promote you."
             )
-    elif role == "ADMIN" and not allow_admin_bootstrap and not invite_ok:
-        errors["admin_invite_code"] = (
-            "Valid Admin Invite Code is required once an Admin already exists. "
-            "Ask an existing Admin/SuperAdmin to promote your account or share the invite code."
-        )
+    elif role == "ADMIN" and not allow_admin_bootstrap:
+        errors["role"] = "Admin accounts are created by a SuperAdmin invite. Register as a normal user first."
     email, phone, notify_channel = _validate_contact_fields(data, errors)
     if errors:
         raise ValidationError(errors)

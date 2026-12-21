@@ -13,7 +13,7 @@ from app.config import ADMIN_INVITE_CODE
 from app.db import init_db
 from app.rates_policy import seed_rates_if_empty
 from app.security import SlidingWindowRateLimiter
-from tests._helpers import seed_superadmin
+from tests._helpers import seed_admin, seed_superadmin
 from tests.test_security_and_api import _InMemoryHandler, _parse_raw_http_response
 
 
@@ -177,19 +177,17 @@ class TestPortfolioAndRoles(unittest.TestCase):
         )
         self.assertEqual(st_dup_super, 422)
 
-        # Register secondary ADMIN with valid invite code
-        st_admin, admin_body = self._post(
+        # Public registration can never create an ADMIN, even with the shared code
+        st_admin_pub, _ = self._post(
             "/api/auth/register",
-            {
-                "username": "rate_admin",
-                "display_name": "Rate Admin",
-                "role": "ADMIN",
-                "admin_invite_code": ADMIN_INVITE_CODE,
-                "password": "admin123",
-            },
+            {"username": "rate_admin", "display_name": "Rate Admin", "role": "ADMIN",
+             "admin_invite_code": ADMIN_INVITE_CODE, "password": "admin123"},
             guest_csrf2,
         )
-        self.assertEqual(st_admin, 201)
+        self.assertEqual(st_admin_pub, 422)
+        seed_admin(self.db_path, "rate_admin", "admin123")
+        st_admin, admin_body = self._post("/api/auth/login", {"username": "rate_admin", "password": "admin123"}, guest_csrf2)
+        self.assertEqual(st_admin, 200)
         admin_csrf = admin_body["csrf_token"]
         st_pub, pub_body = self._post(
             "/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, admin_csrf
@@ -306,18 +304,11 @@ class TestPortfolioAndRoles(unittest.TestCase):
         self._post("/api/auth/logout", {}, sup_body["csrf_token"])
         self.cookies.clear()
         _, s_adm = self._get("/api/session")
+        seed_admin(self.db_path, "regular_admin", "Admin1234")
         st_reg_adm, _ = self._post(
-            "/api/auth/register",
-            {
-                "username": "regular_admin",
-                "display_name": "Regular Admin",
-                "role": "ADMIN",
-                "admin_invite_code": ADMIN_INVITE_CODE,
-                "password": "Admin1234",
-            },
-            s_adm["csrf_token"],
+            "/api/auth/login", {"username": "regular_admin", "password": "Admin1234"}, s_adm["csrf_token"]
         )
-        self.assertEqual(st_reg_adm, 201)
+        self.assertEqual(st_reg_adm, 200)
         st_adm_dash, _ = self._get("/api/superadmin/dashboard")
         self.assertEqual(st_adm_dash, 403)
 

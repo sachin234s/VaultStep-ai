@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import re
 import sqlite3
 import time
 import uuid
@@ -48,6 +49,7 @@ from app.db import (
     ensure_session,
     get_admin_and_superadmin_counts,
     get_connection,
+    utc_now_iso,
     get_global_feedback_stats,
     get_mfa_policy,
     get_passkey_by_credential_id,
@@ -87,9 +89,17 @@ from app.db import (
     update_user_notification_settings,
     update_user_senior_flag,
     record_admin_audit,
+    EMAIL_CODE_TTL_MIN,
+    INVITE_TTL_HOURS,
+    create_email_verification,
+    check_email_verification,
+    create_admin_invite,
+    revoke_admin_invite,
+    redeem_admin_invite,
 )
 from app.math_engine import plan_lump_sum_strategy, plan_monthly_goals_strategy
 from app.notifications import (
+    dispatch_via_channel,
     dispatch_triggered_rate_alerts,
     expand_delivery_targets,
     send_test_notification_for_user,
@@ -1228,6 +1238,129 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 return
             deleted = delete_user_passkey(int(current_user["id"]), int(data.get("id") or 0), db_path=self.db_path)
             self._send_json(200, {"deleted": deleted}, sid, is_new)
+            return
+
+        if path == "/api/account/email/send-code":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user:
+                self._send_json(401, {"error": "Sign in to verify your email."}, sid, is_new)
+                return
+            email = str(current_user.get("email") or "").strip().lower()
+            if not email:
+                self._send_json(422, {"error": "Add an email address first."}, sid, is_new)
+                return
+            if int(current_user.get("email_verified") or 0):
+                self._send_json(200, {"already_verified": True}, sid, is_new)
+                return
+            code, wait = create_email_verification(int(current_user["id"]), email, db_path=self.db_path)
+            if code is None:
+                self._send_json(429, {"error": f"Please wait {wait}s before asking for another code.", "retry_after": wait}, sid, is_new)
+                return
+            status, _msg = dispatch_via_channel(
+                "EMAIL",
+                email,
+                "VaultStep email verification code",
+                f"Your VaultStep verification code is {code}. It expires in {EMAIL_CODE_TTL_MIN} minutes. If you did not ask for this, ignore this email.",
+            )
+            if status != "SENT_LIVE":
+                self._send_json(503, {"error": "Email delivery is not available right now. Please try again later.", "code": "email_unavailable"}, sid, is_new)
+                return
+            self._send_json(200, {"sent": True, "expires_minutes": EMAIL_CODE_TTL_MIN}, sid, is_new)
+            return
+
+        if path == "/api/account/email/verify":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user:
+                self._send_json(401, {"error": "Sign in to verify your email."}, sid, is_new)
+                return
+            code_in = sanitize_text(str(data.get("code", "")), max_len=12)
+            if not re.fullmatch(r"\d{6}", code_in):
+                self._send_json(422, {"error": "Enter the 6-digit code."}, sid, is_new)
+                return
+            result = check_email_verification(
+                int(current_user["id"]), str(current_user.get("email") or ""), code_in, db_path=self.db_path
+            )
+            if result != "ok":
+                msgs = {
+                    "invalid": "That code is not correct.",
+                    "expired": "That code has expired. Ask for a new one.",
+                    "locked": "Too many wrong attempts. Ask for a new code.",
+                }
+                self._send_json(422 if result != "locked" else 429, {"error": msgs[result], "code": result}, sid, is_new)
+                return
+            self._send_json(200, {"verified": True}, sid, is_new)
+            return
+
+        if path == "/api/account/redeem-invite":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user:
+                self._send_json(401, {"error": "Sign in to use an invite."}, sid, is_new)
+                return
+            ok_rl, retry = self.auth_rate_limiter.allow(f"invite:{current_user['id']}")
+            if not ok_rl:
+                self._send_json(429, {"error": f"Too many attempts. Retry in {retry}s."}, sid, is_new)
+                return
+            token_in = sanitize_text(str(data.get("token", "")), max_len=80)
+            result = redeem_admin_invite(int(current_user["id"]), token_in, db_path=self.db_path)
+            if result == "ok":
+                record_admin_audit(current_user, "invite.redeem", f"@{current_user['username']}", "USER -> ADMIN", db_path=self.db_path)
+                _LOG.info("Admin invite redeemed", extra={"event": "admin.invite_redeem", "status": 200})
+                self._send_json(200, {"promoted": True, "role": "ADMIN"}, sid, is_new)
+                return
+            record_admin_audit(current_user, "invite.redeem_failed", f"@{current_user['username']}", result, db_path=self.db_path)
+            msgs = {
+                "unverified": "Verify your email address first, then use the invite.",
+                "not_user": "This account cannot use an admin invite.",
+                "invalid": "This invite is not valid for your account, or it has expired.",
+            }
+            self._send_json(403 if result != "unverified" else 422, {"error": msgs.get(result, msgs["invalid"]), "code": result}, sid, is_new)
+            return
+
+        if path == "/api/superadmin/invites":
+            if not self._check_admin_rate_limit(sid):
+                return
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user or not has_permission(current_user["role"], "invites.manage"):
+                self._send_json(403, {"error": "Only a SuperAdmin can invite admins."}, sid, is_new)
+                return
+            invite_email = sanitize_text(str(data.get("email", "")), max_len=120).strip().lower()
+            if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", invite_email):
+                self._send_json(422, {"error": "Enter a valid email address."}, sid, is_new)
+                return
+            token = create_admin_invite(invite_email, int(current_user["id"]), db_path=self.db_path)
+            status, _msg = dispatch_via_channel(
+                "EMAIL",
+                invite_email,
+                "VaultStep admin invite",
+                f"You have been invited to be a VaultStep admin. Sign in, verify this email address on your Account page, "
+                f"then enter this invite code under 'Have an admin invite?': {token}\nIt works once, only for this email address, and expires in {INVITE_TTL_HOURS} hours.",
+            )
+            if status != "SENT_LIVE":
+                with get_connection(self.db_path) as conn:
+                    conn.execute("UPDATE admin_invites SET revoked_at = ? WHERE email = ? AND used_at IS NULL AND revoked_at IS NULL", (utc_now_iso(), invite_email))
+                self._send_json(503, {"error": "Email delivery is not available, so the invite was not created.", "code": "email_unavailable"}, sid, is_new)
+                return
+            record_admin_audit(current_user, "invite.create", invite_email, f"expires in {INVITE_TTL_HOURS}h", db_path=self.db_path)
+            self._send_json(201, {"invited": invite_email, "expires_hours": INVITE_TTL_HOURS}, sid, is_new)
+            return
+
+        if path == "/api/superadmin/invites/revoke":
+            if not self._check_admin_rate_limit(sid):
+                return
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user or not has_permission(current_user["role"], "invites.manage"):
+                self._send_json(403, {"error": "Only a SuperAdmin can revoke invites."}, sid, is_new)
+                return
+            try:
+                inv_id = int(data.get("id", 0))
+            except (TypeError, ValueError):
+                inv_id = 0
+            row = revoke_admin_invite(inv_id, db_path=self.db_path) if inv_id > 0 else None
+            if not row:
+                self._send_json(404, {"error": "Invite not found or already used."}, sid, is_new)
+                return
+            record_admin_audit(current_user, "invite.revoke", row["email"], "", db_path=self.db_path)
+            self._send_json(200, {"revoked": True}, sid, is_new)
             return
 
         if path == "/api/account/profile":

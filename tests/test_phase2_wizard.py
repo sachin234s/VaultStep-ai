@@ -101,14 +101,15 @@ class TestPhase2Wizard(unittest.TestCase):
 
     def test_erasure_introspects_all_sqlite_tables(self) -> None:
         # admin_audit_log: retained security record (actor username, action, target) kept after user erasure; no financial data
-        non_personal = {"rate_snapshots", "app_settings", "sqlite_sequence", "admin_audit_log"}
+        # admin_invites: hashed single-use tokens keyed by invitee email, expire in 48h, hold no user content
+        non_personal = {"rate_snapshots", "app_settings", "sqlite_sequence", "admin_audit_log", "admin_invites"}
         with get_connection(self.db_path) as conn:
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
         classified_personal = {
             "users", "sessions", "user_passkeys", "webauthn_challenges",
             "learned_preferences", "planner_requests", "strategy_responses",
             "user_feedback", "rate_alerts", "analytics_events",
-            "user_deposits", "equity_holdings", "notification_outbox",
+            "user_deposits", "equity_holdings", "notification_outbox", "email_verifications",
         }
         unclassified = tables - non_personal - classified_personal
         self.assertEqual(unclassified, set(), f"Unclassified tables found: {unclassified}")

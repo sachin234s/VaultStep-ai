@@ -1522,3 +1522,6 @@ html[lang="hi-IN"] .rt-table thead th, html[lang="kn-IN"] .rt-table thead th { w
 .acc-more{margin:.75rem 0}
 .acc-more>summary{cursor:pointer;font-weight:600;padding:.5rem 0}
 .acc-panels>.card{margin-bottom:1rem}
+
+.ev-row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.5rem 0}
+.ev-row input{flex:1 1 11rem;min-width:0}
