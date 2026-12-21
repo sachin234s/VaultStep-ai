@@ -622,6 +622,11 @@ def render_portfolio_page(csrf_token: str) -> str:
       </div>
     </section>
 
+    <section id="port-hero-card" class="card hero-result-card">
+      <h1 id="port-hero-number" class="hero-number tabular-nums">₹0</h1>
+      <p id="port-hero-caption" class="muted">Loading your deposits...</p>
+    </section>
+
     <section id="portfolio-alerts-banner" class="alert-strip hidden" aria-live="polite"></section>
 
     <div class="tabs" role="tablist" aria-label="Portfolio asset tabs">
