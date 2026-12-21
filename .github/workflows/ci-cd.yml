@@ -19,6 +19,9 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Install dependencies (webauthn for passkey tests)
+        run: python3 -m pip install --upgrade pip && python3 -m pip install -r requirements.txt
+
       - name: Compile Python modules (syntax check)
         run: python3 -m compileall -q app api main.py tests
 
