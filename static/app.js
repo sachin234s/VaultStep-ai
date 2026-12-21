@@ -2277,7 +2277,18 @@
     const assump = document.getElementById("res-assumptions-text");
     if (state.goal === "income") {
       if (heroNum) heroNum.textContent = `₹${Math.round(s.monthly_net_income_inr || 0).toLocaleString("en-IN")} / mo after tax`;
-      if (heroCap) heroCap.textContent = `Projected maturity ${compactINR(s.total_projected_maturity_inr)} at ${s.weighted_avg_rate_pct || 0}% avg`;
+      if (heroCap) {
+        let cap = `Projected maturity ${compactINR(s.total_projected_maturity_inr)} at ${s.weighted_avg_rate_pct || 0}% avg`;
+        const wantInc = Number(document.getElementById("wiz-target-income")?.value || 0);
+        const gotInc = Math.round(s.monthly_net_income_inr || 0);
+        if (wantInc > 0 && gotInc > 0 && gotInc < wantInc * 0.995) {
+          const needed = Math.ceil((state.amount * wantInc) / gotInc / 10000) * 10000;
+          cap += `. Your target is ₹${Math.round(wantInc).toLocaleString("en-IN")}/mo, so this falls short by ₹${(wantInc - gotInc).toLocaleString("en-IN")}. Reaching it at these rates needs about ${compactINR(needed)}.`;
+        } else if (wantInc > 0 && gotInc >= wantInc * 0.995) {
+          cap += `. This meets your ₹${Math.round(wantInc).toLocaleString("en-IN")}/mo target.`;
+        }
+        heroCap.textContent = cap;
+      }
       const recEl = document.getElementById("res-reconcile-line");
       if (recEl && s.monthly_gross_income_inr) {
         const gross = Math.round(s.monthly_gross_income_inr);
@@ -2349,7 +2360,10 @@
         return `<div class="legend-row" data-dep="${d.letter}" tabindex="0"><span><i class="legend-dot legend-dot-${i % 4}"></i> <strong>${d.letter}</strong> · ${esc(d.bank)} (${pct}%)</span><span class="tabular-nums">${compactINR(d.amount)} · ${isSfb ? "⚠ Small finance bank" : "🛡 DICGC"}</span></div>`;
       }).join("");
       const allSfb = planDeposits.length > 0 && planDeposits.every((d) => d.tier === "SFB");
-      const sfbNote = allSfb ? `<p class="muted">Note: All recommended banks are Small Finance Banks (higher yield, higher risk; stay within ₹5L DICGC per bank).</p>` : "";
+      const anySfb = planDeposits.some((d) => d.tier === "SFB");
+      const sfbNote = anySfb
+        ? `<p class="muted">${allSfb ? "All the banks here are small finance banks. " : ""}Small finance banks are RBI-regulated and insured by DICGC up to ₹5L per bank, like larger banks. They offer higher rates because they compete for deposits, and they carry more risk than big banks. Each amount here stays within the insured limit.</p>`
+        : "";
       donut.innerHTML = `<div class="donut-layout"><svg viewBox="0 0 42 42" width="120" height="120" role="img" aria-label="Where your money goes">${segs}</svg><div class="donut-legend">${legend}</div></div>${sfbNote}`;
     }
 
