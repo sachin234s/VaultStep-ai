@@ -55,3 +55,26 @@ Every privileged action (allowed or denied) writes one audit row: actor, action,
 
 ## Progress
 - Step 1 done: `PERMISSIONS` table, `has_permission`, `can_delete_user` in `app/security.py`; directory, dashboard, rates, role change, delete, purge and copilot server-key checks now use them. Fixed the lowercase "superadmin" bug. Behaviour changes: an Admin can no longer change roles or delete Admin/SuperAdmin accounts; the admin table greys out those actions. Tests: `tests/test_rbac.py`.
+
+## Chatbot access and key misuse (added 21 Dec 2026)
+Requirement: a signed-in user can ask the chatbot questions and get support on VaultStep topics (FD/RD, tax on deposits, DICGC, using the app). Guests keep the built-in rule-based answers only.
+
+### How misuse could happen, and the control for each
+| Misuse | Control |
+|---|---|
+| Chatbot used as a free general-purpose AI (off-topic, homework, code) | Topic guard before any model call (same guard as the planner, extended with support topics); model system prompt limited to VaultStep topics; refuse and do not call the model when off-topic. |
+| Prompt injection to leak data, keys or admin text | Unsafe-pattern block; model never receives keys, session ids, other users' data or admin code; model output is shown as plain text only. |
+| Cost abuse of the server key | Per-user daily quota and per-minute limit; global daily budget with a kill switch; SuperAdmin-only server key for live search (decided). |
+| Server used to test stolen keys (key oracle) | Limit key submissions per account and per IP; a rejected key counts as a strike; temporary lock after repeated bad keys; no detail in error text about why Google refused it. |
+| Own key leaked from the browser (XSS, shared computer) | Keep in session storage only (cleared on sign out and tab close); strict CSP already blocks inline scripts; never put it in URLs, logs or error reports; never store server-side. |
+| Key echoed in logs, traces or audit | Request body fields named key/token/password are redacted before logging; test asserts it. |
+| Account takeover then chatbot abuse | Quotas are per account; sign-out-everywhere and audit log; MFA for admins. |
+| Shared or resold accounts | Quota and rate limits per account; unusual volume flags the account for SuperAdmin review. |
+
+### Key model (needs your confirmation)
+- Default for signed-in users: no personal key needed. The chatbot answers from the built-in engine, and uses the server model within a small daily quota per user.
+- Optional: a user may add their own Gemini key to lift the quota; the key stays in their browser only.
+- Every chatbot call (not the text, only user id, time, topic result, model used, tokens) is counted so quotas and misuse alerts work.
+
+### Build additions
+- Step 5 becomes: rate-publish MFA, server-key quota and kill switch, chatbot quotas, key-attempt limiter, log redaction test.
