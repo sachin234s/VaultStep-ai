@@ -78,3 +78,11 @@ Requirement: a signed-in user can ask the chatbot questions and get support on V
 
 ### Build additions
 - Step 5 becomes: rate-publish MFA, server-key quota and kill switch, chatbot quotas, key-attempt limiter, log redaction test.
+
+## Decisions added (chatbot quota)
+- Chatbot for signed-in users: free quota on our server key, **10 AI answers/day** per normal signed-in user; an optional own Gemini key (BYOK, never stored) lifts the quota. Guests keep rule-based answers only. Build in step 5 (quota counters per user, per-minute limit, global budget kill switch).
+
+## Progress: step 2 done — "60+" is a profile flag
+- `users.is_senior` column; existing `role='SENIOR'` rows migrate to `USER` + `is_senior=1` (runs on existing DBs too). SENIOR removed from `VALID_ROLES`; legacy `role:"SENIOR"` payloads map to USER + flag.
+- `POST /api/account/profile {is_senior: bool}`; registration has a "I am 60 or older" checkbox; flag pre-ticks the senior toggle on saved-plan forms. It grants no permission and the maths still uses the per-request senior flag.
+- Follow-up: pre-tick the guided planner wizard toggle from the profile; add a profile toggle in the account page.

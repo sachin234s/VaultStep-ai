@@ -1366,7 +1366,7 @@
         const s = dash.summary;
         superPanel.classList.remove("hidden");
         if (superDashSub) {
-          superDashSub.textContent = `Roles: USER (${s.role_counts.USER || 0}) · SENIOR (${s.role_counts.SENIOR || 0}) · ADMIN (${s.role_counts.ADMIN || 0}) · SUPERADMIN (${s.role_counts.SUPERADMIN || 0})`;
+          superDashSub.textContent = `Roles: USER (${s.role_counts.USER || 0}) · ADMIN (${s.role_counts.ADMIN || 0}) · SUPERADMIN (${s.role_counts.SUPERADMIN || 0})`;
         }
         if (superKpiGrid) {
           superKpiGrid.innerHTML = `
@@ -1481,7 +1481,6 @@
             <td>
               <select class="admin-role-select" data-uid="${u.id}" aria-label="${esc(t("acc2_th_role"))}" ${disableRole ? "disabled" : ""}>
                 <option value="USER" ${u.role === "USER" ? "selected" : ""}>USER</option>
-                <option value="SENIOR" ${u.role === "SENIOR" ? "selected" : ""}>SENIOR</option>
                 <option value="ADMIN" ${u.role === "ADMIN" ? "selected" : ""}>ADMIN</option>
                 ${canAssignSuper ? `<option value="SUPERADMIN" ${u.role === "SUPERADMIN" ? "selected" : ""}>SUPERADMIN</option>` : ""}
               </select>
@@ -1956,6 +1955,7 @@
               username: document.getElementById("reg_username").value,
               display_name: document.getElementById("reg_display").value,
               role: document.getElementById("reg_role").value,
+              is_senior: Boolean((document.getElementById("reg_senior") || {}).checked),
               admin_invite_code: (document.getElementById("reg_admin_code") || {}).value || "",
               email: (document.getElementById("reg_email") || {}).value || "",
               phone: (document.getElementById("reg_phone") || {}).value || "",
@@ -3448,7 +3448,7 @@
         <span>${esc(data.preferences.notes_summary)}</span><br/>
         <span class="muted">Community feedback signals logged: ${data.global_feedback_stats.total_feedback}</span>
       `;
-      if (data.current_user && data.current_user.role === "SENIOR") {
+      if (data.current_user && (data.current_user.is_senior || data.current_user.role === "SENIOR")) {
         const ls = document.getElementById("lump_senior");
         const gs = document.getElementById("goals_senior");
         if (ls) ls.checked = true;

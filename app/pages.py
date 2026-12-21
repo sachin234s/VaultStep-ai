@@ -217,8 +217,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </aside>
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=30" defer></script>
-  <script src="/static/app.js?v=51" defer></script>
+  <script src="/static/i18n.js?v=31" defer></script>
+  <script src="/static/app.js?v=52" defer></script>
 </body>
 </html>"""
 
@@ -943,12 +943,9 @@ def render_account_page(csrf_token: str) -> str:
             </select>
             <span class="field-error" data-err="notify_channel"></span>
           </div>
+          <input type="hidden" id="reg_role" value="USER" />
           <div class="form-field">
-            <label for="reg_role" data-i18n="acc_lbl_role">Role</label>
-            <select id="reg_role">
-              <option value="USER" selected data-i18n="acc2_role_user">Individual / Family Saver (USER)</option>
-              <option value="SENIOR" data-i18n="acc2_role_senior">Senior Citizen 60+ (SENIOR — +0.50% &amp; ₹1L TDS)</option>
-            </select>
+            <label class="senior-toggle"><input id="reg_senior" type="checkbox" /> <span data-i18n="acc2_role_senior">I am 60 or older (senior rates and the ₹1 lakh TDS limit)</span></label>
           </div>
           </details>
           <div id="reg_bootstrap_hint" class="info-box hidden"></div>

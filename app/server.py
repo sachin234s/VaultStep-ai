@@ -85,6 +85,7 @@ from app.db import (
     set_analytics_consent,
     superadmin_activity_dashboard,
     update_user_notification_settings,
+    update_user_senior_flag,
 )
 from app.math_engine import plan_lump_sum_strategy, plan_monthly_goals_strategy
 from app.notifications import (
@@ -940,6 +941,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                     email=clean["email"],
                     phone=clean["phone"],
                     notify_channel=clean["notify_channel"],
+                    is_senior=clean["is_senior"],
                     db_path=self.db_path,
                 )
             except sqlite3.IntegrityError:
@@ -1206,7 +1208,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             update_passkey_sign_count(cred_id, verification.new_sign_count, db_path=self.db_path)
             with get_connection(self.db_path) as conn:
                 urow = conn.execute(
-                    "SELECT id, username, display_name, role, email, phone, notify_channel, mfa_enabled, created_at FROM users WHERE id = ?",
+                    "SELECT id, username, display_name, role, email, phone, notify_channel, is_senior, mfa_enabled, created_at FROM users WHERE id = ?",
                     (int(passkey_row["user_id"]),),
                 ).fetchone()
             if not urow:
@@ -1225,6 +1227,18 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 return
             deleted = delete_user_passkey(int(current_user["id"]), int(data.get("id") or 0), db_path=self.db_path)
             self._send_json(200, {"deleted": deleted}, sid, is_new)
+            return
+
+        if path == "/api/account/profile":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user:
+                self._send_json(401, {"error": "Sign in to update your profile."}, sid, is_new)
+                return
+            if not isinstance(data.get("is_senior"), bool):
+                self._send_json(422, {"error": "is_senior must be true or false."}, sid, is_new)
+                return
+            updated_user = update_user_senior_flag(int(current_user["id"]), data["is_senior"], db_path=self.db_path)
+            self._send_json(200, {"user": updated_user}, sid, is_new)
             return
 
         if path == "/api/account/notifications":

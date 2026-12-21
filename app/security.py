@@ -29,7 +29,7 @@ VALID_BANK_TIERS = ("PSU", "PRIVATE", "SFB")
 VALID_BANK_IDS = tuple(b["bank_id"] for b in SUPPORTED_BANKS)
 VALID_POLICY_STANCES = ("RATE_CUT_EXPECTED", "HOLD_NEUTRAL", "RATE_HIKE_EXPECTED")
 VALID_LANGUAGES = ("en", "hi", "kn")
-VALID_ROLES = ("USER", "SENIOR", "ADMIN", "SUPERADMIN")
+VALID_ROLES = ("USER", "ADMIN", "SUPERADMIN")  # "60+" is a profile flag (users.is_senior), not a role
 ADMIN_ROLES = ("ADMIN", "SUPERADMIN")
 VALID_DEPOSIT_TYPES = ("FD", "RD")
 VALID_NOTIFY_CHANNELS = ("IN_APP", "EMAIL", "WHATSAPP", "SMS", "ALL")
@@ -113,7 +113,7 @@ def can_delete_user(actor_role: str | None, target_role: str | None) -> bool:
     target = str(target_role or "").upper()
     if actor == "SUPERADMIN":
         return True
-    return actor == "ADMIN" and target in ("USER", "SENIOR")
+    return actor == "ADMIN" and target in ("USER", "SENIOR")  # SENIOR kept for unmigrated rows
 
 
 def is_valid_admin_invite(code: Any) -> bool:
@@ -511,6 +511,9 @@ def validate_register_payload(
     elif password.lower() in _COMMON_WEAK_PASSWORDS or (username and password.lower() == username):
         errors["password"] = "Choose a stronger password that is not a common default or equal to your username."
     role = sanitize_text(data.get("role", "USER"), max_len=20).upper()
+    is_senior = bool(data.get("is_senior")) is True
+    if role == "SENIOR":  # legacy clients: map to USER + senior flag
+        role, is_senior = "USER", True
     if role not in VALID_ROLES:
         errors["role"] = f"Role must be one of {VALID_ROLES}."
     invite_ok = is_valid_admin_invite(data.get("admin_invite_code", ""))
@@ -523,7 +526,7 @@ def validate_register_payload(
         else:
             errors["role"] = (
                 "A SuperAdmin already exists on this instance. Please Sign In on the left, "
-                "or register as USER/SENIOR and ask your SuperAdmin to promote you."
+                "or register as a normal user and ask your SuperAdmin to promote you."
             )
     elif role == "ADMIN" and not allow_admin_bootstrap and not invite_ok:
         errors["admin_invite_code"] = (
@@ -538,6 +541,7 @@ def validate_register_payload(
         "display_name": display_name,
         "password": password,
         "role": role,
+        "is_senior": is_senior,
         "email": email,
         "phone": phone,
         "notify_channel": notify_channel,

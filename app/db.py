@@ -130,6 +130,7 @@ def init_db(db_path: Path = DB_PATH) -> None:
         already_modern = (
             len(schema_map) == 8
             and "notify_channel" in schema_map.get("users", "")
+            and "is_senior" in schema_map.get("users", "")
             and "user_id" in schema_map.get("sessions", "")
             and "owner_key" in schema_map.get("rate_alerts", "")
         )
@@ -152,6 +153,7 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 password_hash TEXT NOT NULL,
                 totp_secret TEXT NOT NULL DEFAULT '',
                 mfa_enabled INTEGER NOT NULL DEFAULT 0,
+                is_senior INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
             );
 
@@ -341,6 +343,13 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 conn.execute("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT '';")
             if "notify_channel" not in ucols:
                 conn.execute("ALTER TABLE users ADD COLUMN notify_channel TEXT NOT NULL DEFAULT 'IN_APP';")
+
+        # RBAC step 2: "60+" is a profile flag, not a role. Idempotent.
+        if "users" in schema_map:
+            ucols2 = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+            if "is_senior" not in ucols2:
+                conn.execute("ALTER TABLE users ADD COLUMN is_senior INTEGER NOT NULL DEFAULT 0;")
+        conn.execute("UPDATE users SET is_senior = 1, role = 'USER' WHERE role = 'SENIOR'")
 
         if "sessions" in schema_map and "user_id" not in schema_map["sessions"]:
             cols = [r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()]
@@ -765,7 +774,7 @@ def get_session_bundle(session_id: str, db_path: Path = DB_PATH) -> dict[str, An
                 (
                     """
                     SELECT s.session_id, s.user_id, s.created_at, s.last_seen_at, s.consent_analytics,
-                           u.id AS u_id, u.username, u.display_name, u.role, u.email, u.phone, u.notify_channel, u.created_at AS u_created_at
+                           u.id AS u_id, u.username, u.display_name, u.role, u.email, u.phone, u.notify_channel, u.is_senior, u.created_at AS u_created_at
                     FROM sessions s
                     LEFT JOIN users u ON u.id = s.user_id
                     WHERE s.session_id = ?
@@ -886,6 +895,7 @@ def get_session_bundle(session_id: str, db_path: Path = DB_PATH) -> dict[str, An
                     "email": srow["email"],
                     "phone": srow["phone"],
                     "notify_channel": srow["notify_channel"],
+                    "is_senior": int(srow["is_senior"] or 0),
                     "created_at": srow["u_created_at"],
                 }
                 owner_key = f"user:{int(srow['u_id'])}"
@@ -990,6 +1000,7 @@ def create_user_with_bootstrap(
     email: str = "",
     phone: str = "",
     notify_channel: str = "IN_APP",
+    is_senior: bool = False,
     db_path: Path = DB_PATH,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Atomically register a user, allowing first ADMIN/SUPERADMIN creation without invite code."""
@@ -1016,13 +1027,13 @@ def create_user_with_bootstrap(
                 return None, "An Admin already exists; a valid Admin Invite Code is required."
         cur = conn.execute(
             """
-            INSERT INTO users (username, display_name, role, email, phone, notify_channel, password_hash, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO users (username, display_name, role, email, phone, notify_channel, is_senior, password_hash, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (username, display_name, role, email, phone, notify_channel, password_hash, now),
+            (username, display_name, role, email, phone, notify_channel, 1 if is_senior else 0, password_hash, now),
         )
         row = conn.execute(
-            "SELECT id, username, display_name, role, email, phone, notify_channel, created_at FROM users WHERE id = ?",
+            "SELECT id, username, display_name, role, email, phone, notify_channel, is_senior, created_at FROM users WHERE id = ?",
             (int(cur.lastrowid),),
         ).fetchone()
         return dict(row), None
@@ -1036,19 +1047,20 @@ def create_user(
     email: str = "",
     phone: str = "",
     notify_channel: str = "IN_APP",
+    is_senior: bool = False,
     db_path: Path = DB_PATH,
 ) -> dict[str, Any]:
     now = utc_now_iso()
     with get_connection(db_path) as conn:
         cur = conn.execute(
             """
-            INSERT INTO users (username, display_name, role, email, phone, notify_channel, password_hash, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO users (username, display_name, role, email, phone, notify_channel, is_senior, password_hash, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (username, display_name, role, email, phone, notify_channel, password_hash, now),
+            (username, display_name, role, email, phone, notify_channel, 1 if is_senior else 0, password_hash, now),
         )
         row = conn.execute(
-            "SELECT id, username, display_name, role, email, phone, notify_channel, created_at FROM users WHERE id = ?",
+            "SELECT id, username, display_name, role, email, phone, notify_channel, is_senior, created_at FROM users WHERE id = ?",
             (int(cur.lastrowid),),
         ).fetchone()
         return dict(row)
@@ -1063,7 +1075,18 @@ def get_user_by_username(username: str, db_path: Path = DB_PATH) -> dict[str, An
 def get_user_by_id(user_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
     with get_connection(db_path) as conn:
         row = conn.execute(
-            "SELECT id, username, display_name, role, email, phone, notify_channel, created_at FROM users WHERE id = ?",
+            "SELECT id, username, display_name, role, email, phone, notify_channel, is_senior, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def update_user_senior_flag(user_id: int, is_senior: bool, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    """Profile preference only: it pre-ticks the 60+ toggle in the planner; it grants no permission."""
+    with get_connection(db_path) as conn:
+        conn.execute("UPDATE users SET is_senior = ? WHERE id = ?", (1 if is_senior else 0, user_id))
+        row = conn.execute(
+            "SELECT id, username, display_name, role, email, phone, notify_channel, is_senior, created_at FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
         return dict(row) if row else None
@@ -1082,7 +1105,7 @@ def update_user_notification_settings(
             (email, phone, notify_channel, user_id),
         )
         row = conn.execute(
-            "SELECT id, username, display_name, role, email, phone, notify_channel, created_at FROM users WHERE id = ?",
+            "SELECT id, username, display_name, role, email, phone, notify_channel, is_senior, created_at FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
         return dict(row) if row else None
@@ -1370,7 +1393,7 @@ def resolve_owner_key(session_id: str, db_path: Path = DB_PATH) -> tuple[str, di
     with get_connection(db_path) as conn:
         row = conn.execute(
             """
-            SELECT u.id, u.username, u.display_name, u.role, u.email, u.phone, u.notify_channel,
+            SELECT u.id, u.username, u.display_name, u.role, u.email, u.phone, u.notify_channel, u.is_senior,
                    u.mfa_enabled, u.created_at, s.last_seen_at
             FROM sessions s
             JOIN users u ON u.id = s.user_id
@@ -1831,7 +1854,7 @@ def superadmin_activity_dashboard(
         user_rows = c_users.fetchall()
         aggs = c_aggs.fetchone()
 
-        role_counts = {"USER": 0, "SENIOR": 0, "ADMIN": 0, "SUPERADMIN": 0}
+        role_counts = {"USER": 0, "ADMIN": 0, "SUPERADMIN": 0}
         per_user: list[dict[str, Any]] = []
         active_users = 0
         dormant_users = 0
