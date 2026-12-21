@@ -248,7 +248,7 @@ def get_best_rate_for_tenure(
     }
 
 
-def simulate_rate_change(bank_id: str, delta_bps: int, db_path: Path = DB_PATH) -> dict[str, Any]:
+def simulate_rate_change(bank_id: str, delta_bps: int, db_path: Path = DB_PATH, dry_run: bool = False) -> dict[str, Any]:
     """Adjust a bank's FD/RD rates by delta_bps (e.g. +25 or -25) and trigger matching user alerts."""
     seed_rates_if_empty(db_path)
     delta_pct = round(delta_bps / 100.0, 2)
@@ -324,7 +324,7 @@ def simulate_rate_change(bank_id: str, delta_bps: int, db_path: Path = DB_PATH) 
                         "message": msg,
                     }
                 )
-        if write_stmts:
+        if write_stmts and not dry_run:
             _execute_batch(conn, write_stmts)
 
     _RATES_CACHE.clear()

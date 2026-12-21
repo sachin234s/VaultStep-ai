@@ -645,7 +645,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             page = self._parse_int_arg(qs, "page", 1, 1, 500)
             page_size = self._parse_int_arg(qs, "page_size", 10, 1, 50)
             payload = admin_list_users(page=page, page_size=page_size, db_path=self.db_path)
-            payload["admin_invite_code"] = ADMIN_INVITE_CODE
+            # admin_invite_code removed from API responses
             self._send_json(200, payload, sid, is_new)
             return
         if path == "/api/superadmin/dashboard":
@@ -887,7 +887,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             try:
                 clean = validate_register_payload(
                     data,
-                    allow_admin_bootstrap=bootstrap_open,
+                    allow_admin_bootstrap=False,
                     allow_superadmin_with_invite=can_claim_super,
                 )
             except ValidationError as exc:
@@ -1525,7 +1525,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 extra={"event": "admin.role_update", "status": 200},
             )
             summary = admin_list_users(db_path=self.db_path)
-            summary["admin_invite_code"] = ADMIN_INVITE_CODE
+            # admin_invite_code removed from API responses
             self._send_json(200, {"updated": True, "summary": summary}, sid, is_new)
             return
 
@@ -1561,7 +1561,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 extra={"event": "admin.delete_user", "status": 200},
             )
             summary = admin_list_users(db_path=self.db_path)
-            summary["admin_invite_code"] = ADMIN_INVITE_CODE
+            # admin_invite_code removed from API responses
             self._send_json(200, {"deleted": True, "summary": summary}, sid, is_new)
             return
 
@@ -1580,7 +1580,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 extra={"event": "admin.purge_dormant", "status": 200},
             )
             summary = admin_list_users(db_path=self.db_path)
-            summary["admin_invite_code"] = ADMIN_INVITE_CODE
+            # admin_invite_code removed from API responses
             self._send_json(200, {"purged": purged, "summary": summary}, sid, is_new)
             return
 
