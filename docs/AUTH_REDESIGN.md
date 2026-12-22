@@ -28,3 +28,4 @@ Decisions (Dec 2026): replace sign-up/login with Google; sachin234s@gmail.com is
 
 ## Progress
 - Step 2 done: /auth/google/start + /callback, waiting identity (sessions.pending_user_id), POST /api/account/consent, SuperAdmin decision/suspend/approval-switch endpoints (audited, emails), password flows return 410 once Google is configured, Google accounts erase by typing their email. UI is step 3.
+- Step 3 done: Continue with Google button, consent/profile screen, waiting/declined/paused screens, SuperAdmin approvals queue + approval switch + suspend/reinstate, en/hi/kn (acc4_*). Assets css v34 / i18n v35 / app v56.

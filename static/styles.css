@@ -1525,3 +1525,10 @@ html[lang="hi-IN"] .rt-table thead th, html[lang="kn-IN"] .rt-table thead th { w
 
 .ev-row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.5rem 0}
 .ev-row input{flex:1 1 11rem;min-width:0}
+
+/* Google sign-in, consent and approvals (auth redesign step 3) */
+a.btn-block{display:flex;align-items:center;justify-content:center;text-decoration:none;min-height:44px}
+.acc-fine{font-size:.82rem;margin:.75rem 0 0}
+#acc-erase-pending{margin:.5rem 0}
+#pending-users-table .btn+.btn,#superadmin-activity-table .btn+.btn{margin-inline-start:.4rem}
+.acc-auth--google #acc-card-login,.acc-auth--google #acc-card-register{display:none !important}

@@ -92,7 +92,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=33" />
+  <link rel="stylesheet" href="/static/styles.css?v=34" />
 </head>
 <body data-page="{escape_html(path)}">
   <div id="top-load-bar" class="top-load-bar{' is-active' if path in ('/', '/portfolio', '/equity', '/rates', '/account') else ''}" role="progressbar" aria-label="Loading page content" aria-hidden="true"></div>
@@ -217,8 +217,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </aside>
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=34" defer></script>
-  <script src="/static/app.js?v=55" defer></script>
+  <script src="/static/i18n.js?v=35" defer></script>
+  <script src="/static/app.js?v=56" defer></script>
 </body>
 </html>"""
 
@@ -881,6 +881,60 @@ def render_account_page(csrf_token: str) -> str:
     <nav id="acc-tabs" class="acc-tabs hidden" role="tablist" aria-label="Account sections"></nav>
     <div class="acc-panels">
     <section id="acc-auth" class="acc-auth" data-tab="account">
+      <div id="acc-card-google" class="card hidden">
+        <h2 data-i18n="acc4_g_h">Sign in to VaultStep</h2>
+        <p class="muted" data-i18n="acc4_g_sub">Sign in with your Google account. New accounts are reviewed by the owner before they can save deposits and alerts.</p>
+        <div id="signin-error" class="form-alert hidden" role="alert"></div>
+        <a id="btn-google" class="btn btn-primary btn-block" href="/auth/google/start" data-i18n="acc4_g_btn">Continue with Google</a>
+        <p class="muted acc-fine" data-i18n="acc4_g_note">We receive only your name and verified email from Google, never your password.</p>
+      </div>
+      <div id="acc-card-consent" class="card hidden">
+        <h2 data-i18n="acc4_c_h">Finish setting up</h2>
+        <p id="consent-email" class="muted"></p>
+        <form id="consent-form" class="mode-form" novalidate>
+          <div class="form-field">
+            <label for="cn_name" data-i18n="acc4_c_name">Your name</label>
+            <input id="cn_name" type="text" maxlength="60" autocomplete="name" required />
+            <span class="field-error" data-err="display_name"></span>
+          </div>
+          <div class="form-field">
+            <label for="cn_lang" data-i18n="acc4_c_lang">Language</label>
+            <select id="cn_lang"><option value="en">English</option><option value="hi">हिन्दी</option><option value="kn">ಕನ್ನಡ</option></select>
+          </div>
+          <div class="form-field">
+            <label for="cn_slab" data-i18n="acc4_c_slab">Income tax slab</label>
+            <select id="cn_slab">
+              <option value="" data-i18n="acc4_c_slab_none">Not sure yet</option>
+              <option value="0">0%</option><option value="5">5%</option><option value="10">10%</option><option value="20">20%</option><option value="30">30%</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="cn_phone" data-i18n="acc4_c_phone">Mobile number (optional)</label>
+            <input id="cn_phone" type="tel" maxlength="20" autocomplete="tel" />
+            <span class="field-error" data-err="phone"></span>
+          </div>
+          <label class="senior-toggle"><input id="cn_senior" type="checkbox" /> <span data-i18n="acc2_role_senior">I am 60 or older (senior rates and the ₹1 lakh TDS limit)</span></label>
+          <label class="senior-toggle"><input id="cn_consent" type="checkbox" /> <span data-i18n="acc4_c_consent">I agree to the Privacy Notice. VaultStep stores my name, email, preferences and the deposits I add, only to run this service. I can download or erase this data at any time.</span></label>
+          <span class="field-error" data-err="consent"></span>
+          <div id="consent-form-error" class="form-alert hidden" role="alert"></div>
+          <button type="submit" class="btn btn-accent btn-block" data-i18n="acc4_c_btn">Accept and continue</button>
+        </form>
+      </div>
+      <div id="acc-card-waiting" class="card hidden">
+        <h2 id="waiting-h"></h2>
+        <p id="waiting-sub" class="muted"></p>
+        <div class="ev-row">
+          <button id="btn-waiting-signout" type="button" class="btn btn-secondary btn-sm" data-i18n="acc2_signout">Sign out</button>
+        </div>
+      </div>
+      <details id="acc-erase-pending" class="acc-more hidden">
+        <summary data-i18n="acc4_w_erase_h">Delete my data</summary>
+        <div class="ev-row">
+          <input id="erase-confirm-email" type="email" maxlength="120" autocomplete="off" aria-label="Email" data-i18n-placeholder="acc4_w_erase_ph" placeholder="Type your email to confirm" />
+          <button id="btn-erase-pending" type="button" class="btn btn-secondary btn-sm" data-i18n="acc4_w_erase_btn">Delete</button>
+        </div>
+        <div id="erase-pending-msg" class="muted" aria-live="polite"></div>
+      </details>
       <div id="acc-card-login" class="card">
         <h2 data-i18n="acc_login_h">Sign In</h2>
         <form id="login-form" class="mode-form" novalidate>
@@ -1092,6 +1146,15 @@ def render_account_page(csrf_token: str) -> str:
         </div>
         <button id="btn-refresh-superadmin" type="button" class="btn btn-secondary btn-sm" data-i18n="btn_refresh_act">Refresh Activity</button>
       </div>
+      <h3 class="superadmin-sub-heading" data-i18n="acc4_ap_h">Sign-up approvals</h3>
+      <label class="senior-toggle"><input id="approval-switch" type="checkbox" /> <span data-i18n="acc4_ap_switch">Require my approval for every new sign-up</span></label>
+      <div id="approval-msg" class="muted" aria-live="polite"></div>
+      <div class="table-wrap">
+        <table class="data-table" id="pending-users-table">
+          <thead><tr><th data-i18n="acc4_ap_th_name">Name</th><th data-i18n="acc3_si_th_email">Email</th><th data-i18n="acc4_ap_th_when">Signed up (UTC)</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
       <div id="superadmin-mfa-policy-bar" class="info-box">
         <strong data-i18n="acc2_pol_lbl">Platform MFA Policy:</strong>
         <select id="superadmin-mfa-policy" aria-label="Platform MFA Policy">
@@ -1116,6 +1179,7 @@ def render_account_page(csrf_token: str) -> str:
               <th data-i18n="acc2_th_alerts">Alerts</th>
               <th data-i18n="acc2_th_feedback">Feedback</th>
               <th data-i18n="acc2_th_last">Last Activity</th>
+              <th data-i18n="acc4_ap_th_access">Access</th>
             </tr>
           </thead>
           <tbody></tbody>

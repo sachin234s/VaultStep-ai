@@ -1389,13 +1389,19 @@
                     <td>${u.alerts_count}</td>
                     <td>${u.feedback_count}</td>
                     <td>${esc(u.last_plan_at || u.last_seen_at || u.created_at || "-")}</td>
+                    <td>${u.role === "SUPERADMIN" ? "" : u.status === "SUSPENDED"
+                      ? `<button type="button" class="btn btn-secondary btn-sm" data-suspend="0" data-uid="${Number(u.id)}">${esc(t("acc4_ap_reinstate"))}</button>`
+                      : u.status === "ACTIVE"
+                        ? `<button type="button" class="btn btn-secondary btn-sm" data-suspend="1" data-uid="${Number(u.id)}">${esc(t("acc4_ap_suspend"))}</button>`
+                        : `<span class="muted">${esc(u.status || "")}</span>`}</td>
                   </tr>`
                 )
                 .join("")
-            : '<tr><td colspan="8" class="muted">No registered user activity yet.</td></tr>';
+            : '<tr><td colspan="9" class="muted">No registered user activity yet.</td></tr>';
           renderPager(superUsersPager, dash.user_pagination, (p) => loadSuperAdminDashboard(p, currSuperRecentPage));
         }
         renderPendingInvites(dash.pending_invites || []);
+        renderPendingUsers(dash.pending_users || [], dash.approval_required);
         const auditBody = document.querySelector("#superadmin-audit-table tbody");
         if (auditBody) {
           const rows = dash.audit_log || [];
@@ -1778,7 +1784,145 @@
         accountCard.innerHTML = `<strong>${esc(t("acc2_guest_h"))}</strong><div class="muted">${esc(t("acc2_guest_sub"))}</div>`;
         if (adminPanel) adminPanel.classList.add("hidden");
       }
+      syncGoogleAuthUI(sess);
     }
+
+    // ---- Google sign-in, consent, waiting screens ----
+    function syncGoogleAuthUI(sess) {
+      const google = Boolean(sess.google_enabled);
+      const pu = sess.current_user ? null : sess.pending_user;
+      const show = (id, on) => document.getElementById(id)?.classList.toggle("hidden", !on);
+      document.getElementById("acc-auth")?.classList.toggle("acc-auth--google", google);
+      show("acc-card-google", google && !pu);
+      show("acc-card-consent", Boolean(pu && pu.status === "PENDING_CONSENT"));
+      show("acc-card-waiting", Boolean(pu && pu.status !== "PENDING_CONSENT"));
+      show("acc-erase-pending", Boolean(pu));
+      if (!pu) return;
+      if (pu.status === "PENDING_CONSENT") {
+        document.getElementById("consent-email").textContent = tpl("acc4_c_as", { email: pu.email || "" });
+        const nm = document.getElementById("cn_name");
+        if (nm && !nm.value) nm.value = pu.display_name || "";
+        const lg = document.getElementById("cn_lang");
+        if (lg && !lg.dataset.touched) lg.value = i18n.getLang();
+      } else {
+        const key = { PENDING_APPROVAL: "pending", DECLINED: "declined", SUSPENDED: "suspended" }[pu.status] || "declined";
+        document.getElementById("waiting-h").textContent = t("acc4_w_" + key + "_h");
+        document.getElementById("waiting-sub").textContent = t("acc4_w_" + key + "_sub");
+      }
+    }
+
+    (function showSigninError() {
+      let code = "";
+      try {
+        const q = new URLSearchParams(window.location.search);
+        code = q.get("signin_error") || "";
+        if (code) {
+          q.delete("signin_error");
+          const rest = q.toString();
+          window.history.replaceState(null, "", window.location.pathname + (rest ? "?" + rest : ""));
+        }
+      } catch (_) { return; }
+      if (!/^[a-z_]{1,40}$/.test(code)) return;
+      const k = "acc4_e_" + code;
+      const msg = t(k) === k ? t("acc4_e_generic") : t(k);
+      const box = document.getElementById("signin-error");
+      if (box) { box.textContent = msg; box.classList.remove("hidden"); }
+      showToast(msg);
+    })();
+
+    document.getElementById("cn_lang")?.addEventListener("change", (e) => { e.target.dataset.touched = "1"; });
+    const consentForm = document.getElementById("consent-form");
+    consentForm?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById("consent-form-error");
+      errBox.classList.add("hidden");
+      consentForm.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
+      if (!document.getElementById("cn_consent").checked) {
+        consentForm.querySelector('[data-err="consent"]').textContent = t("acc4_c_need_consent");
+        return;
+      }
+      const slab = document.getElementById("cn_slab").value;
+      const lang = document.getElementById("cn_lang").value;
+      await withButtonBusy(consentForm.querySelector('button[type="submit"]'), t("busy_signing_in"), async () => {
+        try {
+          await apiFetch("/api/account/consent", {
+            method: "POST",
+            body: JSON.stringify({
+              consent: true,
+              display_name: document.getElementById("cn_name").value,
+              language: lang,
+              tax_slab: slab === "" ? null : Number(slab),
+              is_senior: document.getElementById("cn_senior").checked,
+              phone: document.getElementById("cn_phone").value,
+            }),
+          });
+          i18n.setLang(lang);
+          await refreshAccountStatus(true);
+        } catch (err) {
+          if (err.status === 503) { errBox.textContent = t("acc4_w_full_sub"); errBox.classList.remove("hidden"); }
+          else renderAuthValidationErrors(consentForm, errBox, err, t("acc4_e_generic"));
+        }
+      });
+    });
+
+    document.getElementById("btn-waiting-signout")?.addEventListener("click", async () => {
+      const lo = await apiFetch("/api/auth/logout", { method: "POST", body: "{}" });
+      updateCsrfToken(lo.csrf_token);
+      await refreshAccountStatus(true);
+    });
+
+    document.getElementById("btn-erase-pending")?.addEventListener("click", async () => {
+      const msg = document.getElementById("erase-pending-msg");
+      msg.textContent = "";
+      try {
+        const r = await apiFetch("/api/account/delete", {
+          method: "POST",
+          body: JSON.stringify({ confirm_email: document.getElementById("erase-confirm-email").value }),
+        });
+        updateCsrfToken(r.csrf_token);
+        document.getElementById("erase-confirm-email").value = "";
+        await refreshAccountStatus(true);
+      } catch (err) {
+        msg.textContent = err.status === 401 ? t("acc4_w_erase_bad") : t("acc4_ap_fail");
+      }
+    });
+
+    // ---- SuperAdmin: approvals, suspend, approval switch ----
+    function renderPendingUsers(list, required) {
+      const sw = document.getElementById("approval-switch");
+      if (sw) sw.checked = Boolean(required);
+      const note = document.getElementById("approval-msg");
+      if (note) note.textContent = required ? t("acc4_ap_on") : t("acc4_ap_off");
+      const tb = document.querySelector("#pending-users-table tbody");
+      if (!tb) return;
+      tb.innerHTML = list && list.length
+        ? list.map((u) => `<tr><td>${esc(u.display_name)}</td><td>${esc(u.email)}</td><td>${esc(u.created_at)}</td><td>
+            <button type="button" class="btn btn-primary btn-sm" data-decide="1" data-uid="${Number(u.id)}">${esc(t("acc4_ap_approve"))}</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-decide="0" data-uid="${Number(u.id)}">${esc(t("acc4_ap_decline"))}</button></td></tr>`).join("")
+        : `<tr><td colspan="4" class="muted">${esc(t("acc4_ap_none"))}</td></tr>`;
+    }
+    async function superAction(url, body) {
+      const note = document.getElementById("approval-msg");
+      try {
+        await apiFetch(url, { method: "POST", body: JSON.stringify(body) });
+        await loadSuperAdminDashboard();
+        if (note) note.textContent = t("acc4_ap_done");
+      } catch (_) {
+        if (note) note.textContent = t("acc4_ap_fail");
+        await loadSuperAdminDashboard();
+      }
+    }
+    document.getElementById("pending-users-table")?.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-decide]");
+      if (b) superAction("/api/superadmin/users/decision", { user_id: Number(b.dataset.uid), approve: b.dataset.decide === "1" });
+    });
+    document.getElementById("superadmin-activity-table")?.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-suspend]");
+      if (b) superAction("/api/superadmin/users/suspend", { user_id: Number(b.dataset.uid), suspended: b.dataset.suspend === "1" });
+    });
+    document.getElementById("approval-switch")?.addEventListener("change", (e) => {
+      superAction("/api/superadmin/settings/approval", { required: e.target.checked });
+    });
 
     if (regRoleSel) {
       regRoleSel.addEventListener("change", syncAdminRegistrationUI);

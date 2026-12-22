@@ -2272,7 +2272,7 @@ def superadmin_activity_dashboard(
             [
                 (
                     """
-                    SELECT u.id, u.username, u.display_name, u.role, u.created_at,
+                    SELECT u.id, u.username, u.display_name, u.role, u.status, u.created_at,
                            MAX(s.last_seen_at) AS last_seen_at,
                            (SELECT COUNT(*) FROM user_deposits d WHERE d.owner_key = 'user:' || u.id) AS deposit_count,
                            (SELECT COUNT(*) FROM planner_requests p WHERE p.owner_key = 'user:' || u.id) AS plans_count,
