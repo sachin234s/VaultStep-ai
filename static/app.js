@@ -1785,9 +1785,25 @@
         if (adminPanel) adminPanel.classList.add("hidden");
       }
       syncGoogleAuthUI(sess);
+      syncEraseForm(sess);
+    }
+
+    // Accounts created with Google have no password: they confirm erasure by typing their account email.
+    function syncEraseForm(sess) {
+      const el = document.getElementById("self-delete-password");
+      if (!el) return;
+      const sso = Boolean(sess.google_enabled);
+      el.dataset.mode = sso ? "email" : "password";
+      el.type = sso ? "email" : "password";
+      el.autocomplete = "off";
+      const key = sso ? "acc4_w_erase_ph" : "acc2_ph_pw_confirm";
+      el.setAttribute("data-i18n-placeholder", key);
+      el.placeholder = t(key);
     }
 
     // ---- Google sign-in, consent, waiting screens ----
+    let pendingPoll = null;
+    let pendingCount = 0;
     function syncGoogleAuthUI(sess) {
       const google = Boolean(sess.google_enabled);
       const pu = sess.current_user ? null : sess.pending_user;
@@ -1797,6 +1813,14 @@
       show("acc-card-consent", Boolean(pu && pu.status === "PENDING_CONSENT"));
       show("acc-card-waiting", Boolean(pu && pu.status !== "PENDING_CONSENT"));
       show("acc-erase-pending", Boolean(pu));
+      // While waiting for the owner's decision, check quietly so approval takes effect without a manual refresh.
+      const waiting = Boolean(pu && pu.status === "PENDING_APPROVAL");
+      if (waiting && !pendingPoll) {
+        pendingPoll = setInterval(() => { if (!document.hidden) refreshAccountStatus(true).catch(() => {}); }, 8000);
+      } else if (!waiting && pendingPoll) {
+        clearInterval(pendingPoll);
+        pendingPoll = null;
+      }
       if (!pu) return;
       if (pu.status === "PENDING_CONSENT") {
         document.getElementById("consent-email").textContent = tpl("acc4_c_as", { email: pu.email || "" });
@@ -1891,6 +1915,8 @@
     function renderPendingUsers(list, required) {
       const sw = document.getElementById("approval-switch");
       if (sw) sw.checked = Boolean(required);
+      const count = list ? list.length : 0;
+      if (count !== pendingCount) { pendingCount = count; syncAccTabs(); }
       const note = document.getElementById("approval-msg");
       if (note) note.textContent = required ? t("acc4_ap_on") : t("acc4_ap_off");
       const tb = document.querySelector("#pending-users-table tbody");
@@ -1949,8 +1975,13 @@
         b.type = "button"; b.setAttribute("role", "tab"); b.dataset.tab = tab;
         b.className = "acc-tab" + (tab === activeTab ? " active" : "");
         b.setAttribute("aria-selected", tab === activeTab ? "true" : "false");
-        b.textContent = t("acc2_tab_" + tab);
-        b.addEventListener("click", () => { activeTab = tab; try { sessionStorage.setItem("vs_acc_tab", tab); } catch (_) {} syncAccTabs(); });
+        b.textContent = t("acc2_tab_" + tab) + (tab === "admin" && pendingCount ? ` (${pendingCount})` : "");
+        b.addEventListener("click", () => {
+          activeTab = tab;
+          try { sessionStorage.setItem("vs_acc_tab", tab); } catch (_) {}
+          syncAccTabs();
+          if (tab === "admin" && activeActorRole === "SUPERADMIN") loadSuperAdminDashboard().catch(() => {});
+        });
         accTabs.appendChild(b);
       });
       document.getElementById("acc-auth")?.classList.toggle("acc-off", signedIn);
@@ -1971,6 +2002,10 @@
       });
     });
     syncAccTabs();
+    // Keep the owner's approval queue current without a page refresh.
+    const refreshQueue = () => { if (activeActorRole === "SUPERADMIN" && !document.hidden) loadSuperAdminDashboard().catch(() => {}); };
+    setInterval(refreshQueue, 30000);
+    document.addEventListener("visibilitychange", refreshQueue);
 
     function renderAuthValidationErrors(form, errBox, err, fallbackMsg) {
       form.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
@@ -2338,7 +2373,7 @@
           try {
             const res = await apiFetch("/api/account/delete", {
               method: "POST",
-              body: JSON.stringify({ password: pw }),
+              body: JSON.stringify(pwEl && pwEl.dataset.mode === "email" ? { confirm_email: pw } : { password: pw }),
             });
             if (pwEl) pwEl.value = "";
             updateCsrfToken(res.csrf_token);
