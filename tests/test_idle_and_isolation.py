@@ -136,3 +136,32 @@ class SessionActivityTests(unittest.TestCase):
             set_seen(40)
             ensure_session(sid, db)
             self.assertIsNone(resolve_owner_key(sid, db)[1])
+
+
+class ServerAiKeyTests(unittest.TestCase):
+    def test_server_gemini_key_is_used_only_when_the_server_allows_it(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from app.db import init_db
+        from app.agent_engine import run_vaultstep_copilot
+        seen = []
+
+        def fake(payload, api_key, timeout=6.5):
+            seen.append(api_key)
+            return {"id": "x", "steps": [{"type": "model_output", "content": [{"type": "text", "text": "ok"}]}]}
+
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.db"
+            init_db(db)
+            with patch("app.agent_engine.GEMINI_API_KEY", "server-key"), patch("app.agent_engine._gemini_interactions_post", side_effect=fake):
+                guest = run_vaultstep_copilot("best FD rate for 1 year", "sess:g", db_path=db)
+                self.assertNotEqual(guest["engine"], "gemini_interactions")
+                self.assertEqual(seen, [])
+                owner = run_vaultstep_copilot("best FD rate for 1 year", "user:1", db_path=db, allow_server_key=True)
+                self.assertEqual(owner["engine"], "gemini_interactions")
+                self.assertEqual(set(seen), {"server-key"})
+                seen.clear()
+                own = run_vaultstep_copilot("best FD rate for 1 year", "user:2", db_path=db, api_key_override="AIza" + "C" * 35)
+                self.assertEqual(own["engine"], "gemini_interactions")
+                self.assertEqual(set(seen), {"AIza" + "C" * 35})

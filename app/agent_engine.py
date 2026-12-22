@@ -632,6 +632,7 @@ def run_vaultstep_copilot(
     tax_slab_pct: float = 20.0,
     include_live_search: bool = False,
     api_key_override: str = "",
+    allow_server_key: bool = False,
 ) -> dict[str, Any]:
     """Multi-agent orchestrator: local verified tool execution + optional Gemini Interactions & Google Search."""
     clean_prompt = sanitize_text(prompt, max_len=500)
@@ -693,7 +694,9 @@ def run_vaultstep_copilot(
             return {"top_rates": top, "policy_profiles": POLICY_PROFILES}
         return {"error": f"Unknown tool: {name}"}
 
-    active_gemini_key = (api_key_override or "").strip() or GEMINI_API_KEY
+    # The operator's server key is only for callers the server has authorised (SuperAdmin). Everyone else
+    # uses their own key (BYOK) or gets the deterministic local engine, so guests cannot spend our quota.
+    active_gemini_key = (api_key_override or "").strip() or (GEMINI_API_KEY if allow_server_key else "")
     if active_gemini_key:
         tools_spec = [
             {
@@ -746,7 +749,7 @@ def run_vaultstep_copilot(
                     "tools": tools_spec,
                     "input": clean_prompt,
                 },
-                api_key=GEMINI_API_KEY,
+                api_key=active_gemini_key,
             )
             for _ in range(3):
                 calls = [s for s in (resp.get("steps") or []) if s.get("type") == "function_call"]
@@ -771,7 +774,7 @@ def run_vaultstep_copilot(
                         "previous_interaction_id": resp["id"],
                         "input": results_input,
                     },
-                    api_key=GEMINI_API_KEY,
+                    api_key=active_gemini_key,
                 )
             answer_text, _ = _extract_steps_text_and_citations(resp)
             if answer_text:
@@ -788,7 +791,7 @@ def run_vaultstep_copilot(
                             f"to monitor for Indian NSE stocks: {tickers}. Keep concise, factual, with no buy/sell advice."
                         ),
                     },
-                    api_key=GEMINI_API_KEY,
+                    api_key=active_gemini_key,
                 )
                 g_text, g_cites = _extract_steps_text_and_citations(g_resp)
                 if g_text:

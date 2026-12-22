@@ -247,9 +247,16 @@ class TestAgentAndEquity(unittest.TestCase):
                 ],
             }
 
+        used_keys = []
+
+        def recording_gemini(payload, api_key, timeout=6.5):
+            used_keys.append(api_key)
+            return fake_gemini(payload, api_key, timeout)
+
         with patch("app.agent_engine.GEMINI_API_KEY", "test-gem-key"), patch(
-            "app.agent_engine._gemini_interactions_post", side_effect=fake_gemini
+            "app.agent_engine._gemini_interactions_post", side_effect=recording_gemini
         ):
+            # A visitor without their own key must never spend the operator's server key.
             st_g, g_body = req_a(
                 "POST",
                 "/api/copilot/ask",
@@ -258,11 +265,20 @@ class TestAgentAndEquity(unittest.TestCase):
             )
             self.assertEqual(st_g, 200)
             cp = g_body["copilot"]
-            self.assertEqual(cp["engine"], "gemini_interactions")
-            self.assertIn("Equity + FD analysis synthesized safely.", cp["answer"])
-            # Non-superadmin cannot trigger live web search (API quota abuse protection)
+            self.assertNotEqual(cp["engine"], "gemini_interactions")
+            self.assertEqual(used_keys, [])
             self.assertTrue(cp.get("live_search_restricted"))
             self.assertEqual(len(cp["citations"]), 0)
+
+            # A guest cannot bring their own key either (sign-in required), and nothing reaches Gemini.
+            st_b, _ = req_a(
+                "POST",
+                "/api/copilot/ask",
+                {"prompt": "Analyze my equity holdings and disclosures", "byok_gemini_key": "AIza" + "B" * 35},
+                csrf=csrf_a,
+            )
+            self.assertEqual(st_b, 401)
+            self.assertEqual(used_keys, [])
 
         # DPDP session reset clears equity_holdings too
         req_a("POST", "/api/session/reset", {}, csrf=csrf_a)

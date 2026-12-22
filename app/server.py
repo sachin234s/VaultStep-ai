@@ -1378,6 +1378,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                     tax_slab_pct=slab,
                     include_live_search=include_search,
                     api_key_override=byok_key,
+                    allow_server_key=is_super,
                 )
             except ValidationError as exc:
                 self._send_json(422, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)

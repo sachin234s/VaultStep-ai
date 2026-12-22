@@ -42,3 +42,9 @@ Decisions (Dec 2026): replace sign-up/login with Google; sachin234s@gmail.com is
 ## Fix: unexpected sign-outs
 - Session signing key is now derived from shared Vercel secrets when VAULTSTEP_SESSION_SECRET is unset, so all serverless instances agree. Still recommended: set VAULTSTEP_SESSION_SECRET (long random) on staging and production.
 - Idle timeout is now real inactivity: any request refreshes the session; only a 15 minute gap signs out.
+
+## Fix: server AI key scope
+- The server Gemini key (VAULTSTEP_GEMINI_API_KEY) is used only for SuperAdmin requests. Signed-in users use their own key (BYOK, which now really is used); guests get the deterministic local engine. Previously any visitor spent the server key and BYOK keys were ignored.
+
+## Deployment hygiene (prod project vault-step-ai)
+- Production secrets (Turso URL/token, session secret) must be scoped to Production only; preview builds disabled in the prod project (staging project vault-step-ph2 builds feat/ui-redesign).
