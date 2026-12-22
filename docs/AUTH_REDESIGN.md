@@ -48,3 +48,9 @@ Decisions (Dec 2026): replace sign-up/login with Google; sachin234s@gmail.com is
 
 ## Deployment hygiene (prod project vault-step-ai)
 - Production secrets (Turso URL/token, session secret) must be scoped to Production only; preview builds disabled in the prod project (staging project vault-step-ph2 builds feat/ui-redesign).
+
+## Step 5 (done): re-login for rate publish, isolation sweep, DPDP
+- `POST /api/admin/rates/update` needs SuperAdmin AND a fresh Google re-login within 10 minutes (`sessions.reauth_at`, additive column). `/auth/google/start?fresh=1` asks Google for `prompt=login&max_age=0`; the callback only accepts it when the ID token's `auth_time` is within 5 minutes, then returns to `/rates?reauth=ok|failed`. Without it the API returns 401 `{"code":"reauth_required"}`. `/api/session` exposes `reauth_fresh` (SuperAdmin only).
+- UBAC sweep test covers deposits, alerts, plans, feedback, equity, notifications, preferences, sign-out and sign-back-in. Fix: feedback can only reference your own plan (`strategy_id` of someone else's plan is dropped).
+- `GET /api/account/export` (signed in, rate-limited) downloads everything kept about the account as JSON, without internal keys (DPDP right to access).
+- Privacy notice rewritten (en/hi/kn): data kept, purposes, processors (Google, Vercel, Turso, Brevo, Gemini with own key), retention, rights incl. nomination and Data Protection Board, 90-day grievance reply (DPDP Rules 2025, Rule 14). Consent asks for 18+ and links the notice.

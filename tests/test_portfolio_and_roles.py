@@ -141,6 +141,8 @@ class TestPortfolioAndRoles(unittest.TestCase):
         _, lo = self._post("/api/auth/logout", {}, user_csrf)
         self.assertIsNotNone(lo["csrf_token"])
         super_csrf = self.login_as("super_owner", "SUPERADMIN")
+        from tests._helpers import mark_reauth
+        mark_reauth(self.db_path, self.cookies["vaultstep_sid"])
         st_pub, pub_body = self._post("/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, super_csrf)
         self.assertEqual(st_pub, 200)
         self.assertEqual(pub_body["updated_by"], "super_owner")

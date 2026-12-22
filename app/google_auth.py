@@ -121,6 +121,19 @@ def exchange_code(code: str, verifier: str, http_post: Callable[[str, dict[str, 
     return result
 
 
+FRESH_LOGIN_MAX_AGE_SECONDS = 300
+
+
+def is_fresh_login(claims: dict[str, Any], now: float | None = None) -> bool:
+    """True when Google says the person typed their sign-in just now (auth_time, sent because we asked max_age=0)."""
+    now = time.time() if now is None else now
+    try:
+        auth_time = float(claims.get("auth_time"))
+    except (TypeError, ValueError):
+        return False
+    return -CLOCK_SKEW_SECONDS <= now - auth_time <= FRESH_LOGIN_MAX_AGE_SECONDS
+
+
 def decode_id_token_claims(id_token: str) -> dict[str, Any]:
     """Reads the payload only. Safe solely because the token came straight from Google's token endpoint."""
     try:

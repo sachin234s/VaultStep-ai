@@ -48,3 +48,11 @@ def login_cookie_jar(db_path: Path, cookies: dict, ensure_session, username: str
     user = seed_user(db_path, username, role, **kwargs)
     cookies["vaultstep_sid"], csrf = sign_in_cookie(db_path, cookies["vaultstep_sid"], user["id"])
     return csrf
+
+
+def mark_reauth(db_path: Path, signed_cookie: str) -> None:
+    """Pretend the person behind this browser just completed a fresh Google re-login."""
+    from app.db import mark_session_reauthenticated
+    sid = verify_session_token(signed_cookie)
+    assert sid
+    mark_session_reauthenticated(sid, db_path=db_path)

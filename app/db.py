@@ -134,6 +134,7 @@ def init_db(db_path: Path = DB_PATH) -> None:
             and "email_verified" in schema_map.get("users", "")
             and "google_sub" in schema_map.get("users", "")
             and "pending_user_id" in schema_map.get("sessions", "")
+            and "reauth_at" in schema_map.get("sessions", "")
             and "user_id" in schema_map.get("sessions", "")
             and "owner_key" in schema_map.get("rate_alerts", "")
         )
@@ -238,6 +239,7 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 last_seen_at TEXT NOT NULL,
                 consent_analytics INTEGER NOT NULL DEFAULT 0,
                 pending_user_id INTEGER,
+                reauth_at TEXT,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
             );
 
@@ -429,6 +431,8 @@ def init_db(db_path: Path = DB_PATH) -> None:
             scols = [r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()]
             if "pending_user_id" not in scols:
                 conn.execute("ALTER TABLE sessions ADD COLUMN pending_user_id INTEGER;")
+            if "reauth_at" not in scols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN reauth_at TEXT;")
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL")
 
         if "sessions" in schema_map and "user_id" not in schema_map["sessions"]:
@@ -678,6 +682,10 @@ def save_feedback(
     now = utc_now_iso()
     with get_connection(db_path) as conn:
         owner_key = _owner_key_in_conn(conn, session_id)
+        if strategy_id is not None and not conn.execute(
+            "SELECT 1 FROM strategy_responses WHERE id = ? AND owner_key = ?", (strategy_id, owner_key)
+        ).fetchone():
+            strategy_id = None  # feedback can only point at your own plan
         cur = conn.execute(
             """
             INSERT INTO user_feedback (session_id, owner_key, strategy_id, widget_area, rating, reason_tag, comment, created_at)
@@ -2004,6 +2012,28 @@ def save_oauth_flow(state: str, session_id: str, nonce: str, verifier: str, fres
         )
 
 
+REAUTH_WINDOW_SECONDS = 600
+
+
+def mark_session_reauthenticated(session_id: str, db_path: Path = DB_PATH) -> None:
+    """Record that the person behind this signed-in session just re-entered their Google sign-in."""
+    with get_connection(db_path) as conn:
+        conn.execute("UPDATE sessions SET reauth_at = ? WHERE session_id = ? AND user_id IS NOT NULL", (utc_now_iso(), session_id))
+
+
+def session_recently_reauthenticated(session_id: str, window_seconds: int = REAUTH_WINDOW_SECONDS, db_path: Path = DB_PATH) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT reauth_at, user_id FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+    if not row or not row["user_id"] or not row["reauth_at"]:
+        return False
+    try:
+        when = datetime.fromisoformat(str(row["reauth_at"]).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    age = (datetime.now(timezone.utc) - when).total_seconds()
+    return 0 <= age <= window_seconds
+
+
 def consume_oauth_flow(state: str, session_id: str, db_path: Path = DB_PATH) -> dict[str, Any] | None:
     """Single use. The flow must belong to the browser session that started it (blocks login CSRF)."""
     key = _sha("oauthstate", state)
@@ -2037,6 +2067,54 @@ def get_user_full(user_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | Non
     with get_connection(db_path) as conn:
         row = conn.execute(f"SELECT {_FULL_USER_COLS} FROM users WHERE id = ?", (user_id,)).fetchone()
         return dict(row) if row else None
+
+
+def export_personal_data(user_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    """Everything VaultStep keeps about one account, for the DPDP right to access (no internal keys)."""
+    user = get_user_full(user_id, db_path=db_path)
+    if not user:
+        return None
+    owner = f"user:{int(user_id)}"
+    hidden = {"session_id", "owner_key", "password_hash", "mfa_secret", "id_hash"}
+
+    def clean(rows: list[Any]) -> list[dict[str, Any]]:
+        out = []
+        for r in rows:
+            d = {k: v for k, v in dict(r).items() if k not in hidden}
+            for k in ("input_payload", "strategy_payload", "payload"):
+                if isinstance(d.get(k), str):
+                    try:
+                        d[k] = json.loads(d[k])
+                    except ValueError:
+                        pass
+            out.append(d)
+        return out
+
+    with get_connection(db_path) as conn:
+        tables = {
+            "deposits": "SELECT * FROM user_deposits WHERE owner_key = ? ORDER BY id",
+            "equity_holdings": "SELECT * FROM equity_holdings WHERE owner_key = ? ORDER BY id",
+            "rate_alerts": "SELECT * FROM rate_alerts WHERE owner_key = ? ORDER BY id",
+            "plans": (
+                "SELECT r.id AS request_id, r.mode, r.prompt_text, r.input_payload, r.created_at, s.policy_stance, s.strategy_payload "
+                "FROM planner_requests r JOIN strategy_responses s ON s.request_id = r.id WHERE r.owner_key = ? ORDER BY r.id"
+            ),
+            "feedback": "SELECT * FROM user_feedback WHERE owner_key = ? ORDER BY id",
+            "notifications": "SELECT * FROM notification_outbox WHERE owner_key = ? ORDER BY id",
+            "learned_preferences": "SELECT * FROM learned_preferences WHERE owner_key = ?",
+        }
+        data = {name: clean(conn.execute(sql, (owner,)).fetchall()) for name, sql in tables.items()}
+        g = conn.execute("SELECT google_sub FROM users WHERE id = ?", (user_id,)).fetchone()
+    profile_keys = (
+        "display_name", "email", "phone", "language", "tax_slab", "is_senior", "notify_channel",
+        "role", "status", "created_at", "consent_at", "approved_at",
+    )
+    return {
+        "exported_at": utc_now_iso(),
+        "profile": {k: user.get(k) for k in profile_keys if k in user},
+        "sign_in": {"provider": "Google", "google_account_id": g["google_sub"] if g else None},
+        **data,
+    }
 
 
 def upsert_google_user(

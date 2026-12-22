@@ -50,6 +50,8 @@ class AuditEndpointTests(TestPortfolioAndRoles):
         from tests._helpers import seed_user
         uid = seed_user(self.db_path, "victim_u")["id"]
         csrf = self.login_as("owner_x", "SUPERADMIN")
+        from tests._helpers import mark_reauth
+        mark_reauth(self.db_path, self.cookies["vaultstep_sid"])
         st, _ = self._post("/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, csrf)
         self.assertEqual(st, 200)
         st, _ = self._post("/api/admin/users/delete", {"user_id": uid}, csrf)

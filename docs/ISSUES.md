@@ -26,3 +26,7 @@ Status: open unless marked. P = planner, S = security/platform, A = accounts. Ad
 - A-1 Redesign in progress, see `docs/ACCOUNT_REDESIGN.md`.
 
 - A-2: dead DB code/tables for MFA, passkeys, invites, email verification retained after step 4; purge via a planned migration.
+
+- C-1 (compliance, medium): CERT-In directions (April 2022) expect ICT logs kept for 180 days within India. Vercel Hobby keeps runtime logs for about 1 hour. Option: log drain to an India-region store (needs Vercel Pro) or confirm the directions do not apply at this scale; then update the privacy notice's log wording.
+- C-2 (compliance, low): Turso database region not confirmed. Record it and state data location in the privacy notice if required.
+- C-3 (copy): Hindi and Kannada privacy/consent text needs a native-speaker review.

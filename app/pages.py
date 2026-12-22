@@ -217,8 +217,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </aside>
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=36" defer></script>
-  <script src="/static/app.js?v=59" defer></script>
+  <script src="/static/i18n.js?v=37" defer></script>
+  <script src="/static/app.js?v=60" defer></script>
 </body>
 </html>"""
 
@@ -654,6 +654,10 @@ def render_rates_page(csrf_token: str) -> str:
           <label class="checkline"><input id="adm-confirm" type="checkbox" /> <span data-i18n="rx_adm_confirm">I understand this is published for everyone</span></label>
           <button id="adm-publish" type="submit" class="btn btn-danger btn-sm" disabled data-i18n="rx_adm_btn">Publish</button>
         </form>
+        <div id="adm-reauth" class="info-box hidden">
+          <p data-i18n="rx_adm_reauth_p">For safety, confirm it's you with Google before publishing. The confirmation lasts 10 minutes.</p>
+          <a class="btn btn-secondary btn-sm" href="/auth/google/start?fresh=1" data-i18n="rx_adm_reauth_btn">Confirm with Google</a>
+        </div>
         <p id="adm-status" class="info-box hidden" aria-live="polite"></p>
       </div>
     </section>
@@ -914,7 +918,8 @@ def render_account_page(csrf_token: str) -> str:
             <span class="field-error" data-err="phone"></span>
           </div>
           <label class="senior-toggle"><input id="cn_senior" type="checkbox" /> <span data-i18n="acc2_role_senior">I am 60 or older (senior rates and the ₹1 lakh TDS limit)</span></label>
-          <label class="senior-toggle"><input id="cn_consent" type="checkbox" /> <span data-i18n="acc4_c_consent">I agree to the Privacy Notice. VaultStep stores my name, email, preferences and the deposits I add, only to run this service. I can download or erase this data at any time.</span></label>
+          <label class="senior-toggle"><input id="cn_consent" type="checkbox" /> <span data-i18n="acc4_c_consent">I am 18 or older and agree to the Privacy Notice. VaultStep keeps my name, email, these details and the deposits and plans I add, only to run this service. I can download or erase my data at any time from Account, Privacy.</span></label>
+          <p class="muted"><a href="/privacy" target="_blank" rel="noopener" data-i18n="acc4_c_read">Read the Privacy Notice</a></p>
           <span class="field-error" data-err="consent"></span>
           <div id="consent-form-error" class="form-alert hidden" role="alert"></div>
           <button type="submit" class="btn btn-accent btn-block" data-i18n="acc4_c_btn">Accept and continue</button>
@@ -994,6 +999,11 @@ def render_account_page(csrf_token: str) -> str:
         <h2 data-i18n="acc2_privacy_h">Your data and privacy</h2>
         <p class="muted" data-i18n="acc2_privacy_sub">You control what VaultStep keeps. Erasing is permanent.</p>
       </div></div>
+      <div id="dpdp-export-box" class="dpdp-erasure-box">
+        <h3 data-i18n="acc5_exp_h">Download your data</h3>
+        <p class="muted" data-i18n="acc5_exp_sub">Get a copy of everything VaultStep keeps about you, as a JSON file.</p>
+        <a class="btn btn-secondary btn-sm" href="/api/account/export" download data-i18n="acc5_exp_btn">Download my data</a>
+      </div>
       <div class="dpdp-erasure-box">
         <h3 data-i18n="dpdp_erase_h">Right to Erasure (India DPDP Act, 2023)</h3>
         <p class="muted" data-i18n="dpdp_erase_sub">Permanently erase your account, saved FD/RD portfolio, notification history, and planner preferences.</p>
@@ -1086,41 +1096,24 @@ def render_account_page(csrf_token: str) -> str:
 def render_privacy_page(csrf_token: str) -> str:
     body = f"""
     <article class="card prose">
-      <h1 data-i18n="priv_title">Privacy Policy (Aligned with India DPDP Act, 2023)</h1>
-      <p class="muted">Effective Date: December 2026 • Data Fiduciary: {APP_NAME}</p>
-      <nav class="input-row" aria-label="Privacy policy sections">
-        <a href="#priv-1" class="chip">1. Data Minimization</a>
-        <a href="#priv-2" class="chip">2. Cookies</a>
-        <a href="#priv-3" class="chip">3. DPDP Rights</a>
-        <a href="#priv-4" class="chip">4. Grievance</a>
-      </nav>
-      <details id="priv-1" class="guide-toggle" open>
-        <summary data-i18n="priv_h1">1. Data Minimization &amp; Optional Alert Contacts</summary>
-        <p data-i18n="priv_p1">
-          {APP_NAME} is designed as a privacy-first financial planning simulator. We do not collect
-          Aadhaar numbers, PAN, or bank account credentials. During optional registration, you may optionally provide an
-          email address and/or mobile number (WhatsApp / SMS) strictly for receiving
-          FD/RD maturity reminders and triggered bank rate alerts.
-        </p>
-      </details>
-      <details id="priv-2" class="guide-toggle">
-        <summary data-i18n="priv_h2">2. Cookies &amp; Session Storage</summary>
-        <ul>
-          <li><strong>Essential Session Cookie ({APP_NAME}):</strong> A single HMAC-signed, <code>HttpOnly</code>, <code>SameSite=Lax</code> cookie keeps your planning requests, rate alerts, and learned preferences isolated to your browser.</li>
-          <li><strong>Optional Usage Analytics:</strong> Recorded only when you click <em>Allow Analytics</em> in the consent banner.</li>
-        </ul>
-      </details>
-      <details id="priv-3" class="guide-toggle">
-        <summary data-i18n="priv_h3">3. Your Rights Under DPDP Act, 2023</summary>
-        <p data-i18n="priv_p3">
-          You may erase all planning history, alerts, and feedback stored for your session at any time using the
-          Reset Session Data action on the planner or by contacting our Grievance Desk.
-        </p>
-      </details>
-      <details id="priv-4" class="guide-toggle">
-        <summary data-i18n="priv_h4">4. Grievance &amp; Contact</summary>
-        <p>{escape_html(GRIEVANCE_OFFICER)}<br/>{escape_html(CONTACT_ADDRESS)}<br/>Email: <a href="mailto:{escape_html(CONTACT_EMAIL)}">{escape_html(CONTACT_EMAIL)}</a></p>
-      </details>
+      <h1 data-i18n="pv_title">Privacy notice</h1>
+      <p class="muted">Effective: 22 December 2026 &bull; Data Fiduciary: {APP_NAME}</p>
+      <p data-i18n="pv_intro">This notice explains what VaultStep keeps about you, why, who else handles it and how you control it, under India's Digital Personal Data Protection Act, 2023 and the DPDP Rules, 2025.</p>
+      <h2 data-i18n="pv_h1">What we keep</h2>
+      <p data-i18n="pv_p1">If you use the planner without signing in, we keep your plans, rate alerts and preferences, linked only to one browser cookie. If you sign in, we also keep your name, email address and Google account ID from Google; the details you give us (language, tax slab, whether you are 60 or older, and an optional mobile number); and the deposits, equity holdings, plans, alerts and feedback you add. We never ask for Aadhaar, PAN, bank account numbers or passwords, and we block PAN and Aadhaar numbers typed into the planner or chat. VaultStep is for adults aged 18 or over.</p>
+      <h2 data-i18n="pv_h2">Why we keep it</h2>
+      <p data-i18n="pv_p2">Only to run VaultStep for you: to build FD/RD plans, track your deposits, send maturity and rate alerts, and keep the service secure. We do not sell your data or use it for advertising.</p>
+      <h2 data-i18n="pv_h3">Who else handles it</h2>
+      <p data-i18n="pv_p3">Google confirms your sign-in. Vercel hosts the website, Turso stores the database and Brevo delivers our emails. If you use VaultStep Copilot with your own Gemini key, your question and the deposit figures needed to answer it are sent to Google Gemini. These providers handle your data only to provide their service to us.</p>
+      <h2 data-i18n="pv_h4">How long we keep it</h2>
+      <p data-i18n="pv_p4">Your account data stays until you erase it or ask us to. Data from visitors who never signed in may be removed after 30 days without activity. Our server logs do not contain your name or email address and are kept only briefly by our hosting provider.</p>
+      <h2 data-i18n="pv_h5">Your rights</h2>
+      <p data-i18n="pv_p5">You can download a copy of your data and erase your account at any time from Account, Privacy. You can correct your details in Account. Erasing your account also withdraws your consent. You can name someone to use these rights for you if you die or cannot act, by writing to us. If our reply does not resolve your concern, you can complain to the Data Protection Board of India.</p>
+      <h2 data-i18n="pv_h6">Cookies</h2>
+      <p data-i18n="pv_p6">One essential cookie keeps you signed in and keeps your data separate from other visitors. Scripts on the page cannot read it. Usage analytics are recorded only if you choose Allow analytics in the cookie banner.</p>
+      <h2 data-i18n="pv_h7">Grievances and contact</h2>
+      <p data-i18n="pv_p7">Write to our Grievance and Data Protection Desk below. We reply as soon as we can, and always within 90 days as the DPDP Rules require.</p>
+      <p>{escape_html(GRIEVANCE_OFFICER)}<br/>{escape_html(CONTACT_ADDRESS)}<br/>Email: <a href="mailto:{escape_html(CONTACT_EMAIL)}">{escape_html(CONTACT_EMAIL)}</a></p>
     </article>
     """
     return _layout("/privacy", csrf_token, body)

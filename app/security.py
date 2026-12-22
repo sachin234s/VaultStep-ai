@@ -77,7 +77,7 @@ PERMISSIONS: dict[str, frozenset[str]] = {
     "users.view_directory": frozenset({"SUPERADMIN"}),
     "users.delete": frozenset({"SUPERADMIN"}),
     "guests.purge": frozenset({"SUPERADMIN"}),
-    "rates.publish": frozenset({"SUPERADMIN"}),  # also needs a fresh Google re-login (build step 5)
+    "rates.publish": frozenset({"SUPERADMIN"}),  # plus a Google re-login within the last 10 minutes
     "dashboard.view": frozenset({"SUPERADMIN"}),
     "copilot.server_key": frozenset({"SUPERADMIN"}),
     "users.approve": frozenset({"SUPERADMIN"}),

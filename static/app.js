@@ -677,19 +677,46 @@
     const admConfirm = document.getElementById("adm-confirm");
     const admBtn = document.getElementById("adm-publish");
     if (admConfirm) admConfirm.addEventListener("change", () => { admBtn.disabled = !admConfirm.checked; });
-    getSessionSnapshot().then((sess) => {
+    const admReauth = document.getElementById("adm-reauth");
+    const admStatus = document.getElementById("adm-status");
+    const showAdmStatus = (key) => { if (admStatus) { admStatus.classList.remove("hidden"); admStatus.textContent = t(key); } };
+    // Coming back from the Google re-login: say whether it worked, then tidy the address bar.
+    const reauthQ = new URLSearchParams(window.location.search).get("reauth");
+    if (reauthQ) {
+      history.replaceState(null, "", window.location.pathname);
+    }
+    getSessionSnapshot(Boolean(reauthQ)).then((sess) => {
       const box = document.getElementById("admin-rate-box");
-      if (box && sess.current_user && isAdminRole(sess.current_user.role)) box.classList.remove("hidden");
+      if (!(box && sess.current_user && isAdminRole(sess.current_user.role))) return;
+      box.classList.remove("hidden");
+      if (admReauth) admReauth.classList.toggle("hidden", Boolean(sess.reauth_fresh));
+      if (reauthQ === "ok" && sess.reauth_fresh) showAdmStatus("rx_adm_reauth_ok");
+      else if (reauthQ) showAdmStatus("rx_adm_reauth_fail");
     }).catch(() => {});
     if (admForm) {
       admForm.addEventListener("submit", async (e) => {
         e.preventDefault();
         if (!admConfirm.checked) return;
+        if (admReauth && !admReauth.classList.contains("hidden")) {
+          admReauth.querySelector("a")?.focus();  // re-login first; the server would refuse anyway
+          return;
+        }
         await withButtonBusy(admBtn, t("busy_updating"), async () => {
-          const res = await apiFetch("/api/admin/rates/update", {
-            method: "POST",
-            body: JSON.stringify({ bank_id: document.getElementById("adm-bank").value, delta_bps: Number(document.getElementById("adm-delta").value) }),
-          });
+          let res;
+          try {
+            res = await apiFetch("/api/admin/rates/update", {
+              method: "POST",
+              body: JSON.stringify({ bank_id: document.getElementById("adm-bank").value, delta_bps: Number(document.getElementById("adm-delta").value) }),
+            });
+          } catch (err) {
+            if (err && err.code === "reauth_required") {
+              if (admReauth) { admReauth.classList.remove("hidden"); admReauth.querySelector("a")?.focus(); }
+              if (admStatus) admStatus.classList.add("hidden");  // the notice already says what to do
+            } else {
+              showAdmStatus("rx_adm_fail");
+            }
+            return;
+          }
           const s = res.published;
           const st = document.getElementById("adm-status");
           st.classList.remove("hidden");

@@ -73,10 +73,10 @@ class Browser:
     def csrf(self) -> str:
         return self.get("/api/session")[1]["csrf_token"]
 
-    def google_login(self, sub: str, email: str, **claim_over):
+    def google_login(self, sub: str, email: str, fresh: bool = False, **claim_over):
         """Runs start -> (mocked Google) -> callback. Returns the callback redirect Location."""
         self.get("/api/session")  # establish the browser session first
-        st, headers, _ = self.raw_get("/auth/google/start")
+        st, headers, _ = self.raw_get("/auth/google/start" + ("?fresh=1" if fresh else ""))
         assert st == 302, st
         q = parse_qs(urlparse(headers["Location"]).query)
         state, nonce = q["state"][0], q["nonce"][0]
@@ -312,6 +312,133 @@ class GoogleFlowTests(TestPortfolioAndRoles):
         self.assertEqual(c.get("/api/superadmin/dashboard")[0], 403)
         self.assertEqual(c.get("/api/admin/users")[0], 403)
         self.assertEqual(c.post("/api/superadmin/settings/approval", {"required": True}, c.csrf())[0], 403)
+
+    def test_every_kind_of_personal_data_stays_with_its_owner(self) -> None:
+        """UBAC sweep: deposits, alerts, plans, feedback, equity, notifications and preferences."""
+        owner = self._owner()
+        owner.post("/api/superadmin/settings/approval", {"required": False}, owner.csrf())
+        a, c = Browser(self), Browser(self)
+        for br, sub in ((a, "sub-a"), (c, "sub-c")):
+            br.google_login(sub, f"{sub}@example.com")
+            br.consent()
+        today = date.today()
+        dep = {
+            "holder_name": "Asha", "holder_is_senior": False, "bank_id": "sbi", "deposit_type": "FD",
+            "principal_or_monthly_inr": 250_000, "interest_rate_pct": 6.5,
+            "start_date": (today - timedelta(days=360)).isoformat(), "maturity_date": (today + timedelta(days=3)).isoformat(),
+            "auto_renew": False,
+        }
+        st, created = a.post("/api/portfolio", dep, a.csrf())
+        self.assertEqual(st, 201)
+        dep_id = created["portfolio"]["deposits"][0]["id"]
+        self.assertEqual(a.post("/api/alerts", {"bank_id": "sbi", "direction": "ABOVE_OR_EQUAL", "target_rate": 7.5}, a.csrf())[0], 201)
+        st, plan = a.post("/api/plan/natural", {"prompt": "I can save 35000 per month to buy jewellery every 3 years worth 5 lakh"}, a.csrf())
+        self.assertEqual(st, 200)
+        a_strategy = plan["strategy"]["strategy_id"]
+        self.assertEqual(a.post("/api/feedback", {"strategy_id": a_strategy, "rating": "adjust", "reason_tag": "prefer_psu", "comment": "PSU only"}, a.csrf())[0], 201)
+        self.assertIn(a.post("/api/equity/sample", {}, a.csrf())[0], (200, 201))
+        a_sess = a.get("/api/session")[1]
+        self.assertTrue(a_sess["history"] and a_sess["alerts"])
+
+        # Another member sees none of it, through any read endpoint.
+        c_sess = c.get("/api/session")[1]
+        for key in ("history", "alerts", "maturity_alerts"):
+            self.assertFalse(c_sess.get(key), key)
+        self.assertNotIn("Asha", json.dumps(c_sess))
+        self.assertEqual(c.get("/api/portfolio")[1]["portfolio"]["deposits"], [])
+        self.assertEqual(c.get("/api/equity")[1]["analysis"]["summary"]["holdings_count"], 0)
+        self.assertNotIn("Asha", json.dumps(c.get("/api/notifications")[1]))
+        self.assertNotEqual(c_sess["preferences"], a_sess["preferences"])
+
+        # ...and cannot change it: delete by id, clear equity, or attach feedback to A's plan.
+        self.assertIn(c.post("/api/portfolio/delete", {"deposit_id": dep_id}, c.csrf())[0], (404, 422))
+        c.post("/api/equity/clear", {}, c.csrf())
+        c.post("/api/feedback", {"strategy_id": a_strategy, "rating": "helpful"}, c.csrf())
+        from app.db import get_connection
+        with get_connection(self.db_path) as conn:
+            tagged = conn.execute("SELECT owner_key FROM user_feedback WHERE strategy_id = ?", (a_strategy,)).fetchall()
+        self.assertEqual({r["owner_key"] for r in tagged}, {a_sess["current_user"] and f"user:{a_sess['current_user']['id']}"})
+        self.assertEqual(len(a.get("/api/portfolio")[1]["portfolio"]["deposits"]), 1)
+        self.assertGreater(a.get("/api/equity")[1]["analysis"]["summary"]["holdings_count"], 0)
+
+        # Signing out leaves nothing behind for the next person on that browser.
+        a.post("/api/auth/logout", {}, a.csrf())
+        after = a.get("/api/session")[1]
+        self.assertIsNone(after["current_user"])
+        self.assertFalse(after["history"] or after["alerts"])
+        self.assertEqual(a.get("/api/portfolio")[1]["portfolio"]["deposits"], [])
+        # Signing back in (any browser) brings it back.
+        a2 = Browser(self)
+        a2.google_login("sub-a", "sub-a@example.com")
+        self.assertEqual(len(a2.get("/api/portfolio")[1]["portfolio"]["deposits"]), 1)
+
+    def test_members_can_download_only_their_own_data(self) -> None:
+        owner = self._owner()
+        owner.post("/api/superadmin/settings/approval", {"required": False}, owner.csrf())
+        a, c = Browser(self), Browser(self)
+        for br, sub in ((a, "sub-a"), (c, "sub-c")):
+            br.google_login(sub, f"{sub}@example.com")
+            br.consent(display_name=f"Person {sub}", phone="9876543210" if sub == "sub-a" else "")
+        today = date.today()
+        a.post("/api/portfolio", {
+            "holder_name": "Asha", "holder_is_senior": False, "bank_id": "sbi", "deposit_type": "FD",
+            "principal_or_monthly_inr": 120_000, "interest_rate_pct": 6.5,
+            "start_date": (today - timedelta(days=30)).isoformat(), "maturity_date": (today + timedelta(days=300)).isoformat(),
+            "auto_renew": False,
+        }, a.csrf())
+        st, headers, body = a.raw_get("/api/account/export")
+        self.assertEqual(st, 200)
+        self.assertIn("attachment", headers.get("Content-Disposition", ""))
+        self.assertIn("no-store", headers.get("Cache-Control", ""))
+        data = json.loads(body.decode())
+        self.assertEqual(data["profile"]["email"], "sub-a@example.com")
+        self.assertEqual(data["sign_in"]["google_account_id"], "sub-a")
+        self.assertEqual([d["holder_name"] for d in data["deposits"]], ["Asha"])
+        text = body.decode()
+        for internal in ("owner_key", "session_id", "password_hash", "sub-c"):
+            self.assertNotIn(internal, text, internal)
+        # The other member's download holds none of A's data; guests get nothing.
+        other = json.loads(c.raw_get("/api/account/export")[2].decode())
+        self.assertEqual(other["deposits"], [])
+        self.assertNotIn("Asha", json.dumps(other))
+        self.assertEqual(Browser(self).raw_get("/api/account/export")[0], 401)
+
+    def test_publishing_rates_needs_a_fresh_google_re_login(self) -> None:
+        owner = self._owner()
+        pub = {"bank_id": "sbi", "delta_bps": 25}
+        st, body = owner.post("/api/admin/rates/update", pub, owner.csrf())
+        self.assertEqual((st, body.get("code")), (401, "reauth_required"))
+        self.assertFalse(owner.get("/api/session")[1]["reauth_fresh"])
+
+        # Re-login whose Google sign-in is old (no fresh auth_time) does not count.
+        loc, _ = owner.google_login("sub-owner", OWNER_EMAIL, fresh=True, auth_time=int(time.time()) - 3600)
+        self.assertEqual(loc, "/rates?reauth=failed")
+        self.assertEqual(owner.post("/api/admin/rates/update", pub, owner.csrf())[0], 401)
+        loc, _ = owner.google_login("sub-owner", OWNER_EMAIL, fresh=True)  # no auth_time claim at all
+        self.assertEqual(loc, "/rates?reauth=failed")
+
+        # A genuine fresh re-login unlocks publishing for this browser only.
+        loc, _ = owner.google_login("sub-owner", OWNER_EMAIL, fresh=True, auth_time=int(time.time()))
+        self.assertEqual(loc, "/rates?reauth=ok")
+        self.assertTrue(owner.get("/api/session")[1]["reauth_fresh"])
+        self.assertEqual(owner.post("/api/admin/rates/update", pub, owner.csrf())[0], 200)
+
+        # ...and only for 10 minutes.
+        from app.db import get_connection
+        with get_connection(self.db_path) as conn:
+            conn.execute("UPDATE sessions SET reauth_at = '2000-01-01T00:00:00Z' WHERE reauth_at IS NOT NULL")
+        self.assertEqual(owner.post("/api/admin/rates/update", pub, owner.csrf())[0], 401)
+
+        # A fresh re-login does not give an ordinary member any publishing power.
+        member = Browser(self)
+        member.google_login("sub-m", "m@example.com")
+        member.consent()
+        pid = owner.get("/api/superadmin/dashboard")[1]["pending_users"][0]["id"]
+        owner.post("/api/superadmin/users/decision", {"user_id": pid, "approve": True}, owner.csrf())
+        loc, _ = member.google_login("sub-m", "m@example.com", fresh=True, auth_time=int(time.time()))
+        self.assertEqual(loc, "/rates?reauth=ok")
+        self.assertFalse(member.get("/api/session")[1]["reauth_fresh"])
+        self.assertEqual(member.post("/api/admin/rates/update", pub, member.csrf())[0], 403)
 
     def test_google_account_erasure_needs_typed_email(self) -> None:
         owner = self._owner()

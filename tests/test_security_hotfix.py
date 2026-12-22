@@ -104,8 +104,13 @@ class TestSecurityHotfix(unittest.TestCase):
         self.assertEqual(self._admin_count(), 0)
 
     def test_seeded_superadmin_can_still_publish_rates(self) -> None:
+        from tests._helpers import mark_reauth
         csrf = self.login_as("owner", "SUPERADMIN")
         before = self._rates()
+        status, body = self._call("POST", "/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, csrf)
+        self.assertEqual((status, body.get("code")), (401, "reauth_required"))
+        self.assertEqual(before, self._rates(), "nothing is published without a fresh re-login")
+        mark_reauth(self.db_path, self.cookies["vaultstep_sid"])
         status, body = self._call("POST", "/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, csrf)
         self.assertEqual(status, 200)
         self.assertEqual(body["updated_by"], "owner")

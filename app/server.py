@@ -70,6 +70,9 @@ from app.db import (
     replace_equity_holdings_bulk,
     reset_session_data,
     resolve_owner_key,
+    export_personal_data,
+    mark_session_reauthenticated,
+    session_recently_reauthenticated,
     save_feedback,
     save_plan_interaction,
     save_rate_alert,
@@ -142,6 +145,7 @@ _DB_GET_PATHS = {
     "/api/rates",
     "/api/admin/users",
     "/api/superadmin/dashboard",
+    "/api/account/export",
 }
 
 
@@ -283,7 +287,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return
         try:
             tokens = google_auth.exchange_code(code, flow["verifier"])
-            identity = google_auth.validate_claims(google_auth.decode_id_token_claims(tokens["id_token"]), flow["nonce"])
+            claims = google_auth.decode_id_token_claims(tokens["id_token"])
+            identity = google_auth.validate_claims(claims, flow["nonce"])
         except google_auth.GoogleAuthError as exc:
             fail(exc.code)
             return
@@ -298,6 +303,17 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             "Google sign-in ok role=%s status=%s created=%s", user["role"], user["status"], created,
             extra={"event": "auth.google_login", "status": 302},
         )
+        if flow.get("fresh"):
+            # Re-login asked for before a sensitive action (publishing rates). Only a genuinely fresh Google
+            # sign-in by an active account counts; anything else just signs in normally and says so.
+            if user["status"] == "ACTIVE" and google_auth.is_fresh_login(claims):
+                mark_session_reauthenticated(new_sid, db_path=self.db_path)
+                _LOG.info("Fresh re-login recorded role=%s", user["role"], extra={"event": "auth.reauth_ok", "status": 302})
+                self._send_redirect("/rates?reauth=ok", new_sid, True)
+            else:
+                _LOG.warning("Fresh re-login not confirmed", extra={"event": "auth.reauth_failed", "status": 302})
+                self._send_redirect("/rates?reauth=failed", new_sid, True)
+            return
         self._send_redirect("/account", new_sid, True)
 
     def _notify_email(self, to: str, subject: str, body: str) -> None:
@@ -649,6 +665,11 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                         }
                     ),
                     "google_enabled": google_auth.is_configured(),
+                    "reauth_fresh": bool(
+                        bundle["current_user"]
+                        and has_permission(bundle["current_user"].get("role"), "rates.publish")
+                        and session_recently_reauthenticated(sid, db_path=self.db_path)
+                    ),
                     "approval_required": get_approval_required(self.db_path),
                     "idle_timeout_seconds": max(60, int(os.environ.get("VAULTSTEP_IDLE_TIMEOUT_SECONDS", "900"))),
                     "consent_analytics": bundle["consent_analytics"],
@@ -696,6 +717,27 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             deposits = list_user_deposits(owner_key, self.db_path)
             analysis = analyze_equity_wealth_bridge(holdings, deposits, tax_slab_pct=slab, goal_prompt=goal)
             self._send_json(200, {"analysis": analysis}, sid, is_new)
+            return
+        if path == "/api/account/export":
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user:
+                self._send_json(401, {"error": "Sign in to download your data."}, sid, is_new)
+                return
+            ok, _retry = self.auth_rate_limiter.allow(f"export:{int(current_user['id'])}")
+            if not ok:
+                self._send_json(429, {"error": "Too many downloads. Try again in a minute."}, sid, is_new)
+                return
+            export = export_personal_data(int(current_user["id"]), db_path=self.db_path)
+            encoded = json.dumps(export, indent=2, ensure_ascii=False, default=str).encode("utf-8")
+            self._last_status = 200
+            self.send_response(200)
+            self._send_common_headers("application/json; charset=utf-8", sid, is_new)
+            self.send_header("Content-Disposition", f'attachment; filename="vaultstep-my-data-{date.today().isoformat()}.json"')
+            self.send_header("Cache-Control", "no-store, private")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+            _LOG.info("Personal data exported", extra={"event": "account.export", "status": 200})
             return
         if path == "/api/notifications":
             qs = parse_qs(parsed.query)
@@ -1394,6 +1436,14 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             _, current_user = resolve_owner_key(sid, self.db_path)
             if not current_user or not has_permission(current_user["role"], "rates.publish"):
                 self._send_json(403, {"error": "Admin role required to publish official rate updates."}, sid, is_new)
+                return
+            if not session_recently_reauthenticated(sid, db_path=self.db_path):
+                self._send_json(
+                    401,
+                    {"error": "Confirm it's you with Google before publishing rates.", "code": "reauth_required"},
+                    sid,
+                    is_new,
+                )
                 return
             bank_id = sanitize_text(data.get("bank_id", ""), max_len=30).lower()
             try:
