@@ -372,6 +372,21 @@ class GoogleFlowTests(TestPortfolioAndRoles):
         a2.google_login("sub-a", "sub-a@example.com")
         self.assertEqual(len(a2.get("/api/portfolio")[1]["portfolio"]["deposits"]), 1)
 
+    def test_dashboard_failure_still_shows_approvals(self) -> None:
+        owner = self._owner()
+        member = Browser(self)
+        member.google_login("sub-p", "p@example.com")
+        member.consent()
+        with mock.patch("app.server.superadmin_activity_dashboard", side_effect=RuntimeError("boom")):
+            with self.assertLogs("vaultstep", level="ERROR") as logs:
+                st, dash = owner.get("/api/superadmin/dashboard")
+        self.assertEqual(st, 200)
+        self.assertTrue(dash["degraded"])
+        self.assertEqual([p["email"] for p in dash["pending_users"]], ["p@example.com"])
+        self.assertTrue(any("dashboard failed" in line for line in logs.output))
+        # Ordinary members still get nothing.
+        self.assertEqual(member.get("/api/superadmin/dashboard")[0], 403)
+
     def test_members_can_download_only_their_own_data(self) -> None:
         owner = self._owner()
         owner.post("/api/superadmin/settings/approval", {"required": False}, owner.csrf())

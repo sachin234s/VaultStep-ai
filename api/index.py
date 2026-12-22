@@ -58,7 +58,8 @@ def _get_server_state() -> SimpleNamespace:
                     rate_limiter=SlidingWindowRateLimiter(max_requests=120, window_seconds=60),
                     auth_rate_limiter=SlidingWindowRateLimiter(max_requests=8, window_seconds=60),
                     admin_rate_limiter=SlidingWindowRateLimiter(max_requests=30, window_seconds=60),
-                    quiet=True,
+                    # App logs (JSON, no personal data) must reach Vercel so production errors can be diagnosed.
+                    quiet=False,
                     lazy_db_init=True,
                     ensure_db_ready=_ensure_db_ready,
                 )
@@ -76,6 +77,9 @@ def _get_server_state() -> SimpleNamespace:
 
 class _WSGIHandler(VaultStepHandler):
     """Execute VaultStepHandler over in-memory buffers for WSGI / serverless runtimes."""
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - BaseHTTPRequestHandler signature
+        """Vercel already records each request; skip the duplicate access line."""
 
     def __init__(self, raw_request: bytes, client_ip: str, server_obj: SimpleNamespace) -> None:
         self.rfile = io.BytesIO(raw_request)

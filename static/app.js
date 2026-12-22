@@ -1383,8 +1383,12 @@
         );
         const s = dash.summary;
         superPanel.classList.remove("hidden");
+        // Approvals first, so a problem drawing the activity tables can never hide them.
+        renderPendingUsers(dash.pending_users || [], dash.approval_required);
         if (superDashSub) {
-          superDashSub.textContent = `Members: ${s.role_counts.USER || 0} · Owner: ${s.role_counts.SUPERADMIN || 0}`;
+          superDashSub.textContent = dash.degraded
+            ? t("acc5_dash_partial")
+            : `Members: ${(s.role_counts || {}).USER || 0} · Owner: ${(s.role_counts || {}).SUPERADMIN || 0}`;
         }
         if (superKpiGrid) {
           superKpiGrid.innerHTML = `
@@ -1446,8 +1450,14 @@
             : '<tr><td colspan="4" class="muted">No recent platform activity recorded yet.</td></tr>';
           renderPager(superRecentPager, dash.recent_pagination, (p) => loadSuperAdminDashboard(currSuperUsersPage, p));
         }
-      } catch (_) {
-        superPanel.classList.add("hidden");
+      } catch (err) {
+        // Only hide the panel when the server says this person is not the owner; otherwise say what happened.
+        if (err && err.status === 403) {
+          superPanel.classList.add("hidden");
+        } else {
+          superPanel.classList.remove("hidden");
+          if (superDashSub) superDashSub.textContent = t("acc5_dash_fail");
+        }
       }
     }
 
