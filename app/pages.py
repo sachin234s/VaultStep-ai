@@ -217,7 +217,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </aside>
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=38" defer></script>
+  <script src="/static/i18n.js?v=39" defer></script>
   <script src="/static/app.js?v=61" defer></script>
 </body>
 </html>"""
@@ -1111,6 +1111,8 @@ def render_privacy_page(csrf_token: str) -> str:
       <p data-i18n="pv_p5">You can download a copy of your data and erase your account at any time from Account, Privacy. You can correct your details in Account. Erasing your account also withdraws your consent. You can name someone to use these rights for you if you die or cannot act, by writing to us. If our reply does not resolve your concern, you can complain to the Data Protection Board of India.</p>
       <h2 data-i18n="pv_h6">Cookies</h2>
       <p data-i18n="pv_p6">One essential cookie keeps you signed in and keeps your data separate from other visitors. Scripts on the page cannot read it. Usage analytics are recorded only if you choose Allow analytics in the cookie banner.</p>
+      <h2 data-i18n="pv_h8">Data from your Google account</h2>
+      <p data-i18n="pv_p8">When you sign in with Google, VaultStep receives only your name, email address and Google account ID, and whether Google has verified the email. We do not ask for or receive your Google password, contacts, Gmail, Drive, calendar or any other Google data. We use this information only to sign you in, keep your account separate from others and send you the emails you choose. We do not sell it, share it with anyone for their own use, use it for advertising, or use it to train AI models. It is stored with your account until you erase the account, which also removes it. You can also remove VaultStep's access at any time from your Google Account, under Security, Third-party connections.</p>
       <h2 data-i18n="pv_h7">Grievances and contact</h2>
       <p data-i18n="pv_p7">Write to our Grievance and Data Protection Desk below. We reply as soon as we can, and always within 90 days as the DPDP Rules require.</p>
       <p>{escape_html(GRIEVANCE_OFFICER)}<br/>{escape_html(CONTACT_ADDRESS)}<br/>Email: <a href="mailto:{escape_html(CONTACT_EMAIL)}">{escape_html(CONTACT_EMAIL)}</a></p>
