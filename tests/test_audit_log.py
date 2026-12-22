@@ -46,15 +46,10 @@ class AuditStorageTests(unittest.TestCase):
 
 class AuditEndpointTests(TestPortfolioAndRoles):
     def test_actions_are_logged_and_visible_to_superadmin_only(self) -> None:
-        _, sess = self._get("/api/session")
-        _, reg = self._post("/api/auth/register", {"username": "victim_u", "password": "secret123"}, sess["csrf_token"])
-        _, lo = self._post("/api/auth/logout", {}, reg["csrf_token"])
-        seed_superadmin(self.db_path, "owner_x", "ownerpass1")
-        _, li = self._post("/api/auth/login", {"username": "owner_x", "password": "ownerpass1"}, lo["csrf_token"])
-        csrf = li["csrf_token"]
-        uid = reg["user"]["id"]
-        st, _ = self._post("/api/admin/users/role", {"user_id": uid, "role": "ADMIN"}, csrf)
-        self.assertEqual(st, 200)
+        self._get("/api/session")
+        from tests._helpers import seed_user
+        uid = seed_user(self.db_path, "victim_u")["id"]
+        csrf = self.login_as("owner_x", "SUPERADMIN")
         st, _ = self._post("/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, csrf)
         self.assertEqual(st, 200)
         st, _ = self._post("/api/admin/users/delete", {"user_id": uid}, csrf)
@@ -62,8 +57,7 @@ class AuditEndpointTests(TestPortfolioAndRoles):
         st, dash = self._get("/api/superadmin/dashboard")
         self.assertEqual(st, 200)
         actions = [a["action"] for a in dash["audit_log"]]
-        self.assertEqual(actions[:3], ["users.delete", "rates.publish", "users.change_role"])
-        self.assertEqual(dash["audit_log"][2]["detail"], "USER -> ADMIN")
+        self.assertEqual(actions[:2], ["users.delete", "rates.publish"])
         self.assertEqual(dash["audit_log"][0]["actor_username"], "owner_x")
         # a refused action leaves no entry
         n = len(list_admin_audit(db_path=self.db_path))

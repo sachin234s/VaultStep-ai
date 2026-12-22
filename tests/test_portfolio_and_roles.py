@@ -9,11 +9,10 @@ from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-from app.config import ADMIN_INVITE_CODE
 from app.db import init_db
 from app.rates_policy import seed_rates_if_empty
 from app.security import SlidingWindowRateLimiter
-from tests._helpers import seed_admin, seed_superadmin
+from tests._helpers import seed_superadmin, seed_user, sign_in_cookie
 from tests.test_security_and_api import _InMemoryHandler, _parse_raw_http_response
 
 
@@ -57,6 +56,13 @@ class TestPortfolioAndRoles(unittest.TestCase):
             k, v = c.split(";", 1)[0].split("=", 1)
             self.cookies[k.strip()] = v.strip()
         return status, json.loads(body.decode("utf-8"))
+
+    def login_as(self, username: str, role: str = "USER", **kwargs) -> str:
+        """Sign the test browser in as this (created if needed) account; returns the new CSRF token."""
+        self._get("/api/session")
+        user = seed_user(self.db_path, username, role, **kwargs)
+        self.cookies["vaultstep_sid"], csrf = sign_in_cookie(self.db_path, self.cookies["vaultstep_sid"], user["id"])
+        return csrf
 
     def test_portfolio_maturity_alerts_dicgc_and_reinvestment(self) -> None:
         _, sess = self._get("/api/session")
@@ -109,132 +115,58 @@ class TestPortfolioAndRoles(unittest.TestCase):
         self.assertEqual(st_kn, 200)
         self.assertIn("ಮೆಚ್ಯೂರಿಟಿ", p_kn["portfolio"]["deposits"][0]["reinvestment_plan"]["summary"])
 
-    def test_user_registration_migration_and_admin_rbac(self) -> None:
+    def test_sign_in_migrates_guest_deposits_and_superadmin_rbac(self) -> None:
         _, sess = self._get("/api/session")
-        self.assertFalse(sess["has_admin"])
         csrf = sess["csrf_token"]
 
         # Create sample deposit as guest first
         st_sample, _ = self._post("/api/portfolio/sample", {}, csrf)
         self.assertEqual(st_sample, 201)
 
-        # Register as regular USER -> rotates session & migrates guest deposits
-        st_reg, reg_body = self._post(
-            "/api/auth/register",
-            {"username": "rahul_k", "display_name": "Rahul K", "role": "USER", "password": "secret123"},
-            csrf,
-        )
-        self.assertEqual(st_reg, 201)
-        self.assertEqual(reg_body["user"]["role"], "USER")
-        rotated_csrf = reg_body["csrf_token"]
-        self.assertNotEqual(rotated_csrf, csrf)
+        # Signing in as a regular USER rotates the session and migrates the guest deposits
+        user_csrf = self.login_as("rahul_k", display_name="Rahul K")
+        self.assertNotEqual(user_csrf, csrf)
+        _, port_after = self._get("/api/portfolio")
+        self.assertEqual(port_after["portfolio"]["summary"]["total_deposits"], 3)
 
-        _, port_after_reg = self._get("/api/portfolio")
-        self.assertEqual(port_after_reg["portfolio"]["summary"]["total_deposits"], 3)
+        # A non-admin is blocked from official rate publishing and the user directory
+        self.assertEqual(self._post("/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, user_csrf)[0], 403)
+        self.assertEqual(self._get("/api/admin/users")[0], 403)
 
-        # Non-admin must be blocked with 403 on official admin rate publish & admin users list
-        st_forbidden, _ = self._post(
-            "/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, rotated_csrf
-        )
-        self.assertEqual(st_forbidden, 403)
-        st_ulist_forbidden, _ = self._get("/api/admin/users")
-        self.assertEqual(st_ulist_forbidden, 403)
+        # Retired routes no longer exist
+        for gone in ("/api/auth/register", "/api/auth/login", "/api/admin/users/role", "/api/superadmin/invites"):
+            self.assertEqual(self._post(gone, {}, user_csrf)[0], 404, gone)
 
-        # Logout rotates session & CSRF token; verify FIRST-USER bootstrap creates SUPERADMIN without invite code
-        _, lo1 = self._post("/api/auth/logout", {}, rotated_csrf)
-        guest_csrf = lo1["csrf_token"]
-        # Public registration must NOT be able to claim SUPERADMIN, even on an empty admin table.
-        st_pub_super, _ = self._post(
-            "/api/auth/register",
-            {"username": "super_owner", "display_name": "Super Owner", "role": "SUPERADMIN", "password": "super123"},
-            guest_csrf,
-        )
-        self.assertEqual(st_pub_super, 422)
-        seed_superadmin(self.db_path, "super_owner", "super123")
-        st_super, super_body = self._post(
-            "/api/auth/login", {"username": "super_owner", "password": "super123"}, guest_csrf
-        )
-        self.assertEqual(st_super, 200)
-        self.assertEqual(super_body["user"]["role"], "SUPERADMIN")
-        super_csrf = super_body["csrf_token"]
-
-        _, sess_after_boot = self._get("/api/session")
-        self.assertTrue(sess_after_boot["has_admin"])
-
-        # After bootstrap, secondary ADMIN without invite code & public SUPERADMIN fail (422)
-        _, lo2 = self._post("/api/auth/logout", {}, super_csrf)
-        guest_csrf2 = lo2["csrf_token"]
-        st_no_code, _ = self._post(
-            "/api/auth/register",
-            {"username": "bad_admin", "display_name": "Bad Admin", "role": "ADMIN", "password": "admin123"},
-            guest_csrf2,
-        )
-        self.assertEqual(st_no_code, 422)
-        st_dup_super, _ = self._post(
-            "/api/auth/register",
-            {"username": "bad_super", "display_name": "Bad Super", "role": "SUPERADMIN", "password": "admin123"},
-            guest_csrf2,
-        )
-        self.assertEqual(st_dup_super, 422)
-
-        # Public registration can never create an ADMIN, even with the shared code
-        st_admin_pub, _ = self._post(
-            "/api/auth/register",
-            {"username": "rate_admin", "display_name": "Rate Admin", "role": "ADMIN",
-             "admin_invite_code": ADMIN_INVITE_CODE, "password": "admin123"},
-            guest_csrf2,
-        )
-        self.assertEqual(st_admin_pub, 422)
-        seed_admin(self.db_path, "rate_admin", "admin123")
-        st_admin, admin_body = self._post("/api/auth/login", {"username": "rate_admin", "password": "admin123"}, guest_csrf2)
-        self.assertEqual(st_admin, 200)
-        admin_csrf = admin_body["csrf_token"]
-        st_pub, pub_body = self._post(
-            "/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, admin_csrf
-        )
+        # Logout rotates session and CSRF; the SuperAdmin signs in and can publish
+        _, lo = self._post("/api/auth/logout", {}, user_csrf)
+        self.assertIsNotNone(lo["csrf_token"])
+        super_csrf = self.login_as("super_owner", "SUPERADMIN")
+        st_pub, pub_body = self._post("/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, super_csrf)
         self.assertEqual(st_pub, 200)
-        self.assertEqual(pub_body["updated_by"], "rate_admin")
+        self.assertEqual(pub_body["updated_by"], "super_owner")
 
-        # Secondary ADMIN cannot demote/delete SUPERADMIN (403)
         st_ulist, ulist = self._get("/api/admin/users")
         self.assertEqual(st_ulist, 200)
-        self.assertEqual(len(ulist["users"]), 3)
-        self.assertNotIn("admin_invite_code", ulist, "invite code must never be returned by the API")
-        super_row = next(u for u in ulist["users"] if u["username"] == "super_owner")
+        self.assertEqual(len(ulist["users"]), 2)
+        self.assertNotIn("admin_invite_code", ulist)
         rahul_row = next(u for u in ulist["users"] if u["username"] == "rahul_k")
-        st_lock, _ = self._post(
-            "/api/admin/users/role", {"user_id": super_row["id"], "role": "USER"}, admin_csrf
-        )
-        self.assertEqual(st_lock, 403)
+        super_row = next(u for u in ulist["users"] if u["username"] == "super_owner")
 
-        # An ADMIN cannot change roles at all (SuperAdmin only), but can delete ordinary accounts
-        st_role, _ = self._post(
-            "/api/admin/users/role", {"user_id": rahul_row["id"], "role": "ADMIN"}, admin_csrf
-        )
-        self.assertEqual(st_role, 403)
-
-        st_del, del_body = self._post(
-            "/api/admin/users/delete", {"user_id": rahul_row["id"]}, admin_csrf
-        )
+        # The SuperAdmin cannot delete their own account from the admin table, but can delete a member
+        self.assertEqual(self._post("/api/admin/users/delete", {"user_id": super_row["id"]}, super_csrf)[0], 422)
+        st_del, del_body = self._post("/api/admin/users/delete", {"user_id": rahul_row["id"]}, super_csrf)
         self.assertEqual(st_del, 200)
-        self.assertEqual(len(del_body["summary"]["users"]), 2)
+        self.assertEqual(len(del_body["summary"]["users"]), 1)
 
         # Purge dormant guest sessions
-        st_purge, _ = self._post("/api/admin/users/purge-dormant", {}, admin_csrf)
-        self.assertEqual(st_purge, 200)
+        self.assertEqual(self._post("/api/admin/users/purge-dormant", {}, super_csrf)[0], 200)
 
     def test_logged_in_user_planner_persistence_and_superadmin_dashboard(self) -> None:
         _, sess0 = self._get("/api/session")
         csrf0 = sess0["csrf_token"]
 
-        # Register USER, create a plan, rate alert & feedback preference
-        st_reg, reg_body = self._post(
-            "/api/auth/register",
-            {"username": "alice_saver", "display_name": "Alice Saver", "role": "USER", "password": "Alice1234"},
-            csrf0,
-        )
-        self.assertEqual(st_reg, 201)
-        user_csrf = reg_body["csrf_token"]
+        # Sign in as a USER, create a plan, rate alert & feedback preference
+        user_csrf = self.login_as("alice_saver", display_name="Alice Saver")
 
         st_plan, plan_body = self._post(
             "/api/plan/natural",
@@ -267,13 +199,7 @@ class TestPortfolioAndRoles(unittest.TestCase):
 
         # Simulate completely brand-new browser session & login again -> data must restore
         self.cookies.clear()
-        _, fresh_sess = self._get("/api/session")
-        st_in, in_body = self._post(
-            "/api/auth/login",
-            {"username": "alice_saver", "password": "Alice1234"},
-            fresh_sess["csrf_token"],
-        )
-        self.assertEqual(st_in, 200)
+        in_csrf = self.login_as("alice_saver")
         _, restored = self._get("/api/session")
         self.assertEqual(restored["current_user"]["username"], "alice_saver")
         self.assertEqual(len(restored["history"]), 1)
@@ -281,15 +207,10 @@ class TestPortfolioAndRoles(unittest.TestCase):
         self.assertEqual(restored["preferences"]["preferred_bank_tiers"], ["PSU", "PRIVATE"])
         self.assertEqual(len(restored["feedback_history"]), 1)
 
-        # Logout alice, bootstrap SUPERADMIN, verify SUPERADMIN dashboard vs ADMIN 403
-        self._post("/api/auth/logout", {}, in_body["csrf_token"])
+        # Logout alice, sign in the SUPERADMIN and read the dashboard
+        self._post("/api/auth/logout", {}, in_csrf)
         self.cookies.clear()
-        _, s_fresh = self._get("/api/session")
-        seed_superadmin(self.db_path, "super_boss", "Super1234")
-        st_sup, sup_body = self._post(
-            "/api/auth/login", {"username": "super_boss", "password": "Super1234"}, s_fresh["csrf_token"]
-        )
-        self.assertEqual(st_sup, 200)
+        self.login_as("super_boss", "SUPERADMIN")
 
         st_dash, dash = self._get("/api/superadmin/dashboard")
         self.assertEqual(st_dash, 200)
@@ -300,54 +221,37 @@ class TestPortfolioAndRoles(unittest.TestCase):
         self.assertEqual(alice_stats["feedback_count"], 1)
         self.assertGreater(len(dash["recent_activities"]), 0)
 
-        # Logout super_boss and verify regular ADMIN gets 403 on superadmin dashboard
-        self._post("/api/auth/logout", {}, sup_body["csrf_token"])
+        # A regular signed-in user gets 403 on the SuperAdmin dashboard
         self.cookies.clear()
-        _, s_adm = self._get("/api/session")
-        seed_admin(self.db_path, "regular_admin", "Admin1234")
-        st_reg_adm, _ = self._post(
-            "/api/auth/login", {"username": "regular_admin", "password": "Admin1234"}, s_adm["csrf_token"]
-        )
-        self.assertEqual(st_reg_adm, 200)
-        st_adm_dash, _ = self._get("/api/superadmin/dashboard")
-        self.assertEqual(st_adm_dash, 403)
+        self.login_as("regular_user")
+        self.assertEqual(self._get("/api/superadmin/dashboard")[0], 403)
 
     def test_multichannel_notifications_email_whatsapp_sms_on_maturity_and_rate_alerts(self) -> None:
         _, sess = self._get("/api/session")
         csrf = sess["csrf_token"]
 
-        # Reject invalid phone format & missing contact when channel selected
+        ucSRF = self.login_as("notify_user", display_name="Notify User", email="notify@example.com")
+
+        # Alerts can only go to the Google account email, never to a third party
+        st_other, _ = self._post("/api/account/notifications", {"email": "victim@example.org", "phone": "", "notify_channel": "EMAIL"}, ucSRF)
+        self.assertEqual(st_other, 422)
+
+        # Reject an invalid phone number
         st_bad_phone, _ = self._post(
-            "/api/auth/register",
-            {
-                "username": "bad_phone_usr",
-                "role": "USER",
-                "phone": "123",
-                "notify_channel": "WHATSAPP",
-                "password": "User1234",
-            },
-            csrf,
+            "/api/account/notifications", {"email": "", "phone": "123", "notify_channel": "WHATSAPP"}, ucSRF
         )
         self.assertEqual(st_bad_phone, 422)
 
-        # Register user with email + 10-digit Indian mobile -> auto-normalizes phone to +91 & channel ALL
+        # Email + 10-digit Indian mobile -> phone normalised to +91, channel ALL
         st_reg, reg_body = self._post(
-            "/api/auth/register",
-            {
-                "username": "notify_user",
-                "display_name": "Notify User",
-                "role": "USER",
-                "email": "Notify@Example.COM",
-                "phone": "9876543210",
-                "password": "User1234",
-            },
-            csrf,
+            "/api/account/notifications",
+            {"email": "Notify@Example.COM", "phone": "9876543210", "notify_channel": "ALL"},
+            ucSRF,
         )
-        self.assertEqual(st_reg, 201)
+        self.assertEqual(st_reg, 200)
         self.assertEqual(reg_body["user"]["email"], "notify@example.com")
         self.assertEqual(reg_body["user"]["phone"], "+919876543210")
         self.assertEqual(reg_body["user"]["notify_channel"], "ALL")
-        ucSRF = reg_body["csrf_token"]
 
         # Add an FD maturing in 3 days (URGENT_5_DAY) -> triggers EMAIL, WHATSAPP, SMS notifications cleanly
         today = date.today()
@@ -414,38 +318,13 @@ class TestPortfolioAndRoles(unittest.TestCase):
         self.assertEqual(len(test_body["sent"]), 1)
         self.assertEqual(test_body["sent"][0]["channel"], "WHATSAPP")
 
-    def test_auth_bruteforce_rate_limit_and_sql_injection_safety(self) -> None:
+    def test_sql_injection_safety(self) -> None:
         _, sess = self._get("/api/session")
         csrf = sess["csrf_token"]
-
-        # Weak password rejected
-        st_weak, _ = self._post(
-            "/api/auth/register",
-            {"username": "weak_user", "role": "USER", "password": "onlyletters"},
-            csrf,
-        )
-        self.assertEqual(st_weak, 422)
-
-        # SQL injection string in NL prompt & deposit holder name handled safely
-        st_sqli, _ = self._post(
-            "/api/plan/natural",
-            {"prompt": "I have 10 lakh'; DROP TABLE users; --"},
-            csrf,
-        )
-        # The planner now refuses prompts that look like an attack (422); nothing is executed either way.
+        # SQL injection string in NL prompt is refused by the planner guard; nothing is executed either way.
+        st_sqli, _ = self._post("/api/plan/natural", {"prompt": "I have 10 lakh'; DROP TABLE users; --"}, csrf)
         self.assertEqual(st_sqli, 422)
-
-        # Brute-force login rate limit triggers HTTP 429 after 8 attempts
-        statuses = []
-        for _ in range(10):
-            st, _ = self._post(
-                "/api/auth/login",
-                {"username": "nobody_user", "password": "wrongpass1"},
-                csrf,
-            )
-            statuses.append(st)
-        self.assertIn(401, statuses)
-        self.assertIn(429, statuses)
+        self.assertEqual(self._get("/api/session")[0], 200)
 
 
 if __name__ == "__main__":

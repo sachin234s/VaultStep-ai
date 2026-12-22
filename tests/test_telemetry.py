@@ -175,39 +175,36 @@ class TelemetryTestSuite(unittest.TestCase):
         self.assertTrue(any("Rate limit exceeded" in line for line in cm2.output))
 
     def test_auth_logs_never_leak_secrets_or_pii(self) -> None:
-        configure_logging(level="INFO", fmt="text")
-        # Acquire session + CSRF
-        ses_handler = _TelemetryHandler(b"GET /api/session HTTP/1.1\r\nHost: localhost\r\n\r\n", self.server)
-        _, ses_headers, ses_body = _parse_resp(ses_handler.wfile.getvalue())
-        csrf = json.loads(ses_body.decode("utf-8"))["csrf_token"]
-        cookie_kv = (ses_headers.get("set-cookie") or "").split(";", 1)[0]
+        import base64
+        import time
+        from urllib.parse import parse_qs, urlparse
 
-        reg_payload = json.dumps({
-            "username": "secretuser99",
-            "display_name": "Secret Tester",
-            "password": "SuperSecretPassword!99",
-            "email": "private-pii@example.com",
-            "phone": "+919876543210",
-            "role": "USER",
-        }).encode("utf-8")
-        reg_req = (
-            b"POST /api/auth/register HTTP/1.1\r\n"
-            b"Host: localhost\r\n"
-            b"Content-Type: application/json\r\n"
-            + f"Cookie: {cookie_kv}\r\n".encode("ascii")
-            + f"X-CSRF-Token: {csrf}\r\n".encode("ascii")
-            + f"Content-Length: {len(reg_payload)}\r\n\r\n".encode("ascii")
-            + reg_payload
-        )
-        with self.assertLogs("vaultstep", level="INFO") as cm:
-            reg_h = _TelemetryHandler(reg_req, self.server)
-        self.assertEqual(_parse_resp(reg_h.wfile.getvalue())[0], 201)
+        configure_logging(level="INFO", fmt="text")
+        env = {"VAULTSTEP_GOOGLE_CLIENT_ID": "cid", "VAULTSTEP_GOOGLE_CLIENT_SECRET": "shh-secret-value", "VAULTSTEP_PUBLIC_URL": "https://x.example.com"}
+        ses_handler = _TelemetryHandler(b"GET /api/session HTTP/1.1\r\nHost: localhost\r\n\r\n", self.server)
+        _, ses_headers, _ = _parse_resp(ses_handler.wfile.getvalue())
+        cookie_kv = (ses_headers.get("set-cookie") or "").split(";", 1)[0]
+        with patch.dict(os.environ, env):
+            start = _TelemetryHandler(f"GET /auth/google/start HTTP/1.1\r\nHost: localhost\r\nCookie: {cookie_kv}\r\n\r\n".encode("ascii"), self.server)
+            st, start_headers, _ = _parse_resp(start.wfile.getvalue())
+            self.assertEqual(st, 302)
+            q = parse_qs(urlparse(start_headers["location"]).query)
+            now = int(time.time())
+            enc = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=").decode()  # noqa: E731
+            token = f"{enc({'alg': 'RS256'})}." + enc({
+                "iss": "https://accounts.google.com", "aud": "cid", "sub": "google-sub-123456789", "email": "private-pii@example.com",
+                "email_verified": True, "name": "Secret Tester", "nonce": q["nonce"][0], "iat": now, "exp": now + 600,
+            }) + ".sig"
+            cb = (f"GET /auth/google/callback?code=authcode-abc123&state={q['state'][0]} HTTP/1.1\r\nHost: localhost\r\n"
+                  f"Cookie: {cookie_kv}\r\n\r\n").encode("ascii")
+            with patch("app.google_auth.exchange_code", lambda code, verifier, http_post=None: {"id_token": token}):
+                with self.assertLogs("vaultstep", level="INFO") as cm:
+                    cb_h = _TelemetryHandler(cb, self.server)
+        self.assertEqual(_parse_resp(cb_h.wfile.getvalue())[0], 302)
         joined = "\n".join(cm.output)
-        self.assertIn("User registered role=USER", joined)
-        self.assertNotIn("SuperSecretPassword!99", joined)
-        self.assertNotIn("private-pii@example.com", joined)
-        self.assertNotIn("secretuser99", joined)
-        self.assertNotIn("9876543210", joined)
+        self.assertIn("Google sign-in ok", joined)
+        for secret in ("private-pii@example.com", "Secret Tester", "google-sub-123456789", "authcode-abc123", "shh-secret-value", q["state"][0], q["nonce"][0]):
+            self.assertNotIn(secret, joined)
 
     def test_otel_status_reports_safely_with_env_override(self) -> None:
         with patch.dict(

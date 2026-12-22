@@ -29,3 +29,12 @@ Decisions (Dec 2026): replace sign-up/login with Google; sachin234s@gmail.com is
 ## Progress
 - Step 2 done: /auth/google/start + /callback, waiting identity (sessions.pending_user_id), POST /api/account/consent, SuperAdmin decision/suspend/approval-switch endpoints (audited, emails), password flows return 410 once Google is configured, Google accounts erase by typing their email. UI is step 3.
 - Step 3 done: Continue with Google button, consent/profile screen, waiting/declined/paused screens, SuperAdmin approvals queue + approval switch + suspend/reinstate, en/hi/kn (acc4_*). Assets css v34 / i18n v35 / app v56.
+
+## Step 4 (done): legacy auth removed
+- Removed password register/login, MFA (TOTP), passkeys, invites, email-code verification, ADMIN role and the shared admin code: routes, UI and tests. Retired routes return 404.
+- Roles are USER and SUPERADMIN only. Roles cannot be changed from the UI; the owner email regains SUPERADMIN on Google sign-in.
+- SuperAdmin user table now has Suspend/Reinstate and a two-step Delete.
+- Alerts email is locked to the Google account email; erasure is confirmed by typing the account email.
+- `scripts/manage_users.py` is the break-glass CLI: list, approve, reinstate, approval on|off, restore-owner EMAIL (shows target DB host, requires typing YES).
+- DB tables/functions for MFA, passkeys, invites and email verification are intentionally retained (unreachable); purge later as a deliberate migration.
+- Next (step 5): fresh Google re-login for rate publish, UBAC sweep, DPDP copy.

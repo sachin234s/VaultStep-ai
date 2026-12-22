@@ -13,7 +13,7 @@
   }
 
   function isAdminRole(role) {
-    return role === "ADMIN" || role === "SUPERADMIN";
+    return role === "SUPERADMIN";
   }
 
   function esc(val) {
@@ -1293,8 +1293,6 @@
   // ======================== ACCOUNT / ROLE PAGE LOGIC ========================
   const accountCard = document.getElementById("account-status-card");
   if (accountCard) {
-    const adminPanel = document.getElementById("admin-users-panel");
-    const adminTbody = document.querySelector("#admin-users-table tbody");
     const adminSummary = document.getElementById("admin-guest-summary");
     const adminInviteHint = document.getElementById("admin-invite-hint");
     const adminStatus = document.getElementById("admin-action-status");
@@ -1310,17 +1308,10 @@
     const notifyOutboxPager = document.getElementById("notify-outbox-pager");
     const superUsersPager = document.getElementById("superadmin-users-pager");
     const superRecentPager = document.getElementById("superadmin-recent-pager");
-    const adminUsersPager = document.getElementById("admin-users-pager");
-    const regRoleSel = document.getElementById("reg_role");
-    const adminCodeBox = document.getElementById("reg_admin_code_box");
-    const bootstrapHint = document.getElementById("reg_bootstrap_hint");
-    let hasAdmin = false;
-    let hasSuperAdmin = false;
     let activeActorRole = null;
     let currOutboxPage = 1;
     let currSuperUsersPage = 1;
     let currSuperRecentPage = 1;
-    let currAdminPage = 1;
 
     function renderNotificationOutbox(items, pagination) {
       if (!notifyOutboxTbody) return;
@@ -1366,7 +1357,7 @@
         const s = dash.summary;
         superPanel.classList.remove("hidden");
         if (superDashSub) {
-          superDashSub.textContent = `Roles: USER (${s.role_counts.USER || 0}) · ADMIN (${s.role_counts.ADMIN || 0}) · SUPERADMIN (${s.role_counts.SUPERADMIN || 0})`;
+          superDashSub.textContent = `Members: ${s.role_counts.USER || 0} · Owner: ${s.role_counts.SUPERADMIN || 0}`;
         }
         if (superKpiGrid) {
           superKpiGrid.innerHTML = `
@@ -1389,18 +1380,18 @@
                     <td>${u.alerts_count}</td>
                     <td>${u.feedback_count}</td>
                     <td>${esc(u.last_plan_at || u.last_seen_at || u.created_at || "-")}</td>
-                    <td>${u.role === "SUPERADMIN" ? "" : u.status === "SUSPENDED"
+                    <td>${u.role === "SUPERADMIN" ? "" : (u.status === "SUSPENDED"
                       ? `<button type="button" class="btn btn-secondary btn-sm" data-suspend="0" data-uid="${Number(u.id)}">${esc(t("acc4_ap_reinstate"))}</button>`
                       : u.status === "ACTIVE"
                         ? `<button type="button" class="btn btn-secondary btn-sm" data-suspend="1" data-uid="${Number(u.id)}">${esc(t("acc4_ap_suspend"))}</button>`
-                        : `<span class="muted">${esc(u.status || "")}</span>`}</td>
+                        : `<span class="muted">${esc(u.status || "")}</span>`)
+                      + ` <button type="button" class="btn btn-secondary btn-sm" data-delete="${Number(u.id)}">${esc(t("acc4_ap_delete"))}</button>`}</td>
                   </tr>`
                 )
                 .join("")
             : '<tr><td colspan="9" class="muted">No registered user activity yet.</td></tr>';
           renderPager(superUsersPager, dash.user_pagination, (p) => loadSuperAdminDashboard(p, currSuperRecentPage));
         }
-        renderPendingInvites(dash.pending_invites || []);
         renderPendingUsers(dash.pending_users || [], dash.approval_required);
         const auditBody = document.querySelector("#superadmin-audit-table tbody");
         if (auditBody) {
@@ -1438,277 +1429,6 @@
       btnRefreshSuper.addEventListener("click", () => loadSuperAdminDashboard(1, 1));
     }
 
-    // ---- Email verification + admin invites (account page) ----
-    let evUser = null;
-    function evMsg(id, key, vars) {
-      const el = document.getElementById(id);
-      if (el) el.textContent = key ? (vars ? tpl(key, vars) : t(key)) : "";
-    }
-    function syncEmailVerifyUI(u) {
-      evUser = u || null;
-      const box = document.getElementById("email-verify-box");
-      const inv = document.getElementById("invite-redeem-box");
-      if (!box || !inv) return;
-      if (!u) {
-        box.classList.add("hidden");
-        inv.classList.add("hidden");
-        return;
-      }
-      const verified = Boolean(u.email_verified);
-      const hasEmail = Boolean(u.email);
-      box.classList.remove("hidden");
-      const st = document.getElementById("ev-state");
-      st.textContent = t(verified ? "acc3_ev_yes" : "acc3_ev_no");
-      document.getElementById("ev-need").classList.toggle("hidden", hasEmail || verified);
-      document.getElementById("ev-controls").classList.toggle("hidden", verified);
-      inv.classList.toggle("hidden", u.role !== "USER");
-    }
-    function evErrorKey(err) {
-      const map = { invalid: "acc3_ev_invalid", expired: "acc3_ev_expired", locked: "acc3_ev_locked", email_unavailable: "acc3_ev_unavail" };
-      if (err && err.status === 429 && !err.code) return "acc3_ev_wait";
-      return map[err && err.code] || "acc3_ev_wait";
-    }
-    function bindEmailInvite() {
-      const send = document.getElementById("ev-send");
-      const check = document.getElementById("ev-check");
-      const redeem = document.getElementById("inv-redeem");
-      const siSend = document.getElementById("si-send");
-      const siTbody = document.querySelector("#si-pending-table tbody");
-      if (send) {
-        send.addEventListener("click", async () => {
-          evMsg("ev-msg", "");
-          await withButtonBusy(send, t("busy_saving"), async () => {
-            try {
-              const typed = ((document.getElementById("prof_email") || {}).value || "").trim();
-              const saved = String((evUser && evUser.email) || "").trim();
-              if (!typed && !saved) {
-                evMsg("ev-msg", "acc3_ev_need");
-                return;
-              }
-              if (typed && typed.toLowerCase() !== saved.toLowerCase()) {
-                // save the typed address first so the code goes to what the user sees
-                try {
-                  const r = await apiFetch("/api/account/notifications", {
-                    method: "POST",
-                    body: JSON.stringify({
-                      email: typed,
-                      phone: (document.getElementById("prof_phone") || {}).value || "",
-                      notify_channel: (document.getElementById("prof_notify_channel") || {}).value || "IN_APP",
-                    }),
-                  });
-                  evUser = r.user || evUser;
-                } catch (saveErr) {
-                  evMsg("ev-msg", saveErr && saveErr.status === 401 ? "acc3_ev_signin" : "acc3_si_bad_email");
-                  return;
-                }
-              }
-              await apiFetch("/api/account/email/send-code", { method: "POST", body: "{}" });
-              evMsg("ev-msg", "acc3_ev_sent");
-            } catch (err) {
-              evMsg("ev-msg", err && err.status === 401 ? "acc3_ev_signin" : evErrorKey(err));
-            }
-          });
-        });
-      }
-      if (check) {
-        check.addEventListener("click", async () => {
-          const code = (document.getElementById("ev-code").value || "").trim();
-          await withButtonBusy(check, t("busy_saving"), async () => {
-            try {
-              await apiFetch("/api/account/email/verify", { method: "POST", body: JSON.stringify({ code }) });
-              evMsg("ev-msg", "acc3_ev_done");
-              document.getElementById("ev-code").value = "";
-              await refreshAccountStatus(true);
-            } catch (err) {
-              evMsg("ev-msg", err && err.code ? evErrorKey(err) : "acc3_ev_invalid");
-            }
-          });
-        });
-      }
-      if (redeem) {
-        redeem.addEventListener("click", async () => {
-          const token = (document.getElementById("inv-token").value || "").trim();
-          await withButtonBusy(redeem, t("busy_saving"), async () => {
-            try {
-              await apiFetch("/api/account/redeem-invite", { method: "POST", body: JSON.stringify({ token }) });
-              document.getElementById("inv-token").value = "";
-              evMsg("inv-msg", "acc3_inv_ok");
-              await refreshAccountStatus(true);
-            } catch (err) {
-              evMsg("inv-msg", err && err.code === "unverified" ? "acc3_inv_unver" : "acc3_inv_bad");
-            }
-          });
-        });
-      }
-      if (siSend) {
-        siSend.addEventListener("click", async () => {
-          const email = (document.getElementById("si-email").value || "").trim();
-          await withButtonBusy(siSend, t("busy_saving"), async () => {
-            try {
-              await apiFetch("/api/superadmin/invites", { method: "POST", body: JSON.stringify({ email }) });
-              evMsg("si-msg", "acc3_si_sent", { email });
-              document.getElementById("si-email").value = "";
-              await loadSuperAdminDashboard();
-            } catch (err) {
-              evMsg("si-msg", err && err.code === "email_unavailable" ? "acc3_ev_unavail" : "acc3_si_bad_email");
-            }
-          });
-        });
-      }
-      if (siTbody) {
-        siTbody.addEventListener("click", async (ev) => {
-          const btn = ev.target.closest("button[data-revoke]");
-          if (!btn) return;
-          try {
-            await apiFetch("/api/superadmin/invites/revoke", { method: "POST", body: JSON.stringify({ id: Number(btn.dataset.revoke) }) });
-            await loadSuperAdminDashboard();
-          } catch (err) {
-            /* already used or revoked: the refresh below shows the real state */
-            await loadSuperAdminDashboard();
-          }
-        });
-      }
-    }
-    function renderPendingInvites(list) {
-      const tb = document.querySelector("#si-pending-table tbody");
-      if (!tb) return;
-      tb.innerHTML = list && list.length
-        ? list
-            .map(
-              (i) => `<tr><td>${esc(i.email)}</td><td>${esc(i.expires_at)}</td><td><button type="button" class="btn btn-secondary btn-sm" data-revoke="${Number(i.id)}">${esc(t("acc3_si_revoke"))}</button></td></tr>`
-            )
-            .join("")
-        : `<tr><td colspan="3" class="muted">${esc(t("acc3_si_none"))}</td></tr>`;
-    }
-    bindEmailInvite();
-
-    function syncAdminRegistrationUI() {
-      if (!regRoleSel) return;
-      const superOpt = regRoleSel.querySelector('option[value="SUPERADMIN"]');
-      if (superOpt) {
-        superOpt.disabled = hasSuperAdmin;
-        superOpt.textContent = hasSuperAdmin
-          ? "Super Admin (SUPERADMIN — Already Active; Sign In Left)"
-          : "Super Admin (SUPERADMIN — First-User Owner Setup)";
-        if (hasSuperAdmin && regRoleSel.value === "SUPERADMIN") {
-          regRoleSel.value = "USER";
-        }
-      }
-      const roleVal = regRoleSel.value;
-      const needInvite = (roleVal === "ADMIN" || (roleVal === "SUPERADMIN" && !hasSuperAdmin)) && hasAdmin;
-      if (adminCodeBox) {
-        adminCodeBox.classList.toggle("hidden", !needInvite);
-      }
-      if (bootstrapHint) {
-        if (!hasAdmin && isAdminRole(roleVal)) {
-          bootstrapHint.textContent =
-            "First-User Bootstrap Active: No invite code required because no Admin/SuperAdmin exists yet.";
-          bootstrapHint.classList.remove("hidden");
-        } else if (needInvite) {
-          bootstrapHint.textContent =
-            "An Admin already exists. Enter the Admin Invite Code or ask an existing Admin/SuperAdmin to promote your account.";
-          bootstrapHint.classList.remove("hidden");
-        } else {
-          bootstrapHint.classList.add("hidden");
-        }
-      }
-    }
-
-    function renderAdminUsers(data, currentUserId) {
-      if (!adminPanel || !adminTbody) return;
-      if (adminSummary) {
-        adminSummary.textContent = `Registered users: ${data.total_users != null ? data.total_users : data.users.length} • Guest sessions: ${data.guest_sessions_total} (${data.dormant_guest_sessions} dormant)`;
-      }
-      if (adminInviteHint) {
-        if (data.admin_invite_code) {
-          adminInviteHint.innerHTML = `Secondary Admin Invite Code: <code>${esc(data.admin_invite_code)}</code> (share with co-admins or promote any user below).`;
-          adminInviteHint.classList.remove("hidden");
-        } else {
-          adminInviteHint.classList.add("hidden");
-        }
-      }
-      adminTbody.innerHTML = data.users
-        .map((u) => {
-          const isSelf = Number(u.id) === Number(currentUserId);
-          const isSuperActor = activeActorRole === "SUPERADMIN";
-          const lockedSuper = u.role === "SUPERADMIN" && !isSuperActor;
-          const adminCannotDelete = !isSuperActor && !["USER", "SENIOR"].includes(u.role); // ADMIN manages ordinary accounts only
-          const disableActions = isSelf || lockedSuper;
-          const disableRole = disableActions || !isSuperActor; // only a SuperAdmin changes roles
-          const disableDelete = disableActions || adminCannotDelete;
-          const canAssignSuper = activeActorRole === "SUPERADMIN" || u.role === "SUPERADMIN";
-          return `<tr>
-            <td><strong>@${esc(u.username)}</strong>${isSelf ? ' <span class="pill">You</span>' : ""}</td>
-            <td>${esc(u.display_name)}</td>
-            <td>
-              <select class="admin-role-select" data-uid="${u.id}" aria-label="${esc(t("acc2_th_role"))}" ${disableRole ? "disabled" : ""}>
-                <option value="USER" ${u.role === "USER" ? "selected" : ""}>USER</option>
-                <option value="ADMIN" ${u.role === "ADMIN" ? "selected" : ""}>ADMIN</option>
-                ${canAssignSuper ? `<option value="SUPERADMIN" ${u.role === "SUPERADMIN" ? "selected" : ""}>SUPERADMIN</option>` : ""}
-              </select>
-            </td>
-            <td>${u.deposit_count}</td>
-            <td><span class="${u.is_dormant ? "badge-notice" : "badge-active"}">${u.is_dormant ? "Dormant" : "Active"}</span></td>
-            <td>
-              <button type="button" class="btn btn-secondary btn-sm admin-del-btn" data-uid="${u.id}" ${disableDelete ? "disabled" : ""}>${esc(t("acc2_delete"))}</button>
-            </td>
-          </tr>`;
-        })
-        .join("");
-
-      adminTbody.querySelectorAll(".admin-role-select").forEach((sel) => {
-        sel.addEventListener("change", async () => {
-          adminStatus.classList.add("hidden");
-          try {
-            const res = await apiFetch("/api/admin/users/role", {
-              method: "POST",
-              body: JSON.stringify({ user_id: Number(sel.dataset.uid), role: sel.value }),
-            });
-            adminStatus.textContent = "Updated user role.";
-            adminStatus.classList.remove("hidden");
-            renderAdminUsers(res.summary, currentUserId);
-            if (activeActorRole === "SUPERADMIN") loadSuperAdminDashboard().catch(() => {});
-          } catch (err) {
-            adminStatus.textContent = err.message;
-            adminStatus.classList.remove("hidden");
-          }
-        });
-      });
-
-      adminTbody.querySelectorAll(".admin-del-btn").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          adminStatus.classList.add("hidden");
-          try {
-            const res = await apiFetch("/api/admin/users/delete", {
-              method: "POST",
-              body: JSON.stringify({ user_id: Number(btn.dataset.uid) }),
-            });
-            adminStatus.textContent = "Deleted user account and associated data.";
-            adminStatus.classList.remove("hidden");
-            renderAdminUsers(res.summary, currentUserId);
-            if (activeActorRole === "SUPERADMIN") loadSuperAdminDashboard().catch(() => {});
-          } catch (err) {
-            adminStatus.textContent = err.message;
-            adminStatus.classList.remove("hidden");
-            if (/session has ended/i.test(err.message)) refreshAccountStatus(true).catch(() => {});
-          }
-        });
-      });
-      renderPager(adminUsersPager, data.pagination, (p) => loadAdminUsers(currentUserId, p));
-    }
-
-    async function loadAdminUsers(currentUserId, page = currAdminPage) {
-      if (!adminPanel) return;
-      currAdminPage = page;
-      try {
-        const data = await apiFetch(`/api/admin/users?page=${page}&page_size=10`, { method: "GET" });
-        adminPanel.classList.remove("hidden");
-        renderAdminUsers(data, currentUserId);
-      } catch (_) {
-        adminPanel.classList.add("hidden");
-      }
-    }
-
     const btnPurge = document.getElementById("btn-purge-dormant");
     if (btnPurge) {
       btnPurge.addEventListener("click", async () => {
@@ -1718,21 +1438,14 @@
             adminStatus.textContent = `Purged ${res.purged.purged_guest_sessions} dormant guest session(s).`;
             adminStatus.classList.remove("hidden");
           }
-          const sess = lastSessionSnapshot || await getSessionSnapshot();
-          if (sess && sess.current_user) {
-            renderAdminUsers(res.summary, sess.current_user.id);
-            if (sess.current_user.role === "SUPERADMIN") loadSuperAdminDashboard().catch(() => {});
-          }
+          loadSuperAdminDashboard().catch(() => {});
         });
       });
     }
 
     async function refreshAccountStatus(forceRefresh = false) {
       const sess = await getSessionSnapshot(forceRefresh);
-      hasAdmin = Boolean(sess.has_admin);
-      hasSuperAdmin = Boolean(sess.has_superadmin);
       activeActorRole = sess.current_user ? sess.current_user.role : null;
-      syncAdminRegistrationUI();
       if (sess.current_user) {
         const u = sess.current_user;
         accountCard.innerHTML = `
@@ -1749,7 +1462,7 @@
           const lo = await apiFetch("/api/auth/logout", { method: "POST", body: "{}" });
           updateCsrfToken(lo.csrf_token);
           sessionStorage.removeItem("vs_byok_gemini_key");
-          ["byok-gemini-key", "login_username", "login_password", "login_totp_code", "mfa-verify-code", "mfa-disable-code"].forEach((id) => {
+          ["byok-gemini-key"].forEach((id) => {
             const el = document.getElementById(id);
             if (el) el.value = "";
           });
@@ -1765,25 +1478,17 @@
           if (pChan) pChan.value = u.notify_channel || "IN_APP";
           renderNotificationOutbox(sess.notifications || [], sess.notifications_pagination);
         }
-        syncEmailVerifyUI(u);
         const parallelLoads = [];
         if (u.role === "SUPERADMIN") {
           parallelLoads.push(loadSuperAdminDashboard());
         } else if (superPanel) {
           superPanel.classList.add("hidden");
         }
-        if (isAdminRole(u.role)) {
-          parallelLoads.push(loadAdminUsers(u.id));
-        } else if (adminPanel) {
-          adminPanel.classList.add("hidden");
-        }
         if (parallelLoads.length) await Promise.all(parallelLoads);
       } else {
         if (notifyPanel) notifyPanel.classList.add("hidden");
-        syncEmailVerifyUI(null);
         if (superPanel) superPanel.classList.add("hidden");
         accountCard.innerHTML = `<strong>${esc(t("acc2_guest_h"))}</strong><div class="muted">${esc(t("acc2_guest_sub"))}</div>`;
-        if (adminPanel) adminPanel.classList.add("hidden");
       }
       syncGoogleAuthUI(sess);
       syncEraseForm(sess);
@@ -1947,13 +1652,28 @@
       const b = e.target.closest("button[data-suspend]");
       if (b) superAction("/api/superadmin/users/suspend", { user_id: Number(b.dataset.uid), suspended: b.dataset.suspend === "1" });
     });
+    // Deleting is permanent: the first click arms the button, a second click within 6 seconds confirms.
+    document.getElementById("superadmin-activity-table")?.addEventListener("click", async (e) => {
+      const b = e.target.closest("button[data-delete]");
+      if (!b) return;
+      if (!b.dataset.armed) {
+        b.dataset.armed = "1";
+        b.textContent = t("acc4_ap_delete_confirm");
+        setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = t("acc4_ap_delete"); } }, 6000);
+        return;
+      }
+      const note = document.getElementById("approval-msg");
+      try {
+        await apiFetch("/api/admin/users/delete", { method: "POST", body: JSON.stringify({ user_id: Number(b.dataset.delete) }) });
+        if (note) note.textContent = t("acc4_ap_done");
+      } catch (_) {
+        if (note) note.textContent = t("acc4_ap_fail");
+      }
+      await loadSuperAdminDashboard();
+    });
     document.getElementById("approval-switch")?.addEventListener("change", (e) => {
       superAction("/api/superadmin/settings/approval", { required: e.target.checked });
     });
-
-    if (regRoleSel) {
-      regRoleSel.addEventListener("change", syncAdminRegistrationUI);
-    }
 
     // ---- Tabs and sign-in / create-account switch (layout only; panels keep their own logic) ----
     const accTabs = document.getElementById("acc-tabs");
@@ -1989,19 +1709,11 @@
       TAB_ORDER.forEach((tab) => panelsFor(tab).forEach((el) => el.classList.toggle("acc-off", !signedIn || tab !== activeTab)));
     }
     const accObserver = new MutationObserver(() => syncAccTabs());
-    ["notify-settings-panel", "mfa-settings-panel", "superadmin-dashboard-panel", "admin-users-panel"].forEach((id) => {
+    ["notify-settings-panel", "superadmin-dashboard-panel"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) accObserver.observe(el, { attributes: true, attributeFilter: ["class"] });
     });
     window.addEventListener("vs:lang-changed", () => { syncAccTabs(); refreshAccountStatus().catch(() => {}); });
-    document.querySelectorAll("[data-acc-switch]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const toRegister = b.dataset.accSwitch === "register";
-        document.getElementById("acc-card-login")?.classList.toggle("acc-off", toRegister);
-        document.getElementById("acc-card-register")?.classList.toggle("acc-off", !toRegister);
-        document.getElementById(toRegister ? "reg_username" : "login_username")?.focus();
-      });
-    });
     syncAccTabs();
     // Keep the owner's approval queue current without a page refresh.
     const refreshQueue = () => { if (activeActorRole === "SUPERADMIN" && !document.hidden) loadSuperAdminDashboard().catch(() => {}); };
@@ -2023,291 +1735,6 @@
         errBox.classList.remove("hidden");
       }
     }
-
-    const loginFormEl = document.getElementById("login-form");
-    const loginTotpRow = document.getElementById("login-totp-row");
-    const loginTotpInput = document.getElementById("login_totp_code");
-    loginFormEl.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const errBox = document.getElementById("login-form-error");
-      const submitBtn = loginFormEl.querySelector('button[type="submit"]');
-      errBox.classList.add("hidden");
-      loginFormEl.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
-      await withButtonBusy(submitBtn, t("busy_signing_in"), async () => {
-        try {
-          const res = await apiFetch("/api/auth/login", {
-            method: "POST",
-            body: JSON.stringify({
-              username: document.getElementById("login_username").value,
-              password: document.getElementById("login_password").value,
-              totp_code: loginTotpInput ? loginTotpInput.value.trim() : "",
-            }),
-          });
-          if (res.mfa_required) {
-            if (loginTotpRow) loginTotpRow.classList.remove("hidden");
-            if (loginTotpInput) loginTotpInput.focus();
-            showToast("Enter your 6-digit authenticator code");
-            return;
-          }
-          if (loginTotpRow) loginTotpRow.classList.add("hidden");
-          if (loginTotpInput) loginTotpInput.value = "";
-          updateCsrfToken(res.csrf_token);
-          await refreshAccountStatus(true);
-        } catch (err) {
-          renderAuthValidationErrors(loginFormEl, errBox, err, "Sign in failed.");
-        }
-      });
-    });
-
-    const btnMfaSetup = document.getElementById("btn-mfa-setup");
-    const btnMfaDisable = document.getElementById("btn-mfa-disable");
-    const btnMfaVerify = document.getElementById("btn-mfa-verify");
-    const btnMfaCopy = document.getElementById("btn-mfa-copy");
-    const mfaSetupBox = document.getElementById("mfa-setup-box");
-    const mfaSecretCode = document.getElementById("mfa-secret-code");
-    const mfaVerifyInput = document.getElementById("mfa-verify-code");
-    const mfaSetupErr = document.getElementById("mfa-setup-error");
-    const mfaDisableBox = document.getElementById("mfa-disable-box");
-    const mfaDisableInput = document.getElementById("mfa-disable-code");
-    const btnMfaDisableConfirm = document.getElementById("btn-mfa-disable-confirm");
-    const mfaDisableErr = document.getElementById("mfa-disable-error");
-    if (btnMfaCopy && mfaSecretCode) {
-      btnMfaCopy.addEventListener("click", async () => {
-        const key = (mfaSecretCode.textContent || "").trim();
-        if (!key) return;
-        try {
-          await navigator.clipboard.writeText(key);
-          showToast("Authenticator key copied");
-        } catch {
-          showToast("Copy failed — please select and copy the key manually.");
-        }
-      });
-    }
-    if (btnMfaSetup) {
-      btnMfaSetup.addEventListener("click", async () => {
-        try {
-          const res = await apiFetch("/api/auth/mfa/setup", { method: "POST", body: JSON.stringify({}) });
-          if (mfaSecretCode) mfaSecretCode.textContent = res.secret || "";
-          if (mfaSetupBox) mfaSetupBox.classList.remove("hidden");
-          if (mfaVerifyInput) mfaVerifyInput.focus();
-        } catch (err) {
-          showToast(err.message || "Unable to start MFA setup.");
-        }
-      });
-    }
-    if (btnMfaVerify) {
-      btnMfaVerify.addEventListener("click", async () => {
-        if (mfaSetupErr) mfaSetupErr.textContent = "";
-        try {
-          await apiFetch("/api/auth/mfa/verify-setup", {
-            method: "POST",
-            body: JSON.stringify({ totp_code: mfaVerifyInput ? mfaVerifyInput.value.trim() : "" }),
-          });
-          if (mfaSetupBox) mfaSetupBox.classList.add("hidden");
-          if (mfaVerifyInput) mfaVerifyInput.value = "";
-          showToast("Authenticator MFA enabled");
-          await refreshAccountStatus(true);
-        } catch (err) {
-          if (mfaSetupErr) mfaSetupErr.textContent = err.message || "Invalid code.";
-        }
-      });
-    }
-    if (btnMfaDisable) {
-      btnMfaDisable.addEventListener("click", () => {
-        if (mfaDisableErr) mfaDisableErr.textContent = "";
-        if (mfaDisableBox) mfaDisableBox.classList.toggle("hidden");
-        if (mfaDisableBox && !mfaDisableBox.classList.contains("hidden") && mfaDisableInput) {
-          mfaDisableInput.focus();
-        }
-      });
-    }
-    if (btnMfaDisableConfirm) {
-      btnMfaDisableConfirm.addEventListener("click", async () => {
-        if (mfaDisableErr) mfaDisableErr.textContent = "";
-        try {
-          await apiFetch("/api/auth/mfa/disable", {
-            method: "POST",
-            body: JSON.stringify({ totp_code: mfaDisableInput ? mfaDisableInput.value.trim() : "" }),
-          });
-          if (mfaDisableBox) mfaDisableBox.classList.add("hidden");
-          if (mfaDisableInput) mfaDisableInput.value = "";
-          showToast("Authenticator MFA disabled");
-          await refreshAccountStatus(true);
-        } catch (err) {
-          if (mfaDisableErr) mfaDisableErr.textContent = err.message || "Unable to disable MFA.";
-        }
-      });
-    }
-
-    function b64urlToBuf(b64url) {
-      const pad = "=".repeat((4 - (b64url.length % 4)) % 4);
-      const bin = atob(b64url.replace(/-/g, "+").replace(/_/g, "/") + pad);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      return bytes.buffer;
-    }
-
-    function bufToB64url(buf) {
-      const bytes = new Uint8Array(buf);
-      let bin = "";
-      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-      return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    }
-
-    async function refreshPasskeyList() {
-      const listEl = document.getElementById("passkey-list");
-      if (!listEl) return;
-      try {
-        const res = await apiFetch("/api/auth/passkey/list", { method: "POST", body: JSON.stringify({}) });
-        const keys = res.passkeys || [];
-        if (!keys.length) {
-          listEl.textContent = "No passkeys registered yet.";
-          return;
-        }
-        listEl.innerHTML = keys
-          .map(
-            (k) =>
-              `<div class="input-row"><span>${esc(k.label)} (${esc(String(k.created_at || "").slice(0, 10))})</span><button type="button" class="btn btn-secondary btn-sm btn-passkey-del" data-id="${k.id}">Remove</button></div>`
-          )
-          .join("");
-        listEl.querySelectorAll(".btn-passkey-del").forEach((btn) => {
-          btn.addEventListener("click", async () => {
-            await apiFetch("/api/auth/passkey/delete", {
-              method: "POST",
-              body: JSON.stringify({ id: Number(btn.getAttribute("data-id")) }),
-            });
-            showToast("Passkey removed");
-            await refreshPasskeyList();
-          });
-        });
-      } catch {
-        listEl.textContent = "";
-      }
-    }
-
-    const btnPasskeyRegister = document.getElementById("btn-passkey-register");
-    if (btnPasskeyRegister) {
-      btnPasskeyRegister.addEventListener("click", async () => {
-        if (!window.PublicKeyCredential) {
-          showToast("Passkeys / WebAuthn are not supported in this browser.");
-          return;
-        }
-        try {
-          const optRes = await apiFetch("/api/auth/passkey/register-options", { method: "POST", body: JSON.stringify({}) });
-          const pub = optRes.options;
-          pub.challenge = b64urlToBuf(pub.challenge);
-          pub.user.id = b64urlToBuf(pub.user.id);
-          if (Array.isArray(pub.excludeCredentials)) {
-            pub.excludeCredentials = pub.excludeCredentials.map((c) => ({ ...c, id: b64urlToBuf(c.id) }));
-          }
-          const cred = await navigator.credentials.create({ publicKey: pub });
-          const payload = {
-            label: navigator.platform || "Device Passkey",
-            credential: {
-              id: cred.id,
-              rawId: bufToB64url(cred.rawId),
-              type: cred.type,
-              response: {
-                attestationObject: bufToB64url(cred.response.attestationObject),
-                clientDataJSON: bufToB64url(cred.response.clientDataJSON),
-              },
-            },
-          };
-          await apiFetch("/api/auth/passkey/register-verify", { method: "POST", body: JSON.stringify(payload) });
-          showToast("Passkey / Fingerprint registered");
-          await refreshPasskeyList();
-        } catch (err) {
-          showToast(err.message || "Passkey registration cancelled or failed.");
-        }
-      });
-    }
-
-    const btnPasskeyLogin = document.getElementById("btn-passkey-login");
-    if (btnPasskeyLogin) {
-      btnPasskeyLogin.addEventListener("click", async () => {
-        if (!window.PublicKeyCredential) {
-          showToast("Passkeys / WebAuthn are not supported in this browser.");
-          return;
-        }
-        try {
-          const optRes = await apiFetch("/api/auth/passkey/login-options", { method: "POST", body: JSON.stringify({}) });
-          const pub = optRes.options;
-          pub.challenge = b64urlToBuf(pub.challenge);
-          if (Array.isArray(pub.allowCredentials)) {
-            pub.allowCredentials = pub.allowCredentials.map((c) => ({ ...c, id: b64urlToBuf(c.id) }));
-          }
-          const cred = await navigator.credentials.get({ publicKey: pub });
-          const payload = {
-            credential: {
-              id: cred.id,
-              rawId: bufToB64url(cred.rawId),
-              type: cred.type,
-              response: {
-                authenticatorData: bufToB64url(cred.response.authenticatorData),
-                clientDataJSON: bufToB64url(cred.response.clientDataJSON),
-                signature: bufToB64url(cred.response.signature),
-                userHandle: cred.response.userHandle ? bufToB64url(cred.response.userHandle) : null,
-              },
-            },
-          };
-          const res = await apiFetch("/api/auth/passkey/login-verify", { method: "POST", body: JSON.stringify(payload) });
-          if (res.csrf_token) setCsrfToken(res.csrf_token);
-          showToast("Signed in with Passkey");
-          await refreshAccountStatus(true);
-          await refreshPasskeyList();
-        } catch (err) {
-          showToast(err.message || "Passkey sign-in failed.");
-        }
-      });
-    }
-    const btnSaveMfaPolicy = document.getElementById("btn-save-mfa-policy");
-    const superMfaSelect = document.getElementById("superadmin-mfa-policy");
-    const superMfaStatus = document.getElementById("superadmin-mfa-status");
-    if (btnSaveMfaPolicy && superMfaSelect) {
-      btnSaveMfaPolicy.addEventListener("click", async () => {
-        try {
-          const res = await apiFetch("/api/superadmin/mfa-policy", {
-            method: "POST",
-            body: JSON.stringify({ mfa_policy: superMfaSelect.value }),
-          });
-          if (superMfaStatus) superMfaStatus.textContent = `Saved: ${res.mfa_policy}`;
-          showToast(`Platform MFA policy set to ${res.mfa_policy}`);
-        } catch (err) {
-          showToast(err.message || "Failed to update MFA policy.");
-        }
-      });
-    }
-
-    const registerFormEl = document.getElementById("register-form");
-    registerFormEl.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const errBox = document.getElementById("register-form-error");
-      const submitBtn = registerFormEl.querySelector('button[type="submit"]');
-      errBox.classList.add("hidden");
-      registerFormEl.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
-      await withButtonBusy(submitBtn, t("busy_creating"), async () => {
-        try {
-          const res = await apiFetch("/api/auth/register", {
-            method: "POST",
-            body: JSON.stringify({
-              username: document.getElementById("reg_username").value,
-              display_name: document.getElementById("reg_display").value,
-              role: document.getElementById("reg_role").value,
-              is_senior: Boolean((document.getElementById("reg_senior") || {}).checked),
-              admin_invite_code: (document.getElementById("reg_admin_code") || {}).value || "",
-              email: (document.getElementById("reg_email") || {}).value || "",
-              phone: (document.getElementById("reg_phone") || {}).value || "",
-              notify_channel: (document.getElementById("reg_notify_channel") || {}).value || "",
-              password: document.getElementById("reg_password").value,
-            }),
-          });
-          updateCsrfToken(res.csrf_token);
-          await refreshAccountStatus(true);
-        } catch (err) {
-          renderAuthValidationErrors(registerFormEl, errBox, err, "Registration failed.");
-        }
-      });
-    });
 
     if (notifyForm) {
       notifyForm.addEventListener("submit", async (e) => {
@@ -3741,23 +3168,6 @@
     } else {
       resetIdleTimers(0);
     }
-    const mfaPanel = document.getElementById("mfa-settings-panel");
-    if (mfaPanel) {
-      mfaPanel.classList.toggle("hidden", !isLoggedIn);
-      const mfaOn = Boolean(data.current_user && data.current_user.mfa_enabled);
-      const btnSetup = document.getElementById("btn-mfa-setup");
-      const btnDisable = document.getElementById("btn-mfa-disable");
-      const mfaStatusText = document.getElementById("mfa-status-text");
-      if (btnSetup) btnSetup.classList.toggle("hidden", mfaOn);
-      if (btnDisable) btnDisable.classList.toggle("hidden", !mfaOn);
-      if (mfaStatusText) {
-        mfaStatusText.textContent = mfaOn
-          ? `TOTP MFA is ENABLED (Platform policy: ${data.mfa_policy || "off"}).`
-          : `TOTP MFA is not enabled yet (Platform policy: ${data.mfa_policy || "off"}).`;
-      }
-    }
-    const superMfaSelect = document.getElementById("superadmin-mfa-policy");
-    if (superMfaSelect && data.mfa_policy) superMfaSelect.value = data.mfa_policy;
     const isSuper = Boolean(data.current_user && data.current_user.role === "superadmin");
     const hasByok = isLoggedIn && Boolean(sessionStorage.getItem("vs_byok_gemini_key"));
     if (byokBox) byokBox.classList.toggle("hidden", !isLoggedIn || isSuper);

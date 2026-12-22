@@ -102,3 +102,6 @@ Requirement: a signed-in user can ask the chatbot questions and get support on V
 
 ## Runbook: lost SuperAdmin credentials (operator only)
 `scripts/manage_users.py` (`list`, `create-superadmin NAME`, `reset-password NAME`). Run on your own computer with the target database's `VAULTSTEP_TURSO_URL` / `VAULTSTEP_TURSO_TOKEN` exported in that terminal session (copy from the Vercel project; never commit or paste them). It shows the target database host and requires typing YES, then prompts for the password with hidden input. A reset also turns MFA off and ends the account's sessions. Use it deliberately: it can touch production.
+
+## Update (auth redesign step 4)
+Roles: USER, SUPERADMIN. All admin capabilities (directory, delete, purge guests, rate publish, dashboard, approve, suspend, approval switch, server AI key) are SuperAdmin-only. See AUTH_REDESIGN.md.

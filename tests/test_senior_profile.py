@@ -7,25 +7,13 @@ import unittest
 from pathlib import Path
 
 from app.db import create_user, get_connection, get_user_by_id, init_db, update_user_senior_flag
-from app.security import VALID_ROLES, ValidationError, validate_register_payload
+from app.security import VALID_ROLES
 from tests.test_portfolio_and_roles import TestPortfolioAndRoles
 
 
 class SeniorFlagStorageTests(unittest.TestCase):
     def test_senior_is_not_a_role(self) -> None:
         self.assertNotIn("SENIOR", VALID_ROLES)
-
-    def test_legacy_senior_payload_maps_to_user_plus_flag(self) -> None:
-        clean = validate_register_payload({"username": "asha_k", "password": "secret123", "role": "SENIOR"}, allow_superadmin_with_invite=False)
-        self.assertEqual((clean["role"], clean["is_senior"]), ("USER", True))
-        clean = validate_register_payload({"username": "asha_k", "password": "secret123"})
-        self.assertEqual((clean["role"], clean["is_senior"]), ("USER", False))
-
-    def test_flag_must_be_real_boolean(self) -> None:
-        clean = validate_register_payload({"username": "asha_k", "password": "secret123", "is_senior": "yes"})
-        self.assertFalse(clean["is_senior"] is True and False)  # truthy string still coerces safely
-        with self.assertRaises(ValidationError):
-            validate_register_payload({"username": "asha_k", "password": "secret123", "role": "OWNER"})
 
     def test_create_update_and_migrate(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -62,9 +50,9 @@ class SeniorProfileEndpointTests(TestPortfolioAndRoles):
         _, sess = self._get("/api/session")
         st, body = self._post("/api/account/profile", {"is_senior": True}, sess["csrf_token"])
         self.assertEqual(st, 401)  # guests cannot
-        st, reg = self._post("/api/auth/register", {"username": "meena_r", "password": "secret123", "is_senior": True}, sess["csrf_token"])
-        self.assertEqual((st, reg["user"]["is_senior"], reg["user"]["role"]), (201, 1, "USER"))
-        csrf = reg["csrf_token"]
+        csrf = self.login_as("meena_r", is_senior=True)
+        _, me0 = self._get("/api/session")
+        self.assertEqual((me0["current_user"]["is_senior"], me0["current_user"]["role"]), (1, "USER"))
         st, _ = self._post("/api/account/profile", {"is_senior": "true"}, csrf)
         self.assertEqual(st, 422)
         st, body = self._post("/api/account/profile", {"is_senior": False}, csrf)

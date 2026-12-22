@@ -92,7 +92,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=34" />
+  <link rel="stylesheet" href="/static/styles.css?v=35" />
 </head>
 <body data-page="{escape_html(path)}">
   <div id="top-load-bar" class="top-load-bar{' is-active' if path in ('/', '/portfolio', '/equity', '/rates', '/account') else ''}" role="progressbar" aria-label="Loading page content" aria-hidden="true"></div>
@@ -217,8 +217,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </aside>
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=35" defer></script>
-  <script src="/static/app.js?v=58" defer></script>
+  <script src="/static/i18n.js?v=36" defer></script>
+  <script src="/static/app.js?v=59" defer></script>
 </body>
 </html>"""
 
@@ -935,89 +935,6 @@ def render_account_page(csrf_token: str) -> str:
         </div>
         <div id="erase-pending-msg" class="muted" aria-live="polite"></div>
       </details>
-      <div id="acc-card-login" class="card">
-        <h2 data-i18n="acc_login_h">Sign In</h2>
-        <form id="login-form" class="mode-form" novalidate>
-          <div class="form-field">
-            <label for="login_username" data-i18n="acc_lbl_user">Username</label>
-            <input id="login_username" type="text" maxlength="32" required placeholder="e.g. sachin_saver" data-i18n-placeholder="acc2_ph_user" />
-            <span class="field-error" data-err="username"></span>
-          </div>
-          <div class="form-field">
-            <label for="login_password" data-i18n="acc_lbl_pass">Password</label>
-            <input id="login_password" type="password" maxlength="128" required />
-            <span class="field-error" data-err="password"></span>
-          </div>
-          <div id="login-totp-row" class="form-field hidden">
-            <label for="login_totp_code" data-i18n="acc2_totp_lbl">6-Digit Authenticator Code (MFA)</label>
-            <input id="login_totp_code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="123456" data-i18n-placeholder="acc2_ph_123" />
-          </div>
-          <div id="login-form-error" class="form-alert hidden" role="alert"></div>
-          <button type="submit" class="btn btn-primary btn-block" data-i18n="acc_btn_signin">Sign In</button>
-          <button id="btn-passkey-login" type="button" class="btn btn-secondary btn-block" data-i18n="acc2_passkey_login">Sign in with Passkey / Fingerprint</button>
-        </form>
-        <p class="acc-switch"><span data-i18n="acc2_new_here">New to VaultStep?</span> <button type="button" class="btn-link" data-acc-switch="register" data-i18n="acc2_make_account">Create an account</button></p>
-      </div>
-
-      <div id="acc-card-register" class="card acc-off">
-        <h2 data-i18n="acc2_reg_h">Create your account</h2>
-        <form id="register-form" class="mode-form" novalidate>
-          <div class="form-field">
-            <label for="reg_username" data-i18n="acc_lbl_user">Username</label>
-            <input id="reg_username" type="text" maxlength="32" required placeholder="3–32 chars (letters, numbers, ., _)" data-i18n-placeholder="acc2_ph_reguser" />
-            <span class="field-error" data-err="username"></span>
-          </div>
-          <div class="form-field">
-            <label for="reg_display" data-i18n="acc_lbl_display">Display Name</label>
-            <input id="reg_display" type="text" maxlength="60" placeholder="e.g. Sachin Sharma" data-i18n-placeholder="acc2_ph_display" />
-          </div>
-          <details class="acc-more">
-            <summary data-i18n="acc2_more">Optional: alerts and profile</summary>
-          <div class="form-grid-2">
-            <div class="form-field">
-              <label for="reg_email" data-i18n="acc_lbl_email_opt">Email (Optional — for Alerts)</label>
-              <input id="reg_email" type="email" maxlength="120" placeholder="e.g. sachin@example.com" data-i18n-placeholder="acc2_ph_email" />
-              <span class="field-error" data-err="email"></span>
-            </div>
-            <div class="form-field">
-              <label for="reg_phone" data-i18n="acc_lbl_phone_opt">WhatsApp / SMS Number (Optional)</label>
-              <input id="reg_phone" type="tel" maxlength="20" placeholder="e.g. 9876543210 or +919876543210" data-i18n-placeholder="acc2_ph_phone" />
-              <span class="field-error" data-err="phone"></span>
-            </div>
-          </div>
-          <div class="form-field">
-            <label for="reg_notify_channel" data-i18n="acc_lbl_notify_chan">Alert Delivery Channel (5D / 1M Maturity &amp; Rate Alerts)</label>
-            <select id="reg_notify_channel">
-              <option value="" selected data-i18n="acc2_ch_auto">Auto (Email / WhatsApp / SMS if entered, else In-App)</option>
-              <option value="ALL" data-i18n="acc2_ch_all">All Configured Channels (Email + WhatsApp + SMS)</option>
-              <option value="EMAIL" data-i18n="acc2_ch_email">Email Only</option>
-              <option value="WHATSAPP" data-i18n="acc2_ch_wa">WhatsApp Only</option>
-              <option value="SMS" data-i18n="acc2_ch_sms">SMS Text Only</option>
-              <option value="IN_APP" data-i18n="acc2_ch_app">In-App Alerts Only</option>
-            </select>
-            <span class="field-error" data-err="notify_channel"></span>
-          </div>
-          <input type="hidden" id="reg_role" value="USER" />
-          <div class="form-field">
-            <label class="senior-toggle"><input id="reg_senior" type="checkbox" /> <span data-i18n="acc2_role_senior">I am 60 or older (senior rates and the ₹1 lakh TDS limit)</span></label>
-          </div>
-          </details>
-          <div id="reg_bootstrap_hint" class="info-box hidden"></div>
-          <div id="reg_admin_code_box" class="form-field hidden">
-            <label for="reg_admin_code" data-i18n="acc_lbl_invite">Admin Invite Code</label>
-            <input id="reg_admin_code" type="password" maxlength="100" placeholder="Enter admin invite code" data-i18n-placeholder="acc2_ph_invite" />
-            <span class="field-error" data-err="admin_invite_code"></span>
-          </div>
-          <div class="form-field">
-            <label for="reg_password" data-i18n="acc_lbl_reg_pass">Password (min 8 chars, include letter &amp; number)</label>
-            <input id="reg_password" type="password" minlength="8" maxlength="128" required />
-            <span class="field-error" data-err="password"></span>
-          </div>
-          <div id="register-form-error" class="form-alert hidden" role="alert"></div>
-          <button type="submit" class="btn btn-accent btn-block" data-i18n="acc_btn_create">Create Account &amp; Sign In</button>
-        </form>
-        <p class="acc-switch"><span data-i18n="acc2_have_account">Already have an account?</span> <button type="button" class="btn-link" data-acc-switch="login" data-i18n="acc_btn_signin">Sign In</button></p>
-      </div>
     </section>
 
     <section id="notify-settings-panel" class="card hidden" data-tab="alerts">
@@ -1032,7 +949,7 @@ def render_account_page(csrf_token: str) -> str:
         <div class="form-grid">
           <div class="form-field">
             <label for="prof_email" data-i18n="lbl_email_addr">Email Address</label>
-            <input id="prof_email" type="email" maxlength="120" placeholder="you@example.com" data-i18n-placeholder="acc2_ph_email2" />
+            <input id="prof_email" type="email" maxlength="120" readonly placeholder="you@example.com" data-i18n-placeholder="acc2_ph_email2" />
           </div>
           <div class="form-field">
             <label for="prof_phone" data-i18n="lbl_mobile_num">WhatsApp / SMS Mobile Number</label>
@@ -1052,26 +969,6 @@ def render_account_page(csrf_token: str) -> str:
         <div id="notify-save-status" class="info-box hidden" aria-live="polite"></div>
         <button type="submit" class="btn btn-secondary btn-sm" data-i18n="btn_save_notify">Save Notification Settings</button>
       </form>
-      <div id="email-verify-box" class="info-box hidden">
-        <strong data-i18n="acc3_ev_h">Verify your email</strong>
-        <span id="ev-state" class="pill"></span>
-        <p id="ev-need" class="muted hidden" data-i18n="acc3_ev_need">Enter your email address above, then press Send code. We save it first.</p>
-        <div id="ev-controls" class="ev-row">
-          <button id="ev-send" type="button" class="btn btn-secondary btn-sm" data-i18n="acc3_ev_send">Send code</button>
-          <input id="ev-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" data-i18n-placeholder="acc3_ev_code_ph" aria-label="6-digit code" />
-          <button id="ev-check" type="button" class="btn btn-primary btn-sm" data-i18n="acc3_ev_check">Verify</button>
-        </div>
-        <div id="ev-msg" class="muted" aria-live="polite"></div>
-      </div>
-      <div id="invite-redeem-box" class="info-box hidden">
-        <strong data-i18n="acc3_inv_h">Have an admin invite?</strong>
-        <p class="muted" data-i18n="acc3_inv_sub">Verify your email first. An invite works only for the email address it was sent to.</p>
-        <div class="ev-row">
-          <input id="inv-token" type="text" autocomplete="off" maxlength="80" placeholder="Paste invite code" data-i18n-placeholder="acc3_inv_ph" aria-label="Invite code" />
-          <button id="inv-redeem" type="button" class="btn btn-secondary btn-sm" data-i18n="acc3_inv_btn">Use invite</button>
-        </div>
-        <div id="inv-msg" class="muted" aria-live="polite"></div>
-      </div>
       <h3 class="superadmin-sub-heading" data-i18n="outbox_h">Dispatched Notification Outbox</h3>
       <div class="table-wrap">
         <table class="data-table" id="notify-outbox-table">
@@ -1090,37 +987,6 @@ def render_account_page(csrf_token: str) -> str:
       </div>
       <div id="notify-outbox-pager" class="pager-bar hidden"></div>
 
-    </section>
-
-    <section id="mfa-settings-panel" class="card hidden" data-tab="security">
-      <div class="card-header">
-        <div>
-          <h2 data-i18n="acc2_mfa_h">Two-Factor Authentication (Authenticator App / TOTP)</h2>
-          <p id="mfa-status-text" class="muted" aria-live="polite" data-i18n="acc2_mfa_sub">Protect your VaultStep account with a 6-digit TOTP authenticator app (Google Authenticator / Authy).</p>
-        </div>
-        <button id="btn-mfa-setup" type="button" class="btn btn-primary btn-sm" data-i18n="acc2_mfa_setup">Setup Authenticator MFA</button>
-        <button id="btn-mfa-disable" type="button" class="btn btn-secondary btn-sm hidden" data-i18n="acc2_mfa_off">Disable MFA</button>
-      </div>
-      <div id="mfa-setup-box" class="info-box hidden">
-        <p>
-          <strong data-i18n="acc2_step1">Step 1:</strong> Add this secret key to your Authenticator app:
-          <code id="mfa-secret-code"></code>
-          <button id="btn-mfa-copy" type="button" class="btn btn-secondary btn-sm" data-i18n="acc2_copy_key">Copy Key</button>
-        </p>
-        <div class="input-row">
-          <input id="mfa-verify-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="Enter 6-digit code to verify" data-i18n-placeholder="acc2_ph_code_verify" />
-          <button id="btn-mfa-verify" type="button" class="btn btn-primary btn-sm" data-i18n="acc2_verify_on">Verify &amp; Enable</button>
-        </div>
-        <div id="mfa-setup-error" class="field-error" role="alert"></div>
-      </div>
-      <div id="mfa-disable-box" class="info-box hidden">
-        <p><strong data-i18n="acc2_confirm_off">Confirm Disable MFA:</strong> Enter your current 6-digit authenticator code to disable two-factor authentication.</p>
-        <div class="input-row">
-          <input id="mfa-disable-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="Current 6-digit code" data-i18n-placeholder="acc2_ph_code_now" />
-          <button id="btn-mfa-disable-confirm" type="button" class="btn btn-primary btn-sm" data-i18n="acc2_confirm">Confirm Disable</button>
-        </div>
-        <div id="mfa-disable-error" class="field-error" role="alert"></div>
-      </div>
     </section>
 
     <section id="privacy-panel" class="card hidden" data-tab="privacy">
@@ -1144,8 +1010,12 @@ def render_account_page(csrf_token: str) -> str:
           <h2 data-i18n="super_dash_h">SuperAdmin Platform &amp; User Activity Dashboard</h2>
           <p id="superadmin-dash-sub" class="muted" data-i18n="acc2_loading_sa">Loading platform summary &amp; per-user activity...</p>
         </div>
-        <button id="btn-refresh-superadmin" type="button" class="btn btn-secondary btn-sm" data-i18n="btn_refresh_act">Refresh Activity</button>
+        <div class="ev-row">
+          <button id="btn-purge-dormant" type="button" class="btn btn-secondary btn-sm" data-i18n="btn_purge_dormant">Purge Dormant Guest Sessions</button>
+          <button id="btn-refresh-superadmin" type="button" class="btn btn-secondary btn-sm" data-i18n="btn_refresh_act">Refresh Activity</button>
+        </div>
       </div>
+      <div id="admin-action-status" class="info-box hidden" aria-live="polite"></div>
       <h3 class="superadmin-sub-heading" data-i18n="acc4_ap_h">Sign-up approvals</h3>
       <label class="senior-toggle"><input id="approval-switch" type="checkbox" /> <span data-i18n="acc4_ap_switch">Require my approval for every new sign-up</span></label>
       <div id="approval-msg" class="muted" aria-live="polite"></div>
@@ -1154,16 +1024,6 @@ def render_account_page(csrf_token: str) -> str:
           <thead><tr><th data-i18n="acc4_ap_th_name">Name</th><th data-i18n="acc3_si_th_email">Email</th><th data-i18n="acc4_ap_th_when">Signed up (UTC)</th><th></th></tr></thead>
           <tbody></tbody>
         </table>
-      </div>
-      <div id="superadmin-mfa-policy-bar" class="info-box">
-        <strong data-i18n="acc2_pol_lbl">Platform MFA Policy:</strong>
-        <select id="superadmin-mfa-policy" aria-label="Platform MFA Policy">
-          <option value="off" data-i18n="acc2_pol_off">Off (Disabled globally)</option>
-          <option value="optional" data-i18n="acc2_pol_opt">Optional (Users can enable TOTP)</option>
-          <option value="required" data-i18n="acc2_pol_req">Required (Enforce TOTP for all users)</option>
-        </select>
-        <button id="btn-save-mfa-policy" type="button" class="btn btn-secondary btn-sm" data-i18n="acc2_pol_save">Save MFA Policy</button>
-        <span id="superadmin-mfa-status" class="muted" aria-live="polite"></span>
       </div>
       <div id="superadmin-kpi-grid" class="kpi-grid"></div>
       <h3 class="superadmin-sub-heading" data-i18n="super_user_h">User-Specific Activity Summary</h3>
@@ -1202,20 +1062,6 @@ def render_account_page(csrf_token: str) -> str:
       </div>
       <div id="superadmin-recent-pager" class="pager-bar hidden"></div>
 
-      <h3 class="superadmin-sub-heading" data-i18n="acc3_si_h">Invite an admin</h3>
-      <p class="muted" data-i18n="acc3_si_sub">Enter the person's email. They get a one-time code that works only for that address, for 48 hours.</p>
-      <div class="ev-row">
-        <input id="si-email" type="email" maxlength="120" placeholder="name@example.com" data-i18n-placeholder="acc3_si_ph" aria-label="Email" />
-        <button id="si-send" type="button" class="btn btn-secondary btn-sm" data-i18n="acc3_si_btn">Send invite</button>
-      </div>
-      <div id="si-msg" class="muted" aria-live="polite"></div>
-      <div class="table-wrap">
-        <table class="data-table" id="si-pending-table">
-          <thead><tr><th data-i18n="acc3_si_th_email">Email</th><th data-i18n="acc3_si_th_exp">Expires (UTC)</th><th></th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-
       <h3 class="superadmin-sub-heading" data-i18n="acc2_audit_h">Admin action log</h3>
       <div class="table-wrap">
         <table class="data-table" id="superadmin-audit-table">
@@ -1232,33 +1078,6 @@ def render_account_page(csrf_token: str) -> str:
       </div>
     </section>
 
-    <section id="admin-users-panel" class="card hidden" data-tab="admin">
-      <div class="card-header">
-        <div>
-          <h2 data-i18n="admin_users_h">Admin User &amp; Role Management</h2>
-          <p id="admin-guest-summary" class="muted" data-i18n="acc2_loading_users">Loading user directory...</p>
-          <p id="admin-invite-hint" class="muted hidden"></p>
-        </div>
-        <button id="btn-purge-dormant" type="button" class="btn btn-secondary btn-sm" data-i18n="btn_purge_dormant">Purge Dormant Guest Sessions</button>
-      </div>
-      <div id="admin-action-status" class="info-box hidden" aria-live="polite"></div>
-      <div class="table-wrap">
-        <table class="data-table" id="admin-users-table">
-          <thead>
-            <tr>
-              <th data-i18n="acc2_th_username">Username</th>
-              <th data-i18n="acc2_th_display">Display Name</th>
-              <th data-i18n="acc2_th_role">Role</th>
-              <th data-i18n="acc2_th_deposits">Deposits</th>
-              <th data-i18n="acc2_th_status">Status</th>
-              <th data-i18n="acc2_th_action">Action</th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-      </div>
-      <div id="admin-users-pager" class="pager-bar hidden"></div>
-    </section>
     </div>
     """
     return _layout("/account", csrf_token, body)

@@ -244,11 +244,11 @@ class GoogleFlowTests(TestPortfolioAndRoles):
         clone.google_login("sub-clone", OWNER_EMAIL)
         self.assertEqual(clone.get("/api/session")[1]["pending_user"]["role"], "USER")
 
-    def test_owner_cannot_change_own_role_and_regains_role_on_sign_in(self) -> None:
+    def test_roles_cannot_be_changed_and_owner_regains_role_on_sign_in(self) -> None:
         import sqlite3
         owner = self._owner()
         oid = owner.get("/api/session")[1]["current_user"]["id"]
-        self.assertEqual(owner.post("/api/admin/users/role", {"user_id": oid, "role": "ADMIN"}, owner.csrf())[0], 422)
+        self.assertEqual(owner.post("/api/admin/users/role", {"user_id": oid, "role": "USER"}, owner.csrf())[0], 404)  # route retired
         # even if the role were damaged some other way, a fresh Google sign-in by the owner email restores it
         con = sqlite3.connect(self.db_path)
         con.execute("UPDATE users SET role = 'USER' WHERE id = ?", (oid,))
@@ -274,11 +274,17 @@ class GoogleFlowTests(TestPortfolioAndRoles):
         self.assertEqual(st, 403)
         self.assertIn("session has ended", body["error"])
 
-    def test_password_flows_are_closed_when_google_is_on(self) -> None:
+    def test_password_mfa_passkey_and_invite_routes_no_longer_exist(self) -> None:
         b = Browser(self)
         csrf = b.csrf()
-        self.assertEqual(b.post("/api/auth/login", {"username": "anyone", "password": "x" * 9}, csrf)[0], 410)
-        self.assertEqual(b.post("/api/auth/register", {"username": "anyone", "password": "x" * 9}, csrf)[0], 410)
+        for path in (
+            "/api/auth/register", "/api/auth/login", "/api/auth/mfa/setup", "/api/auth/passkey/login-verify",
+            "/api/account/email/send-code", "/api/account/redeem-invite", "/api/superadmin/invites", "/api/superadmin/mfa-policy",
+        ):
+            self.assertEqual(b.post(path, {}, csrf)[0], 404, path)
+        session = b.get("/api/session")[1]
+        for gone in ("mfa_policy", "has_admin", "has_superadmin"):
+            self.assertNotIn(gone, session)
 
     def test_users_cannot_touch_each_others_data(self) -> None:
         owner = self._owner()

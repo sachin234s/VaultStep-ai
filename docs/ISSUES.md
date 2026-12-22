@@ -24,3 +24,5 @@ Status: open unless marked. P = planner, S = security/platform, A = accounts. Ad
 
 ## Accounts
 - A-1 Redesign in progress, see `docs/ACCOUNT_REDESIGN.md`.
+
+- A-2: dead DB code/tables for MFA, passkeys, invites, email verification retained after step 4; purge via a planned migration.

@@ -47,30 +47,6 @@ SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30  # 30 days
 TRUST_PROXY = IS_VERCEL or (os.environ.get("VAULTSTEP_TRUST_PROXY", "false").strip().lower() in {"1", "true", "yes"})
 
 
-def _load_or_create_admin_code() -> str:
-    """Load VAULTSTEP_ADMIN_CODE or generate a cryptographically random invite code."""
-    env_code = os.environ.get("VAULTSTEP_ADMIN_CODE", "").strip()
-    if env_code:
-        return env_code
-    if IS_VERCEL:
-        return secrets.token_urlsafe(18)
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    code_file = DATA_DIR / ".admin_invite_code"
-    if code_file.exists():
-        existing = code_file.read_text(encoding="utf-8").strip()
-        if existing:
-            return existing
-    generated = f"VS-{secrets.token_urlsafe(16)}"
-    code_file.write_text(generated, encoding="utf-8")
-    try:
-        os.chmod(code_file, 0o600)
-    except OSError:
-        pass
-    return generated
-
-
-ADMIN_INVITE_CODE = _load_or_create_admin_code()
-
 # Indian Banking & Tax Guardrails
 DICGC_INSURANCE_CAP_INR = 500_000.0  # ₹5,00,000 per bank (principal + interest)
 TDS_THRESHOLD_REGULAR_INR = 50_000.0  # Section 194A (bank regular citizens)
