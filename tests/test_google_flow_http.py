@@ -244,6 +244,36 @@ class GoogleFlowTests(TestPortfolioAndRoles):
         clone.google_login("sub-clone", OWNER_EMAIL)
         self.assertEqual(clone.get("/api/session")[1]["pending_user"]["role"], "USER")
 
+    def test_owner_cannot_change_own_role_and_regains_role_on_sign_in(self) -> None:
+        import sqlite3
+        owner = self._owner()
+        oid = owner.get("/api/session")[1]["current_user"]["id"]
+        self.assertEqual(owner.post("/api/admin/users/role", {"user_id": oid, "role": "ADMIN"}, owner.csrf())[0], 422)
+        # even if the role were damaged some other way, a fresh Google sign-in by the owner email restores it
+        con = sqlite3.connect(self.db_path)
+        con.execute("UPDATE users SET role = 'USER' WHERE id = ?", (oid,))
+        con.commit()
+        con.close()
+        again = Browser(self)
+        again.google_login("sub-owner", OWNER_EMAIL)
+        self.assertEqual(again.get("/api/session")[1]["current_user"]["role"], "SUPERADMIN")
+
+    def test_superadmin_can_delete_a_member(self) -> None:
+        owner = self._owner()
+        owner.post("/api/superadmin/settings/approval", {"required": False}, owner.csrf())
+        u = Browser(self)
+        u.google_login("sub-del", "del@example.com")
+        u.consent()
+        uid = u.get("/api/session")[1]["current_user"]["id"]
+        st, body = owner.post("/api/admin/users/delete", {"user_id": uid}, owner.csrf())
+        self.assertEqual((st, body.get("deleted")), (200, True))
+        self.assertIsNone(u.get("/api/session")[1]["current_user"])
+        # a signed-out browser gets a clear message, not a role error
+        guest = Browser(self)
+        st, body = guest.post("/api/admin/users/delete", {"user_id": uid}, guest.csrf())
+        self.assertEqual(st, 403)
+        self.assertIn("session has ended", body["error"])
+
     def test_password_flows_are_closed_when_google_is_on(self) -> None:
         b = Browser(self)
         csrf = b.csrf()

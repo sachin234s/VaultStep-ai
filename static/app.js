@@ -1690,6 +1690,7 @@
           } catch (err) {
             adminStatus.textContent = err.message;
             adminStatus.classList.remove("hidden");
+            if (/session has ended/i.test(err.message)) refreshAccountStatus(true).catch(() => {});
           }
         });
       });

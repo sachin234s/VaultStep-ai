@@ -777,7 +777,11 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 return
             _, current_user = resolve_owner_key(sid, self.db_path)
             if not current_user or not has_permission(current_user["role"], "dashboard.view"):
-                self._send_json(403, {"error": "SuperAdmin role required."}, sid, is_new)
+                _LOG.warning(
+                    "Permission denied dashboard.view signed_in=%s role=%s", bool(current_user),
+                    current_user["role"] if current_user else "-", extra={"event": "authz.denied", "status": 403},
+                )
+                self._send_json(403, {"error": "SuperAdmin role required." if current_user else "Your session has ended. Please sign in again."}, sid, is_new)
                 return
             qs = parse_qs(parsed.query)
             user_page = self._parse_int_arg(qs, "user_page", 1, 1, 500)
@@ -1923,8 +1927,8 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             if not target_user:
                 self._send_json(404, {"error": "User not found."}, sid, is_new)
                 return
-            if target_uid == int(current_user["id"]) and not is_admin_role(new_role):
-                self._send_json(422, {"error": "Cannot demote your own active Admin/SuperAdmin account."}, sid, is_new)
+            if target_uid == int(current_user["id"]):
+                self._send_json(422, {"error": "You cannot change your own role."}, sid, is_new)
                 return
             if (target_user["role"] == "SUPERADMIN" or new_role == "SUPERADMIN") and current_user["role"] != "SUPERADMIN":
                 self._send_json(403, {"error": "Only a SUPERADMIN can assign or modify a SUPERADMIN role."}, sid, is_new)
@@ -1950,7 +1954,11 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 return
             _, current_user = resolve_owner_key(sid, self.db_path)
             if not current_user or not has_permission(current_user["role"], "users.delete"):
-                self._send_json(403, {"error": "Admin role required."}, sid, is_new)
+                _LOG.warning(
+                    "Permission denied users.delete signed_in=%s role=%s", bool(current_user),
+                    current_user["role"] if current_user else "-", extra={"event": "authz.denied", "status": 403},
+                )
+                self._send_json(403, {"error": "Admin role required." if current_user else "Your session has ended. Please sign in again."}, sid, is_new)
                 return
             try:
                 target_uid = int(data.get("user_id", 0))

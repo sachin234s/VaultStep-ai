@@ -2041,6 +2041,10 @@ def upsert_google_user(
         row = conn.execute("SELECT id FROM users WHERE google_sub = ?", (sub,)).fetchone()
         if row:
             conn.execute("UPDATE users SET email = ?, email_verified = 1 WHERE id = ?", (email, row["id"]))
+            if superadmin_email and email == superadmin_email.strip().lower():
+                # The operator-configured owner email (verified by Google) always keeps the owner role, so a
+                # mistaken role change can never lock the owner out of their own product.
+                conn.execute("UPDATE users SET role = 'SUPERADMIN' WHERE id = ? AND status = 'ACTIVE' AND role != 'SUPERADMIN'", (row["id"],))
             uid, created = int(row["id"]), False
         else:
             has_owner = conn.execute("SELECT 1 FROM users WHERE role = 'SUPERADMIN' AND status != 'RETIRED'").fetchone()
