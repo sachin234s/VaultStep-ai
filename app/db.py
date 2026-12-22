@@ -2351,6 +2351,27 @@ def admin_purge_dormant(active_session_id: str, dormant_days: int = 30, db_path:
         return {"purged_guest_sessions": cur_guests.rowcount}
 
 
+def superadmin_minimal_dashboard(db_path: Path = DB_PATH) -> dict[str, Any]:
+    """What the owner needs even if the activity figures cannot be computed: approvals and the switch."""
+    empty_page = paginate_list([], page=1, page_size=8)[1]
+    return {
+        "degraded": True,
+        "summary": {
+            "total_users": 0, "active_users": 0, "dormant_users": 0, "role_counts": {}, "guest_sessions_total": 0,
+            "total_deposits": 0, "total_portfolio_inr": 0.0, "total_plans": 0, "lump_sum_plans": 0,
+            "monthly_goal_plans": 0, "total_alerts": 0, "triggered_alerts": 0, "total_feedback": 0, "helpful_feedback": 0,
+        },
+        "per_user_activity": [],
+        "user_pagination": dict(empty_page),
+        "recent_activities": [],
+        "recent_pagination": dict(empty_page),
+        "audit_log": [],
+        "pending_invites": [],
+        "pending_users": list_pending_users(db_path=db_path),
+        "approval_required": get_approval_required(db_path),
+    }
+
+
 def superadmin_activity_dashboard(
     dormant_days: int = 30,
     user_page: int = 1,

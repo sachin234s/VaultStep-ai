@@ -70,6 +70,7 @@ from app.db import (
     replace_equity_holdings_bulk,
     reset_session_data,
     resolve_owner_key,
+    superadmin_minimal_dashboard,
     export_personal_data,
     mark_session_reauthenticated,
     session_recently_reauthenticated,
@@ -786,9 +787,13 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             user_page = self._parse_int_arg(qs, "user_page", 1, 1, 500)
             recent_page = self._parse_int_arg(qs, "recent_page", 1, 1, 500)
             page_size = self._parse_int_arg(qs, "page_size", 8, 1, 50)
-            dash = superadmin_activity_dashboard(
-                user_page=user_page, recent_page=recent_page, page_size=page_size, db_path=self.db_path
-            )
+            try:
+                dash = superadmin_activity_dashboard(
+                    user_page=user_page, recent_page=recent_page, page_size=page_size, db_path=self.db_path
+                )
+            except Exception:  # noqa: BLE001 - keep approvals reachable; the full error goes to the logs
+                _LOG.exception("SuperAdmin dashboard failed; serving approvals only", extra={"event": "dashboard.degraded", "status": 200})
+                dash = superadmin_minimal_dashboard(db_path=self.db_path)
             self._send_json(200, dash, sid, is_new)
             return
 
