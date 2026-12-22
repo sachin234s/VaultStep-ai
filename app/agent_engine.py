@@ -397,10 +397,11 @@ def analyze_equity_wealth_bridge(
     deposits: list[dict[str, Any]],
     tax_slab_pct: float = 20.0,
     goal_prompt: str = "",
+    db_path: Path = DB_PATH,
 ) -> dict[str, Any]:
     """Unified Equity-vs-FD/RD risk, tax-harvesting, scenario triggers, and rebalancing intelligence."""
     today = date.today()
-    dep_enriched = enrich_portfolio(deposits) if deposits else {"summary": {"total_estimated_maturity_inr": 0.0, "total_deposits": 0}}
+    dep_enriched = enrich_portfolio(deposits, db_path=db_path) if deposits else {"summary": {"total_estimated_maturity_inr": 0.0, "total_deposits": 0}}
     fd_total_inr = float(dep_enriched["summary"].get("total_estimated_maturity_inr", 0.0))
 
     total_invested = 0.0
@@ -670,7 +671,7 @@ def run_vaultstep_copilot(
             trace.append("Deposit Risk Agent: Audited DICGC ₹5L caps, Sec 194A TDS & maturity alerts")
             return res
         if name == "analyze_equity_wealth_bridge":
-            res = analyze_equity_wealth_bridge(holdings, deposits, tax_slab_pct=tax_slab_pct, goal_prompt=clean_prompt)
+            res = analyze_equity_wealth_bridge(holdings, deposits, tax_slab_pct=tax_slab_pct, goal_prompt=clean_prompt, db_path=db_path)
             tool_outputs["equity_analysis"] = res
             trace.append("Equity Quant & Tax Agent: Computed STCG/LTCG, concentration & FD sweep bridge")
             return {k: v for k, v in res.items() if k != "holdings"} | {"top_holdings": res["holdings"][:8]}

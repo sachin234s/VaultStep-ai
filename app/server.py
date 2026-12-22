@@ -715,7 +715,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             owner_key, _ = resolve_owner_key(sid, self.db_path)
             holdings = list_equity_holdings(owner_key, self.db_path)
             deposits = list_user_deposits(owner_key, self.db_path)
-            analysis = analyze_equity_wealth_bridge(holdings, deposits, tax_slab_pct=slab, goal_prompt=goal)
+            analysis = analyze_equity_wealth_bridge(holdings, deposits, tax_slab_pct=slab, goal_prompt=goal, db_path=self.db_path)
             self._send_json(200, {"analysis": analysis}, sid, is_new)
             return
         if path == "/api/account/export":
@@ -1372,7 +1372,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 slab = 20.0
             deposits = list_user_deposits(owner_key, self.db_path)
             saved_rows = list_equity_holdings(owner_key, self.db_path)
-            analysis = analyze_equity_wealth_bridge(saved_rows, deposits, tax_slab_pct=slab, goal_prompt=goal)
+            analysis = analyze_equity_wealth_bridge(saved_rows, deposits, tax_slab_pct=slab, goal_prompt=goal, db_path=self.db_path)
             _LOG.info("Equity holdings uploaded count=%d", len(saved_rows), extra={"event": "equity.upload", "status": 201})
             self._send_json(201, {"count": len(saved_rows), "analysis": analysis}, sid, is_new)
             return
@@ -1382,7 +1382,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             replace_equity_holdings_bulk(owner_key, list(SAMPLE_EQUITY_HOLDINGS), db_path=self.db_path)
             deposits = list_user_deposits(owner_key, self.db_path)
             saved_rows = list_equity_holdings(owner_key, self.db_path)
-            analysis = analyze_equity_wealth_bridge(saved_rows, deposits, tax_slab_pct=20.0)
+            analysis = analyze_equity_wealth_bridge(saved_rows, deposits, tax_slab_pct=20.0, db_path=self.db_path)
             self._send_json(201, {"count": len(saved_rows), "analysis": analysis}, sid, is_new)
             return
 
@@ -1390,7 +1390,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             owner_key, _ = resolve_owner_key(sid, self.db_path)
             cleared = clear_equity_holdings(owner_key, db_path=self.db_path)
             deposits = list_user_deposits(owner_key, self.db_path)
-            analysis = analyze_equity_wealth_bridge([], deposits, tax_slab_pct=20.0)
+            analysis = analyze_equity_wealth_bridge([], deposits, tax_slab_pct=20.0, db_path=self.db_path)
             self._send_json(200, {"cleared": cleared, "analysis": analysis}, sid, is_new)
             return
 
