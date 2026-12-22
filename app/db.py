@@ -122,14 +122,19 @@ def init_db(db_path: Path = DB_PATH) -> None:
             SELECT name, sql FROM sqlite_master
             WHERE type='table' AND name IN (
                 'users', 'sessions', 'rate_alerts', 'user_deposits',
-                'notification_outbox', 'rate_snapshots', 'learned_preferences', 'equity_holdings'
+                'notification_outbox', 'rate_snapshots', 'learned_preferences', 'equity_holdings', 'admin_audit_log', 'email_verifications', 'admin_invites', 'oauth_flows'
             )
             """
         schema_rows = _execute_batch(conn, [(probe_sql, ())], close=False)[0].fetchall()
         schema_map = {str(r["name"]): str(r["sql"] or "") for r in schema_rows}
         already_modern = (
-            len(schema_map) == 8
+            len(schema_map) == 12
             and "notify_channel" in schema_map.get("users", "")
+            and "is_senior" in schema_map.get("users", "")
+            and "email_verified" in schema_map.get("users", "")
+            and "google_sub" in schema_map.get("users", "")
+            and "pending_user_id" in schema_map.get("sessions", "")
+            and "reauth_at" in schema_map.get("sessions", "")
             and "user_id" in schema_map.get("sessions", "")
             and "owner_key" in schema_map.get("rate_alerts", "")
         )
@@ -152,7 +157,58 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 password_hash TEXT NOT NULL,
                 totp_secret TEXT NOT NULL DEFAULT '',
                 mfa_enabled INTEGER NOT NULL DEFAULT 0,
+                is_senior INTEGER NOT NULL DEFAULT 0,
+                email_verified INTEGER NOT NULL DEFAULT 0,
+                google_sub TEXT,
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                consent_at TEXT,
+                approved_at TEXT,
+                approved_by INTEGER,
+                language TEXT NOT NULL DEFAULT '',
+                tax_slab INTEGER,
                 created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS oauth_flows (
+                state_hash TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                nonce TEXT NOT NULL,
+                verifier TEXT NOT NULL,
+                fresh INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS email_verifications (
+                user_id INTEGER PRIMARY KEY,
+                email TEXT NOT NULL,
+                code_hash TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS admin_invites (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                token_hash TEXT UNIQUE NOT NULL,
+                email TEXT NOT NULL,
+                created_by INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                used_at TEXT,
+                used_by INTEGER,
+                revoked_at TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS admin_audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                actor_user_id INTEGER NOT NULL,
+                actor_username TEXT NOT NULL,
+                actor_role TEXT NOT NULL,
+                action TEXT NOT NULL,
+                target TEXT NOT NULL DEFAULT '',
+                detail TEXT NOT NULL DEFAULT ''
             );
 
             CREATE TABLE IF NOT EXISTS app_settings (
@@ -182,6 +238,8 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 created_at TEXT NOT NULL,
                 last_seen_at TEXT NOT NULL,
                 consent_analytics INTEGER NOT NULL DEFAULT 0,
+                pending_user_id INTEGER,
+                reauth_at TEXT,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
             );
 
@@ -342,6 +400,41 @@ def init_db(db_path: Path = DB_PATH) -> None:
             if "notify_channel" not in ucols:
                 conn.execute("ALTER TABLE users ADD COLUMN notify_channel TEXT NOT NULL DEFAULT 'IN_APP';")
 
+        # RBAC step 2: "60+" is a profile flag, not a role. Idempotent.
+        if "users" in schema_map:
+            ucols2 = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+            if "is_senior" not in ucols2:
+                conn.execute("ALTER TABLE users ADD COLUMN is_senior INTEGER NOT NULL DEFAULT 0;")
+            if "email_verified" not in ucols2:
+                conn.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0;")
+        conn.execute("UPDATE users SET is_senior = 1, role = 'USER' WHERE role = 'SENIOR'")
+
+        # Google sign-in (auth redesign): new identity/status/profile columns. Idempotent.
+        if "users" in schema_map:
+            ucols3 = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+            retire_legacy = "status" not in ucols3
+            for col, ddl in (
+                ("google_sub", "TEXT"),
+                ("status", "TEXT NOT NULL DEFAULT 'ACTIVE'"),
+                ("consent_at", "TEXT"),
+                ("approved_at", "TEXT"),
+                ("approved_by", "INTEGER"),
+                ("language", "TEXT NOT NULL DEFAULT ''"),
+                ("tax_slab", "INTEGER"),
+            ):
+                if col not in ucols3:
+                    conn.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl};")
+            if retire_legacy:
+                # every pre-existing account is a password account: retired, data kept until a SuperAdmin purges it
+                conn.execute("UPDATE users SET status = 'RETIRED'")
+        if "sessions" in schema_map:
+            scols = [r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()]
+            if "pending_user_id" not in scols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN pending_user_id INTEGER;")
+            if "reauth_at" not in scols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN reauth_at TEXT;")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL")
+
         if "sessions" in schema_map and "user_id" not in schema_map["sessions"]:
             cols = [r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()]
             if "user_id" not in cols:
@@ -370,6 +463,21 @@ def _owner_key_in_conn(conn: sqlite3.Connection, session_id: str) -> str:
     if row and row["user_id"]:
         return f"user:{int(row['user_id'])}"
     return f"sess:{session_id}"
+
+
+def _refresh_session_activity(conn, row, now: str) -> None:
+    """Any request from a signed-in browser counts as activity; a real idle gap signs it out."""
+    import os
+    try:
+        last = datetime.fromisoformat(str(row["last_seen_at"] or now).replace("Z", "+00:00"))
+        gap = (datetime.fromisoformat(now.replace("Z", "+00:00")) - last).total_seconds()
+    except ValueError:
+        gap = 0
+    idle_limit = max(60, int(os.environ.get("VAULTSTEP_IDLE_TIMEOUT_SECONDS", "900")))
+    if row["user_id"] and gap > idle_limit:
+        conn.execute("UPDATE sessions SET user_id = NULL, last_seen_at = ? WHERE session_id = ?", (now, row["session_id"]))
+    elif gap >= 60:
+        conn.execute("UPDATE sessions SET last_seen_at = ? WHERE session_id = ?", (now, row["session_id"]))
 
 
 def ensure_session(session_id: str, db_path: Path = DB_PATH) -> dict[str, Any]:
@@ -403,10 +511,7 @@ def ensure_session(session_id: str, db_path: Path = DB_PATH) -> dict[str, Any]:
                 "last_seen_at": now,
                 "consent_analytics": 0,
             }
-        if str(row["last_seen_at"] or "")[:13] != now[:13]:
-            conn.execute(
-                "UPDATE sessions SET last_seen_at = ? WHERE session_id = ?", (now, session_id)
-            )
+        _refresh_session_activity(conn, row, now)
         return dict(row)
 
 
@@ -577,6 +682,10 @@ def save_feedback(
     now = utc_now_iso()
     with get_connection(db_path) as conn:
         owner_key = _owner_key_in_conn(conn, session_id)
+        if strategy_id is not None and not conn.execute(
+            "SELECT 1 FROM strategy_responses WHERE id = ? AND owner_key = ?", (strategy_id, owner_key)
+        ).fetchone():
+            strategy_id = None  # feedback can only point at your own plan
         cur = conn.execute(
             """
             INSERT INTO user_feedback (session_id, owner_key, strategy_id, widget_area, rating, reason_tag, comment, created_at)
@@ -765,7 +874,7 @@ def get_session_bundle(session_id: str, db_path: Path = DB_PATH) -> dict[str, An
                 (
                     """
                     SELECT s.session_id, s.user_id, s.created_at, s.last_seen_at, s.consent_analytics,
-                           u.id AS u_id, u.username, u.display_name, u.role, u.email, u.phone, u.notify_channel, u.created_at AS u_created_at
+                           u.id AS u_id, u.username, u.display_name, u.role, u.email, u.phone, u.notify_channel, u.is_senior, u.email_verified, u.created_at AS u_created_at
                     FROM sessions s
                     LEFT JOIN users u ON u.id = s.user_id
                     WHERE s.session_id = ?
@@ -886,6 +995,8 @@ def get_session_bundle(session_id: str, db_path: Path = DB_PATH) -> dict[str, An
                     "email": srow["email"],
                     "phone": srow["phone"],
                     "notify_channel": srow["notify_channel"],
+                    "is_senior": int(srow["is_senior"] or 0),
+                    "email_verified": int(srow["email_verified"] or 0),
                     "created_at": srow["u_created_at"],
                 }
                 owner_key = f"user:{int(srow['u_id'])}"
@@ -990,6 +1101,7 @@ def create_user_with_bootstrap(
     email: str = "",
     phone: str = "",
     notify_channel: str = "IN_APP",
+    is_senior: bool = False,
     db_path: Path = DB_PATH,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Atomically register a user, allowing first ADMIN/SUPERADMIN creation without invite code."""
@@ -1012,17 +1124,17 @@ def create_user_with_bootstrap(
                     return None, "A SuperAdmin already exists; please sign in or ask your SuperAdmin to promote you."
                 if not invite_ok:
                     return None, "Enter a valid Admin Invite Code to claim the first SuperAdmin role."
-            elif role == "ADMIN" and not invite_ok:
-                return None, "An Admin already exists; a valid Admin Invite Code is required."
+            elif role == "ADMIN":
+                return None, "Admin accounts are created by a SuperAdmin invite, not by registration."
         cur = conn.execute(
             """
-            INSERT INTO users (username, display_name, role, email, phone, notify_channel, password_hash, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO users (username, display_name, role, email, phone, notify_channel, is_senior, password_hash, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (username, display_name, role, email, phone, notify_channel, password_hash, now),
+            (username, display_name, role, email, phone, notify_channel, 1 if is_senior else 0, password_hash, now),
         )
         row = conn.execute(
-            "SELECT id, username, display_name, role, email, phone, notify_channel, created_at FROM users WHERE id = ?",
+            "SELECT id, username, display_name, role, email, phone, notify_channel, is_senior, email_verified, created_at FROM users WHERE id = ?",
             (int(cur.lastrowid),),
         ).fetchone()
         return dict(row), None
@@ -1036,19 +1148,20 @@ def create_user(
     email: str = "",
     phone: str = "",
     notify_channel: str = "IN_APP",
+    is_senior: bool = False,
     db_path: Path = DB_PATH,
 ) -> dict[str, Any]:
     now = utc_now_iso()
     with get_connection(db_path) as conn:
         cur = conn.execute(
             """
-            INSERT INTO users (username, display_name, role, email, phone, notify_channel, password_hash, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO users (username, display_name, role, email, phone, notify_channel, is_senior, password_hash, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (username, display_name, role, email, phone, notify_channel, password_hash, now),
+            (username, display_name, role, email, phone, notify_channel, 1 if is_senior else 0, password_hash, now),
         )
         row = conn.execute(
-            "SELECT id, username, display_name, role, email, phone, notify_channel, created_at FROM users WHERE id = ?",
+            "SELECT id, username, display_name, role, email, phone, notify_channel, is_senior, email_verified, created_at FROM users WHERE id = ?",
             (int(cur.lastrowid),),
         ).fetchone()
         return dict(row)
@@ -1063,7 +1176,18 @@ def get_user_by_username(username: str, db_path: Path = DB_PATH) -> dict[str, An
 def get_user_by_id(user_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
     with get_connection(db_path) as conn:
         row = conn.execute(
-            "SELECT id, username, display_name, role, email, phone, notify_channel, created_at FROM users WHERE id = ?",
+            "SELECT id, username, display_name, role, email, phone, notify_channel, is_senior, email_verified, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def update_user_senior_flag(user_id: int, is_senior: bool, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    """Profile preference only: it pre-ticks the 60+ toggle in the planner; it grants no permission."""
+    with get_connection(db_path) as conn:
+        conn.execute("UPDATE users SET is_senior = ? WHERE id = ?", (1 if is_senior else 0, user_id))
+        row = conn.execute(
+            "SELECT id, username, display_name, role, email, phone, notify_channel, is_senior, email_verified, created_at FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
         return dict(row) if row else None
@@ -1078,11 +1202,12 @@ def update_user_notification_settings(
 ) -> dict[str, Any] | None:
     with get_connection(db_path) as conn:
         conn.execute(
-            "UPDATE users SET email = ?, phone = ?, notify_channel = ? WHERE id = ?",
-            (email, phone, notify_channel, user_id),
+            "UPDATE users SET email = ?, phone = ?, notify_channel = ?, "
+            "email_verified = CASE WHEN lower(email) = lower(?) THEN email_verified ELSE 0 END WHERE id = ?",
+            (email, phone, notify_channel, email, user_id),
         )
         row = conn.execute(
-            "SELECT id, username, display_name, role, email, phone, notify_channel, created_at FROM users WHERE id = ?",
+            "SELECT id, username, display_name, role, email, phone, notify_channel, is_senior, email_verified, created_at FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
         return dict(row) if row else None
@@ -1370,7 +1495,7 @@ def resolve_owner_key(session_id: str, db_path: Path = DB_PATH) -> tuple[str, di
     with get_connection(db_path) as conn:
         row = conn.execute(
             """
-            SELECT u.id, u.username, u.display_name, u.role, u.email, u.phone, u.notify_channel,
+            SELECT u.id, u.username, u.display_name, u.role, u.email, u.phone, u.notify_channel, u.is_senior, u.email_verified,
                    u.mfa_enabled, u.created_at, s.last_seen_at
             FROM sessions s
             JOIN users u ON u.id = s.user_id
@@ -1733,6 +1858,455 @@ def admin_list_users(
         }
 
 
+# ---------------------------------------------------------------------------
+# Email verification and per-person admin invites (RBAC step 4)
+# Codes and tokens are stored only as SHA-256 hashes; plaintext is emailed once.
+# ---------------------------------------------------------------------------
+import hashlib as _hashlib
+import secrets as _secrets
+
+EMAIL_CODE_TTL_MIN = 15
+EMAIL_CODE_MAX_ATTEMPTS = 5
+EMAIL_CODE_COOLDOWN_SEC = 60
+INVITE_TTL_HOURS = 48
+
+
+def _sha(*parts: str) -> str:
+    return _hashlib.sha256(":".join(parts).encode("utf-8")).hexdigest()
+
+
+def _iso(dt: datetime) -> str:
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def create_email_verification(user_id: int, email: str, db_path: Path = DB_PATH) -> tuple[str | None, int]:
+    """Returns (code, 0) or (None, seconds_to_wait) when asked again too soon."""
+    email = email.strip().lower()
+    now = datetime.now(timezone.utc)
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT created_at FROM email_verifications WHERE user_id = ?", (user_id,)).fetchone()
+        if row:
+            try:
+                prev = datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00"))
+                wait = EMAIL_CODE_COOLDOWN_SEC - int((now - prev).total_seconds())
+                if wait > 0:
+                    return None, wait
+            except ValueError:
+                pass
+        code = f"{_secrets.randbelow(1_000_000):06d}"
+        conn.execute(
+            "INSERT OR REPLACE INTO email_verifications (user_id, email, code_hash, attempts, created_at, expires_at) VALUES (?, ?, ?, 0, ?, ?)",
+            (user_id, email, _sha("emailcode", str(user_id), email, code), _iso(now), _iso(now + timedelta(minutes=EMAIL_CODE_TTL_MIN))),
+        )
+    return code, 0
+
+
+def check_email_verification(user_id: int, email: str, code: str, db_path: Path = DB_PATH) -> str:
+    """Returns 'ok', 'invalid', 'expired' or 'locked'. Marks the address verified on success."""
+    email = email.strip().lower()
+    now = _iso(datetime.now(timezone.utc))
+    with get_connection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM email_verifications WHERE user_id = ?", (user_id,)).fetchone()
+        if not row or row["email"] != email:
+            return "expired"
+        if row["expires_at"] < now:
+            conn.execute("DELETE FROM email_verifications WHERE user_id = ?", (user_id,))
+            return "expired"
+        if int(row["attempts"]) >= EMAIL_CODE_MAX_ATTEMPTS:
+            return "locked"
+        conn.execute("UPDATE email_verifications SET attempts = attempts + 1 WHERE user_id = ?", (user_id,))
+        good = hmac_compare(row["code_hash"], _sha("emailcode", str(user_id), email, str(code).strip()))
+        if not good:
+            return "invalid"
+        conn.execute("DELETE FROM email_verifications WHERE user_id = ?", (user_id,))
+        conn.execute("UPDATE users SET email_verified = 1 WHERE id = ? AND lower(email) = ?", (user_id, email))
+        return "ok"
+
+
+def hmac_compare(a: str, b: str) -> bool:
+    import hmac as _hmac
+    return _hmac.compare_digest(a, b)
+
+
+def create_admin_invite(email: str, created_by: int, db_path: Path = DB_PATH) -> str:
+    email = email.strip().lower()
+    token = _secrets.token_urlsafe(24)
+    now = datetime.now(timezone.utc)
+    with get_connection(db_path) as conn:
+        conn.execute(
+            "UPDATE admin_invites SET revoked_at = ? WHERE email = ? AND used_at IS NULL AND revoked_at IS NULL",
+            (_iso(now), email),
+        )
+        conn.execute(
+            "INSERT INTO admin_invites (token_hash, email, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+            (_sha("admininvite", token), email, created_by, _iso(now), _iso(now + timedelta(hours=INVITE_TTL_HOURS))),
+        )
+    return token
+
+
+def revoke_admin_invite(invite_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT id, email FROM admin_invites WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL", (invite_id,)
+        ).fetchone()
+        if not row:
+            return None
+        conn.execute("UPDATE admin_invites SET revoked_at = ? WHERE id = ?", (_iso(datetime.now(timezone.utc)), invite_id))
+        return dict(row)
+
+
+def list_pending_invites(db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    now = _iso(datetime.now(timezone.utc))
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, email, created_at, expires_at FROM admin_invites WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > ? ORDER BY id DESC LIMIT 50",
+            (now,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def redeem_admin_invite(user_id: int, token: str, db_path: Path = DB_PATH) -> str:
+    """Atomically promote a verified USER to ADMIN. Returns 'ok' or a failure reason:
+    'invalid' (unknown/used/revoked/expired/other email), 'unverified', 'not_user'."""
+    now = _iso(datetime.now(timezone.utc))
+    with get_connection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        user = conn.execute("SELECT email, email_verified, role FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not user:
+            return "invalid"
+        if user["role"] != "USER":
+            return "not_user"
+        if not int(user["email_verified"] or 0) or not user["email"]:
+            return "unverified"
+        inv = conn.execute(
+            "SELECT id, email FROM admin_invites WHERE token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?",
+            (_sha("admininvite", str(token).strip()), now),
+        ).fetchone()
+        if not inv or inv["email"] != str(user["email"]).strip().lower():
+            return "invalid"
+        conn.execute("UPDATE admin_invites SET used_at = ?, used_by = ? WHERE id = ?", (now, user_id, inv["id"]))
+        conn.execute("UPDATE users SET role = 'ADMIN' WHERE id = ?", (user_id,))
+        return "ok"
+
+
+# ---------------------------------------------------------------------------
+# Google sign-in: OAuth flows, user lifecycle, approval
+# ---------------------------------------------------------------------------
+USER_STATUSES = ("PENDING_CONSENT", "PENDING_APPROVAL", "ACTIVE", "DECLINED", "SUSPENDED", "RETIRED")
+MAX_PENDING_APPROVALS = 100
+OAUTH_FLOW_TTL_MIN = 10
+_FULL_USER_COLS = (
+    "id, username, display_name, role, email, phone, notify_channel, is_senior, email_verified, "
+    "status, consent_at, approved_at, language, tax_slab, created_at"
+)
+
+
+def save_oauth_flow(state: str, session_id: str, nonce: str, verifier: str, fresh: bool, db_path: Path = DB_PATH) -> None:
+    now = datetime.now(timezone.utc)
+    with get_connection(db_path) as conn:
+        conn.execute("DELETE FROM oauth_flows WHERE expires_at < ?", (_iso(now),))
+        conn.execute(
+            "INSERT INTO oauth_flows (state_hash, session_id, nonce, verifier, fresh, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (_sha("oauthstate", state), session_id, nonce, verifier, 1 if fresh else 0, _iso(now), _iso(now + timedelta(minutes=OAUTH_FLOW_TTL_MIN))),
+        )
+
+
+REAUTH_WINDOW_SECONDS = 600
+
+
+def mark_session_reauthenticated(session_id: str, db_path: Path = DB_PATH) -> None:
+    """Record that the person behind this signed-in session just re-entered their Google sign-in."""
+    with get_connection(db_path) as conn:
+        conn.execute("UPDATE sessions SET reauth_at = ? WHERE session_id = ? AND user_id IS NOT NULL", (utc_now_iso(), session_id))
+
+
+def session_recently_reauthenticated(session_id: str, window_seconds: int = REAUTH_WINDOW_SECONDS, db_path: Path = DB_PATH) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT reauth_at, user_id FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+    if not row or not row["user_id"] or not row["reauth_at"]:
+        return False
+    try:
+        when = datetime.fromisoformat(str(row["reauth_at"]).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    age = (datetime.now(timezone.utc) - when).total_seconds()
+    return 0 <= age <= window_seconds
+
+
+def consume_oauth_flow(state: str, session_id: str, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    """Single use. The flow must belong to the browser session that started it (blocks login CSRF)."""
+    key = _sha("oauthstate", state)
+    with get_connection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM oauth_flows WHERE state_hash = ?", (key,)).fetchone()
+        if not row:
+            return None
+        conn.execute("DELETE FROM oauth_flows WHERE state_hash = ?", (key,))
+        if row["expires_at"] < _iso(datetime.now(timezone.utc)) or not hmac_compare(row["session_id"], session_id):
+            return None
+        return dict(row)
+
+
+def get_approval_required(db_path: Path = DB_PATH) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = 'approval_required'").fetchone()
+    return (row["value"] if row else "on") != "off"
+
+
+def set_approval_required(required: bool, db_path: Path = DB_PATH) -> None:
+    with get_connection(db_path) as conn:
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at) VALUES ('approval_required', ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            ("on" if required else "off", utc_now_iso()),
+        )
+
+
+def get_user_full(user_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        row = conn.execute(f"SELECT {_FULL_USER_COLS} FROM users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def export_personal_data(user_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    """Everything VaultStep keeps about one account, for the DPDP right to access (no internal keys)."""
+    user = get_user_full(user_id, db_path=db_path)
+    if not user:
+        return None
+    owner = f"user:{int(user_id)}"
+    hidden = {"session_id", "owner_key", "password_hash", "mfa_secret", "id_hash"}
+
+    def clean(rows: list[Any]) -> list[dict[str, Any]]:
+        out = []
+        for r in rows:
+            d = {k: v for k, v in dict(r).items() if k not in hidden}
+            for k in ("input_payload", "strategy_payload", "payload"):
+                if isinstance(d.get(k), str):
+                    try:
+                        d[k] = json.loads(d[k])
+                    except ValueError:
+                        pass
+            out.append(d)
+        return out
+
+    with get_connection(db_path) as conn:
+        tables = {
+            "deposits": "SELECT * FROM user_deposits WHERE owner_key = ? ORDER BY id",
+            "equity_holdings": "SELECT * FROM equity_holdings WHERE owner_key = ? ORDER BY id",
+            "rate_alerts": "SELECT * FROM rate_alerts WHERE owner_key = ? ORDER BY id",
+            "plans": (
+                "SELECT r.id AS request_id, r.mode, r.prompt_text, r.input_payload, r.created_at, s.policy_stance, s.strategy_payload "
+                "FROM planner_requests r JOIN strategy_responses s ON s.request_id = r.id WHERE r.owner_key = ? ORDER BY r.id"
+            ),
+            "feedback": "SELECT * FROM user_feedback WHERE owner_key = ? ORDER BY id",
+            "notifications": "SELECT * FROM notification_outbox WHERE owner_key = ? ORDER BY id",
+            "learned_preferences": "SELECT * FROM learned_preferences WHERE owner_key = ?",
+        }
+        data = {name: clean(conn.execute(sql, (owner,)).fetchall()) for name, sql in tables.items()}
+        g = conn.execute("SELECT google_sub FROM users WHERE id = ?", (user_id,)).fetchone()
+    profile_keys = (
+        "display_name", "email", "phone", "language", "tax_slab", "is_senior", "notify_channel",
+        "role", "status", "created_at", "consent_at", "approved_at",
+    )
+    return {
+        "exported_at": utc_now_iso(),
+        "profile": {k: user.get(k) for k in profile_keys if k in user},
+        "sign_in": {"provider": "Google", "google_account_id": g["google_sub"] if g else None},
+        **data,
+    }
+
+
+def upsert_google_user(
+    sub: str, email: str, name: str, superadmin_email: str = "", db_path: Path = DB_PATH
+) -> tuple[dict[str, Any], bool]:
+    """Find the account for a Google identity, or create it. Returns (user, created).
+
+    The very first sign-in whose verified email equals ``superadmin_email`` becomes SUPERADMIN, but only
+    while no active SUPERADMIN exists; everyone else is a USER. Email changes at Google just update our copy.
+    """
+    email = email.strip().lower()
+    with get_connection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT id FROM users WHERE google_sub = ?", (sub,)).fetchone()
+        if row:
+            conn.execute("UPDATE users SET email = ?, email_verified = 1 WHERE id = ?", (email, row["id"]))
+            if superadmin_email and email == superadmin_email.strip().lower():
+                # The operator-configured owner email (verified by Google) always keeps the owner role, so a
+                # mistaken role change can never lock the owner out of their own product.
+                conn.execute("UPDATE users SET role = 'SUPERADMIN' WHERE id = ? AND status = 'ACTIVE' AND role != 'SUPERADMIN'", (row["id"],))
+            uid, created = int(row["id"]), False
+        else:
+            has_owner = conn.execute("SELECT 1 FROM users WHERE role = 'SUPERADMIN' AND status != 'RETIRED'").fetchone()
+            role = "SUPERADMIN" if (superadmin_email and email == superadmin_email.strip().lower() and not has_owner) else "USER"
+            username = "g" + _sha("googleuser", sub)[:15]
+            cur = conn.execute(
+                "INSERT INTO users (username, display_name, role, email, phone, notify_channel, password_hash, email_verified, "
+                "google_sub, status, language, created_at) VALUES (?, ?, ?, ?, '', 'IN_APP', '!', 1, ?, 'PENDING_CONSENT', '', ?)",
+                (username, (name or email.split("@")[0])[:60], role, email, sub, utc_now_iso()),
+            )
+            uid, created = int(cur.lastrowid), True
+    user = get_user_full(uid, db_path=db_path)
+    assert user is not None
+    return user, created
+
+
+def complete_consent_and_profile(
+    user_id: int,
+    display_name: str,
+    language: str,
+    tax_slab: int | None,
+    is_senior: bool,
+    phone: str,
+    approval_required: bool,
+    db_path: Path = DB_PATH,
+) -> dict[str, Any] | None:
+    """User's own step: accept the consent notice and give basic details. Moves PENDING_CONSENT onward.
+    Returns None if the account is not waiting for consent, or the approval queue is full."""
+    with get_connection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT role, status FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row or row["status"] != "PENDING_CONSENT":
+            return None
+        needs_approval = approval_required and row["role"] != "SUPERADMIN"
+        if needs_approval:
+            pending = conn.execute("SELECT COUNT(*) AS n FROM users WHERE status = 'PENDING_APPROVAL'").fetchone()["n"]
+            if int(pending) >= MAX_PENDING_APPROVALS:
+                return None
+        now = utc_now_iso()
+        conn.execute(
+            "UPDATE users SET display_name = ?, language = ?, tax_slab = ?, is_senior = ?, phone = ?, consent_at = ?, status = ?, "
+            "approved_at = CASE WHEN ? THEN NULL ELSE ? END WHERE id = ?",
+            (
+                display_name[:60], language, tax_slab, 1 if is_senior else 0, phone[:20], now,
+                "PENDING_APPROVAL" if needs_approval else "ACTIVE",
+                1 if needs_approval else 0, now, user_id,
+            ),
+        )
+    return get_user_full(user_id, db_path=db_path)
+
+
+def decide_user_approval(user_id: int, approve: bool, actor_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    """SuperAdmin decision on a PENDING_APPROVAL account. Returns the updated user or None."""
+    with get_connection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT status FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row or row["status"] != "PENDING_APPROVAL":
+            return None
+        conn.execute(
+            "UPDATE users SET status = ?, approved_at = ?, approved_by = ? WHERE id = ?",
+            ("ACTIVE" if approve else "DECLINED", utc_now_iso(), actor_id, user_id),
+        )
+    return get_user_full(user_id, db_path=db_path)
+
+
+def set_user_suspended(user_id: int, suspended: bool, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    """Suspend an ACTIVE USER, or reinstate a SUSPENDED one. The SuperAdmin account cannot be suspended."""
+    want_from, want_to = ("ACTIVE", "SUSPENDED") if suspended else ("SUSPENDED", "ACTIVE")
+    with get_connection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT role, status FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row or row["role"] != "USER" or row["status"] != want_from:
+            return None
+        conn.execute("UPDATE users SET status = ? WHERE id = ?", (want_to, user_id))
+        if suspended:
+            conn.execute("DELETE FROM sessions WHERE user_id = ? OR pending_user_id = ?", (user_id, user_id))
+    return get_user_full(user_id, db_path=db_path)
+
+
+def list_pending_users(limit: int = 50, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, display_name, email, language, created_at FROM users WHERE status = 'PENDING_APPROVAL' ORDER BY id LIMIT ?",
+            (max(1, min(int(limit), 200)),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def attach_pending_user_to_session(session_id: str, user_id: int, db_path: Path = DB_PATH) -> str:
+    """Sign-in for an account that is not ACTIVE yet (consent / approval pending, declined, suspended).
+
+    The session records the identity in ``pending_user_id`` only. Every data path keys off ``sessions.user_id``,
+    so such a session behaves exactly like a guest everywhere: default-deny by construction.
+    """
+    new_sid = str(uuid.uuid4())
+    now = utc_now_iso()
+    with get_connection(db_path) as conn:
+        conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
+        conn.execute(
+            "INSERT INTO sessions (session_id, user_id, created_at, last_seen_at, consent_analytics, pending_user_id) VALUES (?, NULL, ?, ?, 0, ?)",
+            (new_sid, now, now, user_id),
+        )
+    return new_sid
+
+
+def get_pending_identity(session_id: str, db_path: Path = DB_PATH) -> tuple[dict[str, Any] | None, bool]:
+    """Returns (user, promoted). If the waiting account has meanwhile become ACTIVE, the session is upgraded
+    to a normal signed-in session and promoted=True is returned."""
+    import os
+    idle_limit = max(60, int(os.environ.get("VAULTSTEP_IDLE_TIMEOUT_SECONDS", "900")))
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT pending_user_id, last_seen_at, user_id FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+        if not row or not row["pending_user_id"] or row["user_id"]:
+            return None, False
+        try:
+            last = datetime.fromisoformat(str(row["last_seen_at"]).replace("Z", "+00:00"))
+            if (datetime.now(timezone.utc) - last).total_seconds() > idle_limit:
+                conn.execute("UPDATE sessions SET pending_user_id = NULL WHERE session_id = ?", (session_id,))
+                return None, False
+        except ValueError:
+            pass
+        conn.execute("UPDATE sessions SET last_seen_at = ? WHERE session_id = ?", (utc_now_iso(), session_id))
+        uid = int(row["pending_user_id"])
+        user = conn.execute(f"SELECT {_FULL_USER_COLS} FROM users WHERE id = ?", (uid,)).fetchone()
+        if not user:
+            conn.execute("UPDATE sessions SET pending_user_id = NULL WHERE session_id = ?", (session_id,))
+            return None, False
+        user = dict(user)
+        if user["status"] == "ACTIVE":
+            conn.execute("UPDATE sessions SET user_id = ?, pending_user_id = NULL WHERE session_id = ?", (uid, session_id))
+            return user, True
+        return user, False
+
+
+def clear_pending_identity(session_id: str, db_path: Path = DB_PATH) -> None:
+    with get_connection(db_path) as conn:
+        conn.execute("UPDATE sessions SET pending_user_id = NULL WHERE session_id = ?", (session_id,))
+
+
+_AUDIT_ACTIONS = {
+    "rates.publish", "users.change_role", "users.delete", "guests.purge",
+    "invite.create", "invite.revoke", "invite.redeem", "invite.redeem_failed",
+    "users.approve", "users.decline", "users.suspend", "users.reinstate", "settings.approval_mode",
+}
+
+
+def record_admin_audit(
+    actor: dict[str, Any],
+    action: str,
+    target: str = "",
+    detail: str = "",
+    db_path: Path = DB_PATH,
+) -> None:
+    """Append-only trail of privileged actions. Never put passwords, codes, keys or money amounts in `detail`."""
+    if action not in _AUDIT_ACTIONS:
+        raise ValueError("Unknown audit action")
+    with get_connection(db_path) as conn:
+        conn.execute(
+            "INSERT INTO admin_audit_log (created_at, actor_user_id, actor_username, actor_role, action, target, detail) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (utc_now_iso(), int(actor["id"]), str(actor["username"]), str(actor["role"]), action, target[:80], detail[:200]),
+        )
+
+
+def list_admin_audit(limit: int = 50, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT created_at, actor_username, actor_role, action, target, detail FROM admin_audit_log ORDER BY id DESC LIMIT ?",
+            (max(1, min(int(limit), 200)),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
 def admin_update_user_role(user_id: int, new_role: str, db_path: Path = DB_PATH) -> bool:
     with get_connection(db_path) as conn:
         cur = conn.execute("UPDATE users SET role = ? WHERE id = ?", (new_role, user_id))
@@ -1752,7 +2326,8 @@ def admin_delete_user(user_id: int, db_path: Path = DB_PATH) -> bool:
             (f"DELETE FROM {tbl} WHERE owner_key = ?", (user_owner,))
             for tbl in ("notification_outbox", "user_deposits", "equity_holdings", "rate_alerts", "user_feedback", "strategy_responses", "planner_requests", "learned_preferences")
         ]
-        stmts.append(("DELETE FROM sessions WHERE user_id = ?", (user_id,)))
+        stmts.append(("DELETE FROM sessions WHERE user_id = ? OR pending_user_id = ?", (user_id, user_id)))
+        stmts.append(("DELETE FROM email_verifications WHERE user_id = ?", (user_id,)))
         stmts.append(("DELETE FROM users WHERE id = ?", (user_id,)))
         cursors = _execute_batch(conn, stmts)
         return cursors[-1].rowcount > 0
@@ -1791,10 +2366,9 @@ def superadmin_activity_dashboard(
             [
                 (
                     """
-                    SELECT u.id, u.username, u.display_name, u.role, u.created_at,
+                    SELECT u.id, u.username, u.display_name, u.role, u.status, u.created_at,
                            MAX(s.last_seen_at) AS last_seen_at,
                            (SELECT COUNT(*) FROM user_deposits d WHERE d.owner_key = 'user:' || u.id) AS deposit_count,
-                           (SELECT COALESCE(SUM(d.principal_or_monthly_inr), 0) FROM user_deposits d WHERE d.owner_key = 'user:' || u.id) AS deposit_total_inr,
                            (SELECT COUNT(*) FROM planner_requests p WHERE p.owner_key = 'user:' || u.id) AS plans_count,
                            (SELECT MAX(p.created_at) FROM planner_requests p WHERE p.owner_key = 'user:' || u.id) AS last_plan_at,
                            (SELECT p.mode FROM planner_requests p WHERE p.owner_key = 'user:' || u.id ORDER BY p.id DESC LIMIT 1) AS last_plan_mode,
@@ -1824,14 +2398,14 @@ def superadmin_activity_dashboard(
                     (),
                 ),
                 ("SELECT owner_key, mode, prompt_text, created_at FROM planner_requests ORDER BY id DESC LIMIT 25", ()),
-                ("SELECT owner_key, bank_name, deposit_type, principal_or_monthly_inr, created_at FROM user_deposits ORDER BY id DESC LIMIT 20", ()),
+                ("SELECT owner_key, bank_name, deposit_type, created_at FROM user_deposits ORDER BY id DESC LIMIT 20", ()),
                 ("SELECT owner_key, bank_name, direction, target_rate, status, created_at FROM rate_alerts ORDER BY id DESC LIMIT 15", ()),
             ],
         )
         user_rows = c_users.fetchall()
         aggs = c_aggs.fetchone()
 
-        role_counts = {"USER": 0, "SENIOR": 0, "ADMIN": 0, "SUPERADMIN": 0}
+        role_counts = {"USER": 0, "ADMIN": 0, "SUPERADMIN": 0}
         per_user: list[dict[str, Any]] = []
         active_users = 0
         dormant_users = 0
@@ -1841,7 +2415,6 @@ def superadmin_activity_dashboard(
             last_seen = u["last_seen_at"]
             is_dormant = (last_seen is None) or (last_seen < cutoff)
             u["is_dormant"] = is_dormant
-            u["deposit_total_inr"] = round(float(u["deposit_total_inr"] or 0.0), 2)
             per_user.append(u)
             role_counts[u["role"]] = role_counts.get(u["role"], 0) + 1
             if is_dormant:
@@ -1869,7 +2442,7 @@ def superadmin_activity_dashboard(
                     "timestamp": row["created_at"],
                     "actor": actor,
                     "action": f"Deposit ({row['deposit_type']})",
-                    "detail": f"{row['bank_name']} · ₹{float(row['principal_or_monthly_inr']):,.0f}",
+                    "detail": f"{row['bank_name']} ({row['deposit_type']})",
                 }
             )
         for row in c_ra.fetchall():
@@ -1907,4 +2480,8 @@ def superadmin_activity_dashboard(
             "user_pagination": user_pagination,
             "recent_activities": paged_recent,
             "recent_pagination": recent_pagination,
+            "audit_log": list_admin_audit(30, db_path=db_path),
+            "pending_invites": list_pending_invites(db_path=db_path),
+            "pending_users": list_pending_users(db_path=db_path),
+            "approval_required": get_approval_required(db_path),
         }

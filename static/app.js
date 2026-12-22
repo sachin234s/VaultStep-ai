@@ -13,7 +13,7 @@
   }
 
   function isAdminRole(role) {
-    return role === "ADMIN" || role === "SUPERADMIN";
+    return role === "SUPERADMIN";
   }
 
   function esc(val) {
@@ -98,6 +98,7 @@
         const err = new Error(data.error || "Request failed");
         err.fieldErrors = data.field_errors || {};
         err.status = resp.status;
+        err.code = data.code || "";
         throw err;
       }
       return data;
@@ -676,19 +677,46 @@
     const admConfirm = document.getElementById("adm-confirm");
     const admBtn = document.getElementById("adm-publish");
     if (admConfirm) admConfirm.addEventListener("change", () => { admBtn.disabled = !admConfirm.checked; });
-    getSessionSnapshot().then((sess) => {
+    const admReauth = document.getElementById("adm-reauth");
+    const admStatus = document.getElementById("adm-status");
+    const showAdmStatus = (key) => { if (admStatus) { admStatus.classList.remove("hidden"); admStatus.textContent = t(key); } };
+    // Coming back from the Google re-login: say whether it worked, then tidy the address bar.
+    const reauthQ = new URLSearchParams(window.location.search).get("reauth");
+    if (reauthQ) {
+      history.replaceState(null, "", window.location.pathname);
+    }
+    getSessionSnapshot(Boolean(reauthQ)).then((sess) => {
       const box = document.getElementById("admin-rate-box");
-      if (box && sess.current_user && isAdminRole(sess.current_user.role)) box.classList.remove("hidden");
+      if (!(box && sess.current_user && isAdminRole(sess.current_user.role))) return;
+      box.classList.remove("hidden");
+      if (admReauth) admReauth.classList.toggle("hidden", Boolean(sess.reauth_fresh));
+      if (reauthQ === "ok" && sess.reauth_fresh) showAdmStatus("rx_adm_reauth_ok");
+      else if (reauthQ) showAdmStatus("rx_adm_reauth_fail");
     }).catch(() => {});
     if (admForm) {
       admForm.addEventListener("submit", async (e) => {
         e.preventDefault();
         if (!admConfirm.checked) return;
+        if (admReauth && !admReauth.classList.contains("hidden")) {
+          admReauth.querySelector("a")?.focus();  // re-login first; the server would refuse anyway
+          return;
+        }
         await withButtonBusy(admBtn, t("busy_updating"), async () => {
-          const res = await apiFetch("/api/admin/rates/update", {
-            method: "POST",
-            body: JSON.stringify({ bank_id: document.getElementById("adm-bank").value, delta_bps: Number(document.getElementById("adm-delta").value) }),
-          });
+          let res;
+          try {
+            res = await apiFetch("/api/admin/rates/update", {
+              method: "POST",
+              body: JSON.stringify({ bank_id: document.getElementById("adm-bank").value, delta_bps: Number(document.getElementById("adm-delta").value) }),
+            });
+          } catch (err) {
+            if (err && err.code === "reauth_required") {
+              if (admReauth) { admReauth.classList.remove("hidden"); admReauth.querySelector("a")?.focus(); }
+              if (admStatus) admStatus.classList.add("hidden");  // the notice already says what to do
+            } else {
+              showAdmStatus("rx_adm_fail");
+            }
+            return;
+          }
           const s = res.published;
           const st = document.getElementById("adm-status");
           st.classList.remove("hidden");
@@ -1292,8 +1320,6 @@
   // ======================== ACCOUNT / ROLE PAGE LOGIC ========================
   const accountCard = document.getElementById("account-status-card");
   if (accountCard) {
-    const adminPanel = document.getElementById("admin-users-panel");
-    const adminTbody = document.querySelector("#admin-users-table tbody");
     const adminSummary = document.getElementById("admin-guest-summary");
     const adminInviteHint = document.getElementById("admin-invite-hint");
     const adminStatus = document.getElementById("admin-action-status");
@@ -1309,17 +1335,10 @@
     const notifyOutboxPager = document.getElementById("notify-outbox-pager");
     const superUsersPager = document.getElementById("superadmin-users-pager");
     const superRecentPager = document.getElementById("superadmin-recent-pager");
-    const adminUsersPager = document.getElementById("admin-users-pager");
-    const regRoleSel = document.getElementById("reg_role");
-    const adminCodeBox = document.getElementById("reg_admin_code_box");
-    const bootstrapHint = document.getElementById("reg_bootstrap_hint");
-    let hasAdmin = false;
-    let hasSuperAdmin = false;
     let activeActorRole = null;
     let currOutboxPage = 1;
     let currSuperUsersPage = 1;
     let currSuperRecentPage = 1;
-    let currAdminPage = 1;
 
     function renderNotificationOutbox(items, pagination) {
       if (!notifyOutboxTbody) return;
@@ -1365,7 +1384,7 @@
         const s = dash.summary;
         superPanel.classList.remove("hidden");
         if (superDashSub) {
-          superDashSub.textContent = `Roles: USER (${s.role_counts.USER || 0}) · SENIOR (${s.role_counts.SENIOR || 0}) · ADMIN (${s.role_counts.ADMIN || 0}) · SUPERADMIN (${s.role_counts.SUPERADMIN || 0})`;
+          superDashSub.textContent = `Members: ${s.role_counts.USER || 0} · Owner: ${s.role_counts.SUPERADMIN || 0}`;
         }
         if (superKpiGrid) {
           superKpiGrid.innerHTML = `
@@ -1383,16 +1402,34 @@
                     <td><strong>@${esc(u.username)}</strong><div class="muted">${esc(u.display_name)}</div></td>
                     <td><span class="pill">${esc(u.role)}</span></td>
                     <td><span class="${u.is_dormant ? "badge-notice" : "badge-active"}">${u.is_dormant ? "Dormant" : "Active"}</span></td>
-                    <td>${u.deposit_count} (${formatINR(u.deposit_total_inr)})</td>
+                    <td>${u.deposit_count}</td>
                     <td>${u.plans_count}</td>
                     <td>${u.alerts_count}</td>
                     <td>${u.feedback_count}</td>
                     <td>${esc(u.last_plan_at || u.last_seen_at || u.created_at || "-")}</td>
+                    <td>${u.role === "SUPERADMIN" ? "" : (u.status === "SUSPENDED"
+                      ? `<button type="button" class="btn btn-secondary btn-sm" data-suspend="0" data-uid="${Number(u.id)}">${esc(t("acc4_ap_reinstate"))}</button>`
+                      : u.status === "ACTIVE"
+                        ? `<button type="button" class="btn btn-secondary btn-sm" data-suspend="1" data-uid="${Number(u.id)}">${esc(t("acc4_ap_suspend"))}</button>`
+                        : `<span class="muted">${esc(u.status || "")}</span>`)
+                      + ` <button type="button" class="btn btn-secondary btn-sm" data-delete="${Number(u.id)}">${esc(t("acc4_ap_delete"))}</button>`}</td>
                   </tr>`
                 )
                 .join("")
-            : '<tr><td colspan="8" class="muted">No registered user activity yet.</td></tr>';
+            : '<tr><td colspan="9" class="muted">No registered user activity yet.</td></tr>';
           renderPager(superUsersPager, dash.user_pagination, (p) => loadSuperAdminDashboard(p, currSuperRecentPage));
+        }
+        renderPendingUsers(dash.pending_users || [], dash.approval_required);
+        const auditBody = document.querySelector("#superadmin-audit-table tbody");
+        if (auditBody) {
+          const rows = dash.audit_log || [];
+          auditBody.innerHTML = rows.length
+            ? rows
+                .map(
+                  (a) => `<tr><td>${esc(a.created_at)}</td><td><strong>@${esc(a.actor_username)}</strong> (${esc(a.actor_role)})</td><td>${esc(a.action)}</td><td>${esc(a.target)}${a.detail ? " · " + esc(a.detail) : ""}</td></tr>`
+                )
+                .join("")
+            : `<tr><td colspan="4" class="muted">${esc(t("acc2_audit_empty"))}</td></tr>`;
         }
         if (superRecentTbody) {
           superRecentTbody.innerHTML = dash.recent_activities.length
@@ -1419,129 +1456,6 @@
       btnRefreshSuper.addEventListener("click", () => loadSuperAdminDashboard(1, 1));
     }
 
-    function syncAdminRegistrationUI() {
-      if (!regRoleSel) return;
-      const superOpt = regRoleSel.querySelector('option[value="SUPERADMIN"]');
-      if (superOpt) {
-        superOpt.disabled = hasSuperAdmin;
-        superOpt.textContent = hasSuperAdmin
-          ? "Super Admin (SUPERADMIN — Already Active; Sign In Left)"
-          : "Super Admin (SUPERADMIN — First-User Owner Setup)";
-        if (hasSuperAdmin && regRoleSel.value === "SUPERADMIN") {
-          regRoleSel.value = "USER";
-        }
-      }
-      const roleVal = regRoleSel.value;
-      const needInvite = (roleVal === "ADMIN" || (roleVal === "SUPERADMIN" && !hasSuperAdmin)) && hasAdmin;
-      if (adminCodeBox) {
-        adminCodeBox.classList.toggle("hidden", !needInvite);
-      }
-      if (bootstrapHint) {
-        if (!hasAdmin && isAdminRole(roleVal)) {
-          bootstrapHint.textContent =
-            "First-User Bootstrap Active: No invite code required because no Admin/SuperAdmin exists yet.";
-          bootstrapHint.classList.remove("hidden");
-        } else if (needInvite) {
-          bootstrapHint.textContent =
-            "An Admin already exists. Enter the Admin Invite Code or ask an existing Admin/SuperAdmin to promote your account.";
-          bootstrapHint.classList.remove("hidden");
-        } else {
-          bootstrapHint.classList.add("hidden");
-        }
-      }
-    }
-
-    function renderAdminUsers(data, currentUserId) {
-      if (!adminPanel || !adminTbody) return;
-      if (adminSummary) {
-        adminSummary.textContent = `Registered users: ${data.total_users != null ? data.total_users : data.users.length} • Guest sessions: ${data.guest_sessions_total} (${data.dormant_guest_sessions} dormant)`;
-      }
-      if (adminInviteHint) {
-        if (data.admin_invite_code) {
-          adminInviteHint.innerHTML = `Secondary Admin Invite Code: <code>${esc(data.admin_invite_code)}</code> (share with co-admins or promote any user below).`;
-          adminInviteHint.classList.remove("hidden");
-        } else {
-          adminInviteHint.classList.add("hidden");
-        }
-      }
-      adminTbody.innerHTML = data.users
-        .map((u) => {
-          const isSelf = Number(u.id) === Number(currentUserId);
-          const lockedSuper = u.role === "SUPERADMIN" && activeActorRole !== "SUPERADMIN";
-          const disableActions = isSelf || lockedSuper;
-          const canAssignSuper = activeActorRole === "SUPERADMIN" || u.role === "SUPERADMIN";
-          return `<tr>
-            <td><strong>@${esc(u.username)}</strong>${isSelf ? ' <span class="pill">You</span>' : ""}</td>
-            <td>${esc(u.display_name)}</td>
-            <td>
-              <select class="admin-role-select" data-uid="${u.id}" ${disableActions ? "disabled" : ""}>
-                <option value="USER" ${u.role === "USER" ? "selected" : ""}>USER</option>
-                <option value="SENIOR" ${u.role === "SENIOR" ? "selected" : ""}>SENIOR</option>
-                <option value="ADMIN" ${u.role === "ADMIN" ? "selected" : ""}>ADMIN</option>
-                ${canAssignSuper ? `<option value="SUPERADMIN" ${u.role === "SUPERADMIN" ? "selected" : ""}>SUPERADMIN</option>` : ""}
-              </select>
-            </td>
-            <td>${u.deposit_count}</td>
-            <td><span class="${u.is_dormant ? "badge-notice" : "badge-active"}">${u.is_dormant ? "Dormant" : "Active"}</span></td>
-            <td>
-              <button type="button" class="btn btn-secondary btn-sm admin-del-btn" data-uid="${u.id}" ${disableActions ? "disabled" : ""}>Delete</button>
-            </td>
-          </tr>`;
-        })
-        .join("");
-
-      adminTbody.querySelectorAll(".admin-role-select").forEach((sel) => {
-        sel.addEventListener("change", async () => {
-          adminStatus.classList.add("hidden");
-          try {
-            const res = await apiFetch("/api/admin/users/role", {
-              method: "POST",
-              body: JSON.stringify({ user_id: Number(sel.dataset.uid), role: sel.value }),
-            });
-            adminStatus.textContent = "Updated user role.";
-            adminStatus.classList.remove("hidden");
-            renderAdminUsers(res.summary, currentUserId);
-            if (activeActorRole === "SUPERADMIN") loadSuperAdminDashboard().catch(() => {});
-          } catch (err) {
-            adminStatus.textContent = err.message;
-            adminStatus.classList.remove("hidden");
-          }
-        });
-      });
-
-      adminTbody.querySelectorAll(".admin-del-btn").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          adminStatus.classList.add("hidden");
-          try {
-            const res = await apiFetch("/api/admin/users/delete", {
-              method: "POST",
-              body: JSON.stringify({ user_id: Number(btn.dataset.uid) }),
-            });
-            adminStatus.textContent = "Deleted user account and associated data.";
-            adminStatus.classList.remove("hidden");
-            renderAdminUsers(res.summary, currentUserId);
-            if (activeActorRole === "SUPERADMIN") loadSuperAdminDashboard().catch(() => {});
-          } catch (err) {
-            adminStatus.textContent = err.message;
-            adminStatus.classList.remove("hidden");
-          }
-        });
-      });
-      renderPager(adminUsersPager, data.pagination, (p) => loadAdminUsers(currentUserId, p));
-    }
-
-    async function loadAdminUsers(currentUserId, page = currAdminPage) {
-      if (!adminPanel) return;
-      currAdminPage = page;
-      try {
-        const data = await apiFetch(`/api/admin/users?page=${page}&page_size=10`, { method: "GET" });
-        adminPanel.classList.remove("hidden");
-        renderAdminUsers(data, currentUserId);
-      } catch (_) {
-        adminPanel.classList.add("hidden");
-      }
-    }
-
     const btnPurge = document.getElementById("btn-purge-dormant");
     if (btnPurge) {
       btnPurge.addEventListener("click", async () => {
@@ -1551,38 +1465,31 @@
             adminStatus.textContent = `Purged ${res.purged.purged_guest_sessions} dormant guest session(s).`;
             adminStatus.classList.remove("hidden");
           }
-          const sess = lastSessionSnapshot || await getSessionSnapshot();
-          if (sess && sess.current_user) {
-            renderAdminUsers(res.summary, sess.current_user.id);
-            if (sess.current_user.role === "SUPERADMIN") loadSuperAdminDashboard().catch(() => {});
-          }
+          loadSuperAdminDashboard().catch(() => {});
         });
       });
     }
 
     async function refreshAccountStatus(forceRefresh = false) {
       const sess = await getSessionSnapshot(forceRefresh);
-      hasAdmin = Boolean(sess.has_admin);
-      hasSuperAdmin = Boolean(sess.has_superadmin);
       activeActorRole = sess.current_user ? sess.current_user.role : null;
-      syncAdminRegistrationUI();
       if (sess.current_user) {
         const u = sess.current_user;
         accountCard.innerHTML = `
           <div class="label-with-hint">
             <div>
-              <strong>Signed in as ${esc(u.display_name)} (@${esc(u.username)})</strong>
-              <span class="pill">Role: ${esc(u.role)}</span>
-              <div class="muted">Deposits tracked: ${sess.portfolio_summary.total_deposits} • Saved plans: ${(sess.history || []).length} • Rate alerts: ${(sess.alerts || []).length}</div>
+              <strong>${esc(tpl("acc2_signed_in_as", { name: u.display_name, user: "@" + u.username }))}</strong>
+              <span class="pill">${esc(u.role)}</span>
+              <div class="muted">${esc(tpl("acc2_stats", { d: sess.portfolio_summary.total_deposits, p: (sess.history || []).length, a: (sess.alerts || []).length }))}</div>
             </div>
-            <button id="btn-logout" type="button" class="btn btn-secondary btn-sm">Sign Out</button>
+            <button id="btn-logout" type="button" class="btn btn-secondary btn-sm">${esc(t("acc2_signout"))}</button>
           </div>
         `;
         document.getElementById("btn-logout").addEventListener("click", async () => {
           const lo = await apiFetch("/api/auth/logout", { method: "POST", body: "{}" });
           updateCsrfToken(lo.csrf_token);
           sessionStorage.removeItem("vs_byok_gemini_key");
-          ["byok-gemini-key", "login_username", "login_password", "login_totp_code", "mfa-verify-code", "mfa-disable-code"].forEach((id) => {
+          ["byok-gemini-key"].forEach((id) => {
             const el = document.getElementById(id);
             if (el) el.value = "";
           });
@@ -1604,44 +1511,241 @@
         } else if (superPanel) {
           superPanel.classList.add("hidden");
         }
-        if (isAdminRole(u.role)) {
-          parallelLoads.push(loadAdminUsers(u.id));
-        } else if (adminPanel) {
-          adminPanel.classList.add("hidden");
-        }
         if (parallelLoads.length) await Promise.all(parallelLoads);
       } else {
         if (notifyPanel) notifyPanel.classList.add("hidden");
         if (superPanel) superPanel.classList.add("hidden");
-        if (!hasAdmin) {
-          accountCard.innerHTML = `
-            <div class="label-with-hint">
-              <div>
-                <strong>First-Time Setup: No Admin / SuperAdmin Exists Yet</strong>
-                <div class="muted">You are the first administrator. Create your <code>SUPERADMIN</code> (or <code>ADMIN</code>) account on the right — no invite code needed!</div>
-              </div>
-              <button id="btn-bootstrap-superadmin" type="button" class="btn btn-primary btn-sm">Setup First SuperAdmin</button>
-            </div>
-          `;
-          const bootBtn = document.getElementById("btn-bootstrap-superadmin");
-          if (bootBtn && regRoleSel) {
-            bootBtn.addEventListener("click", () => {
-              regRoleSel.value = "SUPERADMIN";
-              syncAdminRegistrationUI();
-              const uname = document.getElementById("reg_username");
-              if (uname) uname.focus();
-            });
-          }
-        } else {
-          accountCard.innerHTML = `<strong>Guest Session Active</strong><div class="muted">An Admin / SuperAdmin account already exists on this server. Please <strong>Sign In on the left</strong> with your existing SuperAdmin credentials, or create a <code>USER</code> / <code>SENIOR</code> account on the right.</div>`;
-        }
-        if (adminPanel) adminPanel.classList.add("hidden");
+        accountCard.innerHTML = `<strong>${esc(t("acc2_guest_h"))}</strong><div class="muted">${esc(t("acc2_guest_sub"))}</div>`;
+      }
+      syncGoogleAuthUI(sess);
+      syncEraseForm(sess);
+    }
+
+    // Accounts created with Google have no password: they confirm erasure by typing their account email.
+    function syncEraseForm(sess) {
+      const el = document.getElementById("self-delete-password");
+      if (!el) return;
+      const sso = Boolean(sess.google_enabled);
+      el.dataset.mode = sso ? "email" : "password";
+      el.type = sso ? "email" : "password";
+      el.autocomplete = "off";
+      const key = sso ? "acc4_w_erase_ph" : "acc2_ph_pw_confirm";
+      el.setAttribute("data-i18n-placeholder", key);
+      el.placeholder = t(key);
+    }
+
+    // ---- Google sign-in, consent, waiting screens ----
+    let pendingPoll = null;
+    let pendingCount = 0;
+    function syncGoogleAuthUI(sess) {
+      const google = Boolean(sess.google_enabled);
+      const pu = sess.current_user ? null : sess.pending_user;
+      const show = (id, on) => document.getElementById(id)?.classList.toggle("hidden", !on);
+      document.getElementById("acc-auth")?.classList.toggle("acc-auth--google", google);
+      show("acc-card-google", google && !pu);
+      show("acc-card-consent", Boolean(pu && pu.status === "PENDING_CONSENT"));
+      show("acc-card-waiting", Boolean(pu && pu.status !== "PENDING_CONSENT"));
+      show("acc-erase-pending", Boolean(pu));
+      // While waiting for the owner's decision, check quietly so approval takes effect without a manual refresh.
+      const waiting = Boolean(pu && pu.status === "PENDING_APPROVAL");
+      if (waiting && !pendingPoll) {
+        pendingPoll = setInterval(() => { if (!document.hidden) refreshAccountStatus(true).catch(() => {}); }, 8000);
+      } else if (!waiting && pendingPoll) {
+        clearInterval(pendingPoll);
+        pendingPoll = null;
+      }
+      if (!pu) return;
+      if (pu.status === "PENDING_CONSENT") {
+        document.getElementById("consent-email").textContent = tpl("acc4_c_as", { email: pu.email || "" });
+        const nm = document.getElementById("cn_name");
+        if (nm && !nm.value) nm.value = pu.display_name || "";
+        const lg = document.getElementById("cn_lang");
+        if (lg && !lg.dataset.touched) lg.value = i18n.getLang();
+      } else {
+        const key = { PENDING_APPROVAL: "pending", DECLINED: "declined", SUSPENDED: "suspended" }[pu.status] || "declined";
+        document.getElementById("waiting-h").textContent = t("acc4_w_" + key + "_h");
+        document.getElementById("waiting-sub").textContent = t("acc4_w_" + key + "_sub");
       }
     }
 
-    if (regRoleSel) {
-      regRoleSel.addEventListener("change", syncAdminRegistrationUI);
+    (function showSigninError() {
+      let code = "";
+      try {
+        const q = new URLSearchParams(window.location.search);
+        code = q.get("signin_error") || "";
+        if (code) {
+          q.delete("signin_error");
+          const rest = q.toString();
+          window.history.replaceState(null, "", window.location.pathname + (rest ? "?" + rest : ""));
+        }
+      } catch (_) { return; }
+      if (!/^[a-z_]{1,40}$/.test(code)) return;
+      const k = "acc4_e_" + code;
+      const msg = t(k) === k ? t("acc4_e_generic") : t(k);
+      const box = document.getElementById("signin-error");
+      if (box) { box.textContent = msg; box.classList.remove("hidden"); }
+      showToast(msg);
+    })();
+
+    document.getElementById("cn_lang")?.addEventListener("change", (e) => { e.target.dataset.touched = "1"; });
+    const consentForm = document.getElementById("consent-form");
+    consentForm?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById("consent-form-error");
+      errBox.classList.add("hidden");
+      consentForm.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
+      if (!document.getElementById("cn_consent").checked) {
+        consentForm.querySelector('[data-err="consent"]').textContent = t("acc4_c_need_consent");
+        return;
+      }
+      const slab = document.getElementById("cn_slab").value;
+      const lang = document.getElementById("cn_lang").value;
+      await withButtonBusy(consentForm.querySelector('button[type="submit"]'), t("busy_signing_in"), async () => {
+        try {
+          await apiFetch("/api/account/consent", {
+            method: "POST",
+            body: JSON.stringify({
+              consent: true,
+              display_name: document.getElementById("cn_name").value,
+              language: lang,
+              tax_slab: slab === "" ? null : Number(slab),
+              is_senior: document.getElementById("cn_senior").checked,
+              phone: document.getElementById("cn_phone").value,
+            }),
+          });
+          i18n.setLang(lang);
+          await refreshAccountStatus(true);
+        } catch (err) {
+          if (err.status === 503) { errBox.textContent = t("acc4_w_full_sub"); errBox.classList.remove("hidden"); }
+          else renderAuthValidationErrors(consentForm, errBox, err, t("acc4_e_generic"));
+        }
+      });
+    });
+
+    document.getElementById("btn-waiting-signout")?.addEventListener("click", async () => {
+      const lo = await apiFetch("/api/auth/logout", { method: "POST", body: "{}" });
+      updateCsrfToken(lo.csrf_token);
+      await refreshAccountStatus(true);
+    });
+
+    document.getElementById("btn-erase-pending")?.addEventListener("click", async () => {
+      const msg = document.getElementById("erase-pending-msg");
+      msg.textContent = "";
+      try {
+        const r = await apiFetch("/api/account/delete", {
+          method: "POST",
+          body: JSON.stringify({ confirm_email: document.getElementById("erase-confirm-email").value }),
+        });
+        updateCsrfToken(r.csrf_token);
+        document.getElementById("erase-confirm-email").value = "";
+        await refreshAccountStatus(true);
+      } catch (err) {
+        msg.textContent = err.status === 401 ? t("acc4_w_erase_bad") : t("acc4_ap_fail");
+      }
+    });
+
+    // ---- SuperAdmin: approvals, suspend, approval switch ----
+    function renderPendingUsers(list, required) {
+      const sw = document.getElementById("approval-switch");
+      if (sw) sw.checked = Boolean(required);
+      const count = list ? list.length : 0;
+      if (count !== pendingCount) { pendingCount = count; syncAccTabs(); }
+      const note = document.getElementById("approval-msg");
+      if (note) note.textContent = required ? t("acc4_ap_on") : t("acc4_ap_off");
+      const tb = document.querySelector("#pending-users-table tbody");
+      if (!tb) return;
+      tb.innerHTML = list && list.length
+        ? list.map((u) => `<tr><td>${esc(u.display_name)}</td><td>${esc(u.email)}</td><td>${esc(u.created_at)}</td><td>
+            <button type="button" class="btn btn-primary btn-sm" data-decide="1" data-uid="${Number(u.id)}">${esc(t("acc4_ap_approve"))}</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-decide="0" data-uid="${Number(u.id)}">${esc(t("acc4_ap_decline"))}</button></td></tr>`).join("")
+        : `<tr><td colspan="4" class="muted">${esc(t("acc4_ap_none"))}</td></tr>`;
     }
+    async function superAction(url, body) {
+      const note = document.getElementById("approval-msg");
+      try {
+        await apiFetch(url, { method: "POST", body: JSON.stringify(body) });
+        await loadSuperAdminDashboard();
+        if (note) note.textContent = t("acc4_ap_done");
+      } catch (_) {
+        if (note) note.textContent = t("acc4_ap_fail");
+        await loadSuperAdminDashboard();
+      }
+    }
+    document.getElementById("pending-users-table")?.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-decide]");
+      if (b) superAction("/api/superadmin/users/decision", { user_id: Number(b.dataset.uid), approve: b.dataset.decide === "1" });
+    });
+    document.getElementById("superadmin-activity-table")?.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-suspend]");
+      if (b) superAction("/api/superadmin/users/suspend", { user_id: Number(b.dataset.uid), suspended: b.dataset.suspend === "1" });
+    });
+    // Deleting is permanent: the first click arms the button, a second click within 6 seconds confirms.
+    document.getElementById("superadmin-activity-table")?.addEventListener("click", async (e) => {
+      const b = e.target.closest("button[data-delete]");
+      if (!b) return;
+      if (!b.dataset.armed) {
+        b.dataset.armed = "1";
+        b.textContent = t("acc4_ap_delete_confirm");
+        setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = t("acc4_ap_delete"); } }, 6000);
+        return;
+      }
+      const note = document.getElementById("approval-msg");
+      try {
+        await apiFetch("/api/admin/users/delete", { method: "POST", body: JSON.stringify({ user_id: Number(b.dataset.delete) }) });
+        if (note) note.textContent = t("acc4_ap_done");
+      } catch (_) {
+        if (note) note.textContent = t("acc4_ap_fail");
+      }
+      await loadSuperAdminDashboard();
+    });
+    document.getElementById("approval-switch")?.addEventListener("change", (e) => {
+      superAction("/api/superadmin/settings/approval", { required: e.target.checked });
+    });
+
+    // ---- Tabs and sign-in / create-account switch (layout only; panels keep their own logic) ----
+    const accTabs = document.getElementById("acc-tabs");
+    const TAB_ORDER = ["alerts", "security", "privacy", "admin"];
+    let activeTab = "";
+    try { activeTab = sessionStorage.getItem("vs_acc_tab") || ""; } catch (_) {}
+    const panelsFor = (tab) => Array.from(document.querySelectorAll(`.acc-panels > [data-tab="${tab}"]`));
+    const isSignedIn = () => notifyPanel && !notifyPanel.classList.contains("hidden");
+    function syncAccTabs() {
+      if (!accTabs) return;
+      const signedIn = isSignedIn();
+      const privacy = document.getElementById("privacy-panel");
+      if (privacy) privacy.classList.toggle("hidden", !signedIn);
+      const present = signedIn ? TAB_ORDER.filter((tab) => panelsFor(tab).some((el) => !el.classList.contains("hidden"))) : [];
+      if (!present.includes(activeTab)) activeTab = present[0] || "";
+      accTabs.classList.toggle("hidden", !signedIn || present.length < 2);
+      accTabs.textContent = "";
+      present.forEach((tab) => {
+        const b = document.createElement("button");
+        b.type = "button"; b.setAttribute("role", "tab"); b.dataset.tab = tab;
+        b.className = "acc-tab" + (tab === activeTab ? " active" : "");
+        b.setAttribute("aria-selected", tab === activeTab ? "true" : "false");
+        b.textContent = t("acc2_tab_" + tab) + (tab === "admin" && pendingCount ? ` (${pendingCount})` : "");
+        b.addEventListener("click", () => {
+          activeTab = tab;
+          try { sessionStorage.setItem("vs_acc_tab", tab); } catch (_) {}
+          syncAccTabs();
+          if (tab === "admin" && activeActorRole === "SUPERADMIN") loadSuperAdminDashboard().catch(() => {});
+        });
+        accTabs.appendChild(b);
+      });
+      document.getElementById("acc-auth")?.classList.toggle("acc-off", signedIn);
+      TAB_ORDER.forEach((tab) => panelsFor(tab).forEach((el) => el.classList.toggle("acc-off", !signedIn || tab !== activeTab)));
+    }
+    const accObserver = new MutationObserver(() => syncAccTabs());
+    ["notify-settings-panel", "superadmin-dashboard-panel"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) accObserver.observe(el, { attributes: true, attributeFilter: ["class"] });
+    });
+    window.addEventListener("vs:lang-changed", () => { syncAccTabs(); refreshAccountStatus().catch(() => {}); });
+    syncAccTabs();
+    // Keep the owner's approval queue current without a page refresh.
+    const refreshQueue = () => { if (activeActorRole === "SUPERADMIN" && !document.hidden) loadSuperAdminDashboard().catch(() => {}); };
+    setInterval(refreshQueue, 30000);
+    document.addEventListener("visibilitychange", refreshQueue);
 
     function renderAuthValidationErrors(form, errBox, err, fallbackMsg) {
       form.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
@@ -1658,290 +1762,6 @@
         errBox.classList.remove("hidden");
       }
     }
-
-    const loginFormEl = document.getElementById("login-form");
-    const loginTotpRow = document.getElementById("login-totp-row");
-    const loginTotpInput = document.getElementById("login_totp_code");
-    loginFormEl.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const errBox = document.getElementById("login-form-error");
-      const submitBtn = loginFormEl.querySelector('button[type="submit"]');
-      errBox.classList.add("hidden");
-      loginFormEl.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
-      await withButtonBusy(submitBtn, t("busy_signing_in"), async () => {
-        try {
-          const res = await apiFetch("/api/auth/login", {
-            method: "POST",
-            body: JSON.stringify({
-              username: document.getElementById("login_username").value,
-              password: document.getElementById("login_password").value,
-              totp_code: loginTotpInput ? loginTotpInput.value.trim() : "",
-            }),
-          });
-          if (res.mfa_required) {
-            if (loginTotpRow) loginTotpRow.classList.remove("hidden");
-            if (loginTotpInput) loginTotpInput.focus();
-            showToast("Enter your 6-digit authenticator code");
-            return;
-          }
-          if (loginTotpRow) loginTotpRow.classList.add("hidden");
-          if (loginTotpInput) loginTotpInput.value = "";
-          updateCsrfToken(res.csrf_token);
-          await refreshAccountStatus(true);
-        } catch (err) {
-          renderAuthValidationErrors(loginFormEl, errBox, err, "Sign in failed.");
-        }
-      });
-    });
-
-    const btnMfaSetup = document.getElementById("btn-mfa-setup");
-    const btnMfaDisable = document.getElementById("btn-mfa-disable");
-    const btnMfaVerify = document.getElementById("btn-mfa-verify");
-    const btnMfaCopy = document.getElementById("btn-mfa-copy");
-    const mfaSetupBox = document.getElementById("mfa-setup-box");
-    const mfaSecretCode = document.getElementById("mfa-secret-code");
-    const mfaVerifyInput = document.getElementById("mfa-verify-code");
-    const mfaSetupErr = document.getElementById("mfa-setup-error");
-    const mfaDisableBox = document.getElementById("mfa-disable-box");
-    const mfaDisableInput = document.getElementById("mfa-disable-code");
-    const btnMfaDisableConfirm = document.getElementById("btn-mfa-disable-confirm");
-    const mfaDisableErr = document.getElementById("mfa-disable-error");
-    if (btnMfaCopy && mfaSecretCode) {
-      btnMfaCopy.addEventListener("click", async () => {
-        const key = (mfaSecretCode.textContent || "").trim();
-        if (!key) return;
-        try {
-          await navigator.clipboard.writeText(key);
-          showToast("Authenticator key copied");
-        } catch {
-          showToast("Copy failed — please select and copy the key manually.");
-        }
-      });
-    }
-    if (btnMfaSetup) {
-      btnMfaSetup.addEventListener("click", async () => {
-        try {
-          const res = await apiFetch("/api/auth/mfa/setup", { method: "POST", body: JSON.stringify({}) });
-          if (mfaSecretCode) mfaSecretCode.textContent = res.secret || "";
-          if (mfaSetupBox) mfaSetupBox.classList.remove("hidden");
-          if (mfaVerifyInput) mfaVerifyInput.focus();
-        } catch (err) {
-          showToast(err.message || "Unable to start MFA setup.");
-        }
-      });
-    }
-    if (btnMfaVerify) {
-      btnMfaVerify.addEventListener("click", async () => {
-        if (mfaSetupErr) mfaSetupErr.textContent = "";
-        try {
-          await apiFetch("/api/auth/mfa/verify-setup", {
-            method: "POST",
-            body: JSON.stringify({ totp_code: mfaVerifyInput ? mfaVerifyInput.value.trim() : "" }),
-          });
-          if (mfaSetupBox) mfaSetupBox.classList.add("hidden");
-          if (mfaVerifyInput) mfaVerifyInput.value = "";
-          showToast("Authenticator MFA enabled");
-          await refreshAccountStatus(true);
-        } catch (err) {
-          if (mfaSetupErr) mfaSetupErr.textContent = err.message || "Invalid code.";
-        }
-      });
-    }
-    if (btnMfaDisable) {
-      btnMfaDisable.addEventListener("click", () => {
-        if (mfaDisableErr) mfaDisableErr.textContent = "";
-        if (mfaDisableBox) mfaDisableBox.classList.toggle("hidden");
-        if (mfaDisableBox && !mfaDisableBox.classList.contains("hidden") && mfaDisableInput) {
-          mfaDisableInput.focus();
-        }
-      });
-    }
-    if (btnMfaDisableConfirm) {
-      btnMfaDisableConfirm.addEventListener("click", async () => {
-        if (mfaDisableErr) mfaDisableErr.textContent = "";
-        try {
-          await apiFetch("/api/auth/mfa/disable", {
-            method: "POST",
-            body: JSON.stringify({ totp_code: mfaDisableInput ? mfaDisableInput.value.trim() : "" }),
-          });
-          if (mfaDisableBox) mfaDisableBox.classList.add("hidden");
-          if (mfaDisableInput) mfaDisableInput.value = "";
-          showToast("Authenticator MFA disabled");
-          await refreshAccountStatus(true);
-        } catch (err) {
-          if (mfaDisableErr) mfaDisableErr.textContent = err.message || "Unable to disable MFA.";
-        }
-      });
-    }
-
-    function b64urlToBuf(b64url) {
-      const pad = "=".repeat((4 - (b64url.length % 4)) % 4);
-      const bin = atob(b64url.replace(/-/g, "+").replace(/_/g, "/") + pad);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      return bytes.buffer;
-    }
-
-    function bufToB64url(buf) {
-      const bytes = new Uint8Array(buf);
-      let bin = "";
-      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-      return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-    }
-
-    async function refreshPasskeyList() {
-      const listEl = document.getElementById("passkey-list");
-      if (!listEl) return;
-      try {
-        const res = await apiFetch("/api/auth/passkey/list", { method: "POST", body: JSON.stringify({}) });
-        const keys = res.passkeys || [];
-        if (!keys.length) {
-          listEl.textContent = "No passkeys registered yet.";
-          return;
-        }
-        listEl.innerHTML = keys
-          .map(
-            (k) =>
-              `<div class="input-row"><span>${esc(k.label)} (${esc(String(k.created_at || "").slice(0, 10))})</span><button type="button" class="btn btn-secondary btn-sm btn-passkey-del" data-id="${k.id}">Remove</button></div>`
-          )
-          .join("");
-        listEl.querySelectorAll(".btn-passkey-del").forEach((btn) => {
-          btn.addEventListener("click", async () => {
-            await apiFetch("/api/auth/passkey/delete", {
-              method: "POST",
-              body: JSON.stringify({ id: Number(btn.getAttribute("data-id")) }),
-            });
-            showToast("Passkey removed");
-            await refreshPasskeyList();
-          });
-        });
-      } catch {
-        listEl.textContent = "";
-      }
-    }
-
-    const btnPasskeyRegister = document.getElementById("btn-passkey-register");
-    if (btnPasskeyRegister) {
-      btnPasskeyRegister.addEventListener("click", async () => {
-        if (!window.PublicKeyCredential) {
-          showToast("Passkeys / WebAuthn are not supported in this browser.");
-          return;
-        }
-        try {
-          const optRes = await apiFetch("/api/auth/passkey/register-options", { method: "POST", body: JSON.stringify({}) });
-          const pub = optRes.options;
-          pub.challenge = b64urlToBuf(pub.challenge);
-          pub.user.id = b64urlToBuf(pub.user.id);
-          if (Array.isArray(pub.excludeCredentials)) {
-            pub.excludeCredentials = pub.excludeCredentials.map((c) => ({ ...c, id: b64urlToBuf(c.id) }));
-          }
-          const cred = await navigator.credentials.create({ publicKey: pub });
-          const payload = {
-            label: navigator.platform || "Device Passkey",
-            credential: {
-              id: cred.id,
-              rawId: bufToB64url(cred.rawId),
-              type: cred.type,
-              response: {
-                attestationObject: bufToB64url(cred.response.attestationObject),
-                clientDataJSON: bufToB64url(cred.response.clientDataJSON),
-              },
-            },
-          };
-          await apiFetch("/api/auth/passkey/register-verify", { method: "POST", body: JSON.stringify(payload) });
-          showToast("Passkey / Fingerprint registered");
-          await refreshPasskeyList();
-        } catch (err) {
-          showToast(err.message || "Passkey registration cancelled or failed.");
-        }
-      });
-    }
-
-    const btnPasskeyLogin = document.getElementById("btn-passkey-login");
-    if (btnPasskeyLogin) {
-      btnPasskeyLogin.addEventListener("click", async () => {
-        if (!window.PublicKeyCredential) {
-          showToast("Passkeys / WebAuthn are not supported in this browser.");
-          return;
-        }
-        try {
-          const optRes = await apiFetch("/api/auth/passkey/login-options", { method: "POST", body: JSON.stringify({}) });
-          const pub = optRes.options;
-          pub.challenge = b64urlToBuf(pub.challenge);
-          if (Array.isArray(pub.allowCredentials)) {
-            pub.allowCredentials = pub.allowCredentials.map((c) => ({ ...c, id: b64urlToBuf(c.id) }));
-          }
-          const cred = await navigator.credentials.get({ publicKey: pub });
-          const payload = {
-            credential: {
-              id: cred.id,
-              rawId: bufToB64url(cred.rawId),
-              type: cred.type,
-              response: {
-                authenticatorData: bufToB64url(cred.response.authenticatorData),
-                clientDataJSON: bufToB64url(cred.response.clientDataJSON),
-                signature: bufToB64url(cred.response.signature),
-                userHandle: cred.response.userHandle ? bufToB64url(cred.response.userHandle) : null,
-              },
-            },
-          };
-          const res = await apiFetch("/api/auth/passkey/login-verify", { method: "POST", body: JSON.stringify(payload) });
-          if (res.csrf_token) setCsrfToken(res.csrf_token);
-          showToast("Signed in with Passkey");
-          await refreshAccountStatus(true);
-          await refreshPasskeyList();
-        } catch (err) {
-          showToast(err.message || "Passkey sign-in failed.");
-        }
-      });
-    }
-    const btnSaveMfaPolicy = document.getElementById("btn-save-mfa-policy");
-    const superMfaSelect = document.getElementById("superadmin-mfa-policy");
-    const superMfaStatus = document.getElementById("superadmin-mfa-status");
-    if (btnSaveMfaPolicy && superMfaSelect) {
-      btnSaveMfaPolicy.addEventListener("click", async () => {
-        try {
-          const res = await apiFetch("/api/superadmin/mfa-policy", {
-            method: "POST",
-            body: JSON.stringify({ mfa_policy: superMfaSelect.value }),
-          });
-          if (superMfaStatus) superMfaStatus.textContent = `Saved: ${res.mfa_policy}`;
-          showToast(`Platform MFA policy set to ${res.mfa_policy}`);
-        } catch (err) {
-          showToast(err.message || "Failed to update MFA policy.");
-        }
-      });
-    }
-
-    const registerFormEl = document.getElementById("register-form");
-    registerFormEl.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const errBox = document.getElementById("register-form-error");
-      const submitBtn = registerFormEl.querySelector('button[type="submit"]');
-      errBox.classList.add("hidden");
-      registerFormEl.querySelectorAll(".field-error").forEach((el) => (el.textContent = ""));
-      await withButtonBusy(submitBtn, t("busy_creating"), async () => {
-        try {
-          const res = await apiFetch("/api/auth/register", {
-            method: "POST",
-            body: JSON.stringify({
-              username: document.getElementById("reg_username").value,
-              display_name: document.getElementById("reg_display").value,
-              role: document.getElementById("reg_role").value,
-              admin_invite_code: (document.getElementById("reg_admin_code") || {}).value || "",
-              email: (document.getElementById("reg_email") || {}).value || "",
-              phone: (document.getElementById("reg_phone") || {}).value || "",
-              notify_channel: (document.getElementById("reg_notify_channel") || {}).value || "",
-              password: document.getElementById("reg_password").value,
-            }),
-          });
-          updateCsrfToken(res.csrf_token);
-          await refreshAccountStatus(true);
-        } catch (err) {
-          renderAuthValidationErrors(registerFormEl, errBox, err, "Registration failed.");
-        }
-      });
-    });
 
     if (notifyForm) {
       notifyForm.addEventListener("submit", async (e) => {
@@ -2008,7 +1828,7 @@
           try {
             const res = await apiFetch("/api/account/delete", {
               method: "POST",
-              body: JSON.stringify({ password: pw }),
+              body: JSON.stringify(pwEl && pwEl.dataset.mode === "email" ? { confirm_email: pw } : { password: pw }),
             });
             if (pwEl) pwEl.value = "";
             updateCsrfToken(res.csrf_token);
@@ -2050,6 +1870,12 @@
 
   function compactINR(n) {
     const v = Number(n || 0);
+    const lg = i18n.getLang();
+    if (lg !== "en") {
+      if (v >= 10000000) return "₹" + tpl("plnt_unit_cr", { n: (v / 10000000).toFixed(2) });
+      if (v >= 100000) return "₹" + tpl("plnt_unit_l", { n: (v / 100000).toFixed(1) });
+      if (v >= 1000) return "₹" + tpl("plnt_unit_k", { n: Math.round(v / 1000) });
+    }
     if (v >= 10000000) return `₹${(v / 10000000).toFixed(2)}Cr`;
     if (v >= 100000) return `₹${(v / 100000).toFixed(1)}L`;
     if (v >= 1000) return `₹${Math.round(v / 1000)}k`;
@@ -2090,10 +1916,10 @@
     const fill = document.getElementById("wizard-progress-fill");
     const bar = document.querySelector(".wizard-progress-bar");
     const live = document.getElementById("wizard-live-status");
-    const labels = ["Goal", "Amount", "Duration", "Your Plan"];
+    const labels = [t("plnt_st_goal"), t("plnt_st_amount"), t("plnt_st_duration"), t("plnt_st_plan")];
     if (fill) fill.style.width = `${state.step * 25}%`;
     if (bar) bar.setAttribute("aria-valuenow", String(state.step));
-    if (live) live.textContent = `Step ${state.step} of 4 · ${labels[state.step - 1]}`;
+    if (live) live.textContent = tpl("plnt_step_n", { n: state.step, label: labels[state.step - 1] });
     syncUrlAndStorage(push);
     trackFunnel("wizard_step_viewed", state.step);
     const activeH1 = document.querySelector(`#wiz-step-${state.step} h1`);
@@ -2121,8 +1947,8 @@
       if (goalsBuilder) goalsBuilder.classList.toggle("hidden", state.goal !== "goals");
       if (state.goal === "goals") {
         if (stepUpWrap) stepUpWrap.classList.remove("hidden");
-        if (amtTitle) amtTitle.textContent = "How much can you save each month?";
-        if (amtLabel) amtLabel.textContent = "Monthly Savings (₹)";
+        if (amtTitle) amtTitle.textContent = t("plnt_amt_title_goals");
+        if (amtLabel) amtLabel.textContent = t("plnt_amt_lbl_goals");
         if (amtInp && Number(amtInp.value) > 200000) {
           state.amount = 35000;
           amtInp.value = "35000";
@@ -2130,8 +1956,8 @@
         }
       } else {
         if (stepUpWrap) stepUpWrap.classList.add("hidden");
-        if (amtTitle) amtTitle.textContent = "How much are you planning to invest?";
-        if (amtLabel) amtLabel.textContent = "Amount (₹)";
+        if (amtTitle) amtTitle.textContent = t("wiz_s2_h");
+        if (amtLabel) amtLabel.textContent = t("plnt_amt_lbl");
         if (amtSlider) { amtSlider.min = "50000"; amtSlider.max = "5000000"; amtSlider.step = "50000"; }
       }
       const badge = document.getElementById("wiz-amount-compact");
@@ -2147,13 +1973,65 @@
   const stepUpVal = document.getElementById("wiz-stepup-val");
   const seniorToggle = document.getElementById("wiz-senior-toggle");
 
-  document.getElementById("btn-add-goal")?.addEventListener("click", () => {
-    const list = document.getElementById("wiz-goals-list");
-    if (!list || list.querySelectorAll(".wiz-goal-row").length >= 3) return;
+  // Goals builder: starts with one goal; add up to 3, remove any (keeps at least one).
+  const goalListEl = document.getElementById("wiz-goals-list");
+  const tt = (k, fb) => { const v = i18n.t(k); return v === k ? fb : v; };
+  function refreshGoalRows() {
+    if (!goalListEl) return;
+    const rows = goalListEl.querySelectorAll(".wiz-goal-row");
+    rows.forEach((r) => {
+      const rm = r.querySelector(".wg-remove");
+      if (rm) { rm.disabled = rows.length <= 1; rm.setAttribute("aria-label", tt("plnx_goal_remove", "Remove goal")); }
+    });
+    const addBtn = document.getElementById("btn-add-goal");
+    if (addBtn) addBtn.disabled = rows.length >= 3;
+    document.querySelectorAll(".goal-type-chip").forEach((c) => { c.disabled = rows.length >= 3; });
+  }
+  function addWizGoal(name, amt, yrs, quiet) {
+    if (!goalListEl || goalListEl.querySelectorAll(".wiz-goal-row").length >= 3) return;
     const row = document.createElement("div");
     row.className = "input-row wiz-goal-row";
-    row.innerHTML = `<input type="text" class="wg-name" value="Jewellery" placeholder="Goal name" aria-label="Goal name" /><input type="number" class="wg-amt tabular-nums" value="500000" min="5000" step="5000" placeholder="Cost ₹" aria-label="Goal cost" /><select class="wg-yrs" aria-label="Every N years"><option value="1">Every 1Y</option><option value="2">Every 2Y</option><option value="3" selected>Every 3Y</option><option value="5">Every 5Y</option></select>`;
-    list.appendChild(row);
+    const nm = document.createElement("input");
+    nm.type = "text"; nm.className = "wg-name"; nm.value = name; nm.maxLength = 60;
+    nm.setAttribute("aria-label", "Goal name");
+    const am = document.createElement("input");
+    am.type = "number"; am.className = "wg-amt tabular-nums"; am.value = String(amt); am.min = "5000"; am.step = "5000";
+    am.setAttribute("aria-label", "Goal cost");
+    const sel = document.createElement("select");
+    sel.className = "wg-yrs"; sel.setAttribute("aria-label", "Every N years");
+    [1, 2, 3, 5].forEach((y) => { const o = document.createElement("option"); o.value = String(y); o.textContent = tpl("plnt_every_y", { n: y }); if (y === Number(yrs)) o.selected = true; sel.appendChild(o); });
+    const rm = document.createElement("button");
+    rm.type = "button"; rm.className = "btn btn-secondary btn-sm wg-remove"; rm.textContent = "✕";
+    row.append(nm, am, sel, rm);
+    goalListEl.appendChild(row);
+    refreshGoalRows();
+    if (!quiet) nm.focus();
+  }
+  goalListEl?.addEventListener("click", (e) => {
+    const rm = e.target.closest && e.target.closest(".wg-remove");
+    if (!rm || rm.disabled) return;
+    const rows = goalListEl.querySelectorAll(".wiz-goal-row");
+    if (rows.length <= 1) return;
+    rm.closest(".wiz-goal-row").remove();
+    refreshGoalRows();
+    document.getElementById("btn-add-goal")?.focus();
+  });
+  document.getElementById("btn-add-goal")?.addEventListener("click", () => addWizGoal("Custom", 150000, 2));
+  document.querySelectorAll(".goal-type-chip").forEach((c) => {
+    c.addEventListener("click", () => addWizGoal(c.dataset.gname || "Goal", Number(c.dataset.gamt || 100000), Number(c.dataset.gyrs || 2)));
+  });
+  refreshGoalRows();
+  window.addEventListener("vs:lang-changed", refreshGoalRows);
+  window.addEventListener("vs:lang-changed", () => {
+    // Re-apply the parts of the wizard that JS writes (titles, step label, results text).
+    const isGoalsMode = state.goal === "goals";
+    const tl = document.getElementById("wiz-amt-title"), lb = document.getElementById("wiz-amt-label");
+    if (tl) tl.textContent = isGoalsMode ? t("plnt_amt_title_goals") : t("wiz_s2_h");
+    if (lb) lb.textContent = isGoalsMode ? t("plnt_amt_lbl_goals") : t("plnt_amt_lbl");
+    const live = document.getElementById("wizard-live-status");
+    const labs = [t("plnt_st_goal"), t("plnt_st_amount"), t("plnt_st_duration"), t("plnt_st_plan")];
+    if (live && state.step >= 1 && state.step <= 4) live.textContent = tpl("plnt_step_n", { n: state.step, label: labs[state.step - 1] });
+    if (state.step === 4 && lastPlanRaw) renderResults(lastPlanRaw);
   });
 
   if (amtInp && amtSlider) {
@@ -2173,8 +2051,8 @@
           const maxSus = Math.round(f.max_pure_interest_net_inr || 0);
           if (hint) {
             hint.textContent = tVal > maxSus && maxSus > 0
-              ? `Max sustainable ~₹${maxSus.toLocaleString("en-IN")}/mo (target exceeds pure interest)`
-              : `Sustainable: up to ~₹${maxSus.toLocaleString("en-IN")}/mo`;
+              ? tpl("plnt_inc_over", { n: maxSus.toLocaleString("en-IN") })
+              : tpl("plnt_inc_ok", { n: maxSus.toLocaleString("en-IN") });
           }
         } catch {}
       }, 350);
@@ -2244,8 +2122,8 @@
     for (const r of rows) {
       const nm = (r.querySelector(".wg-name")?.value || "").trim();
       const amt = Number(r.querySelector(".wg-amt")?.value || 0);
-      if (!nm) { if (errEl) errEl.textContent = "Enter a name for every goal."; return; }
-      if (amt < 5000) { if (errEl) errEl.textContent = "Each goal cost must be at least ₹5,000."; return; }
+      if (!nm) { if (errEl) errEl.textContent = tt("plnx_goal_name_err", "Enter a name for every goal."); return; }
+      if (amt < 5000) { if (errEl) errEl.textContent = tt("plnx_goal_amt_err", "Each goal cost must be at least ₹5,000."); return; }
     }
     document.getElementById("wiz-step-goals")?.classList.add("hidden");
     runPlan();
@@ -2262,7 +2140,9 @@
     showStep(1);
   });
 
+  let lastPlanRaw = null;
   function renderResults(raw) {
+    lastPlanRaw = raw;
     const data = (raw && raw.strategy) ? raw.strategy : (raw || {});
     const skel = document.getElementById("wiz-skeleton");
     const body = document.getElementById("wiz-results-body");
@@ -2276,16 +2156,16 @@
     const heroCap = document.getElementById("res-hero-caption");
     const assump = document.getElementById("res-assumptions-text");
     if (state.goal === "income") {
-      if (heroNum) heroNum.textContent = `₹${Math.round(s.monthly_net_income_inr || 0).toLocaleString("en-IN")} / mo after tax`;
+      if (heroNum) heroNum.textContent = tpl("plnt_hero_inc", { n: Math.round(s.monthly_net_income_inr || 0).toLocaleString("en-IN") });
       if (heroCap) {
-        let cap = `Projected maturity ${compactINR(s.total_projected_maturity_inr)} at ${s.weighted_avg_rate_pct || 0}% avg`;
+        let cap = tpl("plnt_hero_inc_cap", { mat: compactINR(s.total_projected_maturity_inr), rate: s.weighted_avg_rate_pct || 0 });
         const wantInc = Number(document.getElementById("wiz-target-income")?.value || 0);
         const gotInc = Math.round(s.monthly_net_income_inr || 0);
         if (wantInc > 0 && gotInc > 0 && gotInc < wantInc * 0.995) {
           const needed = Math.ceil((state.amount * wantInc) / gotInc / 10000) * 10000;
-          cap += `. Your target is ₹${Math.round(wantInc).toLocaleString("en-IN")}/mo, so this falls short by ₹${(wantInc - gotInc).toLocaleString("en-IN")}. Reaching it at these rates needs about ${compactINR(needed)}.`;
+          cap += tpl("plnt_hero_short", { want: Math.round(wantInc).toLocaleString("en-IN"), gap: (wantInc - gotInc).toLocaleString("en-IN"), need: compactINR(needed) });
         } else if (wantInc > 0 && gotInc >= wantInc * 0.995) {
-          cap += `. This meets your ₹${Math.round(wantInc).toLocaleString("en-IN")}/mo target.`;
+          cap += tpl("plnt_hero_met", { want: Math.round(wantInc).toLocaleString("en-IN") });
         }
         heroCap.textContent = cap;
       }
@@ -2294,21 +2174,21 @@
         const gross = Math.round(s.monthly_gross_income_inr);
         const net = Math.round(s.monthly_net_income_inr || 0);
         const taxAmt = Math.max(0, gross - net);
-        recEl.textContent = `Gross ₹${gross.toLocaleString("en-IN")} − tax ₹${taxAmt.toLocaleString("en-IN")} = ₹${net.toLocaleString("en-IN")}/mo`;
+        recEl.textContent = tpl("plnt_recon", { g: gross.toLocaleString("en-IN"), t: taxAmt.toLocaleString("en-IN"), n: net.toLocaleString("en-IN") });
       }
     } else if (state.goal === "growth") {
-      if (heroNum) heroNum.textContent = `${compactINR(s.total_projected_maturity_inr)} at maturity`;
-      if (heroCap) heroCap.textContent = `${s.weighted_avg_rate_pct || 0}% weighted rate over ${state.months} months`;
+      if (heroNum) heroNum.textContent = tpl("plnt_hero_growth", { mat: compactINR(s.total_projected_maturity_inr) });
+      if (heroCap) heroCap.textContent = tpl("plnt_hero_growth_cap", { rate: s.weighted_avg_rate_pct || 0, m: state.months });
     } else if (state.goal === "goals") {
-      if (heroNum) heroNum.textContent = `${compactINR(s.projected_5yr_surplus_corpus_inr || s.total_allocated_monthly_inr)} 5-yr surplus`;
-      if (heroCap) heroCap.textContent = `${state.stepUp}% yearly step-up · over 5 years`;
+      if (heroNum) heroNum.textContent = tpl("plnt_hero_goals", { n: compactINR(s.projected_5yr_surplus_corpus_inr || s.total_allocated_monthly_inr) });
+      if (heroCap) heroCap.textContent = tpl("plnt_hero_goals_cap", { p: state.stepUp });
     }
     if (assump) {
-      const rbiMap = { NEUTRAL: "neutral", RATE_CUT_EXPECTED: "rate cut", RATE_HIKE_EXPECTED: "rate hike" };
-      const rbiLabel = rbiMap[state.policy] || "neutral";
-      const goalLbl = state.goal === "income" ? "Monthly income" : state.goal === "growth" ? "Grow money" : "Save for goals";
-      const bankLbl = state.banks.length ? state.banks.map((b) => b.toUpperCase()).join(", ") : "Best rates (auto)";
-      assump.innerHTML = `<div class="input-row" aria-label="Your inputs"><button type="button" class="chip" data-jump="1">${goalLbl}</button><button type="button" class="chip" data-jump="2">${compactINR(state.amount)}</button><button type="button" class="chip" data-jump="3">${state.months}m</button><button type="button" class="chip" data-jump="2">${state.senior ? "60+" : "Under 60"}</button><button type="button" class="chip" id="btn-assump-banks">${bankLbl}</button></div><div class="muted">${state.tax}% tax · RBI outlook: ${rbiLabel}</div>`;
+      const rbiMap = { NEUTRAL: t("plnt_rbi_s_neutral"), RATE_CUT_EXPECTED: t("plnt_rbi_s_cut"), RATE_HIKE_EXPECTED: t("plnt_rbi_s_hike") };
+      const rbiLabel = rbiMap[state.policy] || t("plnt_rbi_s_neutral");
+      const goalLbl = state.goal === "income" ? t("plnt_goal_income") : state.goal === "growth" ? t("plnt_goal_growth") : t("plnt_goal_goals");
+      const bankLbl = state.banks.length ? state.banks.map((b) => b.toUpperCase()).join(", ") : t("plnt_banks_auto");
+      assump.innerHTML = `<div class="input-row" aria-label="Your inputs"><button type="button" class="chip" data-jump="1">${goalLbl}</button><button type="button" class="chip" data-jump="2">${compactINR(state.amount)}</button><button type="button" class="chip" data-jump="3">${state.months}m</button><button type="button" class="chip" data-jump="2">${state.senior ? "60+" : t("plnt_under60")}</button><button type="button" class="chip" id="btn-assump-banks">${bankLbl}</button></div><div class="muted">${tpl("plnt_assump_tail", { tax: state.tax, rbi: rbiLabel })}</div>`;
       assump.querySelectorAll("[data-jump]").forEach((b) => b.addEventListener("click", () => showStep(Number(b.dataset.jump))));
       document.getElementById("btn-assump-banks")?.addEventListener("click", () => document.getElementById("btn-wiz-tune")?.click());
     }
@@ -2332,15 +2212,67 @@
       goalName: x.goal_name || x.name || "",
     }));
 
+    const payLbl = (p) => ({ Monthly: t("plnt_pay_monthly"), Cumulative: t("plnt_pay_cum"), "Monthly RD": t("plnt_pay_rd") }[p] || p);
+    // ---- How this reaches your goal (rule-based, from the plan's own numbers) ----
+    const howCard = document.getElementById("res-how"), howBody = document.getElementById("res-how-body");
+    if (howCard && howBody) {
+      const lines = [];
+      const inr = (n) => Math.round(n || 0).toLocaleString("en-IN");
+      const tenures = planDeposits.map((d) => d.tenure);
+      if (state.goal === "income") {
+        const net = Math.round(s.monthly_net_income_inr || 0);
+        const want = Math.round(Number(document.getElementById("wiz-target-income")?.value || 0));
+        if (want > 0 && net >= want * 0.995) lines.push(tpl("plnt_how_inc_met", { want: inr(want), net: inr(net) }));
+        else if (want > 0 && net > 0) lines.push(tpl("plnt_how_inc_short", { want: inr(want), net: inr(net), gap: inr(want - net), need: compactINR(Math.ceil((state.amount * want) / net / 10000) * 10000) }));
+        else lines.push(tpl("plnt_how_inc_none", { net: inr(net) }));
+        const mon = planDeposits.filter((d) => d.payout === "Monthly"), cum = planDeposits.filter((d) => d.payout !== "Monthly");
+        if (mon.length) lines.push(tpl("plnt_how_inc_mon", { amt: compactINR(mon.reduce((a, d) => a + d.amount, 0)), n: mon.length, gross: inr(s.monthly_gross_income_inr), tax: state.tax }));
+        if (cum.length) lines.push(tpl("plnt_how_inc_cum", { amt: compactINR(cum.reduce((a, d) => a + d.amount, 0)), n: cum.length }));
+        if (tenures.length) lines.push(tpl("plnt_how_inc_end", { m: state.months, first: Math.min(...tenures) }));
+      } else if (state.goal === "growth") {
+        const mat = Number(s.total_projected_maturity_inr || 0);
+        lines.push(tpl("plnt_how_growth", { amt: compactINR(state.amount), mat: compactINR(mat), m: state.months, gain: compactINR(Math.max(0, mat - state.amount)) }));
+        if (tenures.length) lines.push(tpl("plnt_how_growth_tip", { first: Math.min(...tenures), last: Math.max(...tenures) }));
+      } else if (state.goal === "goals") {
+        (data.goal_allocations || []).forEach((g) => {
+          const covered = Number(g.projected_net_maturity_inr || 0) >= Number(g.future_target_inr || 0) * 0.995;
+          lines.push({ goal: tpl("plnt_how_goal", {
+            name: g.goal_name, today: compactINR(g.today_target_inr), future: compactINR(g.future_target_inr), infl: g.inflation_pct, cad: g.cadence_years,
+            rd: inr(g.monthly_rd_required_inr), mo: g.cadence_months, bank: g.bank_name, rate: Number(g.rd_rate_pct || 0).toFixed(2),
+            mat: compactINR(g.projected_net_maturity_inr), verdict: t(covered ? "plnt_how_covered" : "plnt_how_notcovered") }) });
+        });
+        const sur = data.surplus_allocation;
+        if (sur && Number(sur.monthly_rd_required_inr) > 0) lines.push(tpl("plnt_how_surplus", { n: inr(sur.monthly_rd_required_inr) }));
+        if (s.feasible_year_1) lines.push(tpl("plnt_how_fit", { sav: inr(s.year1_monthly_savings_inr), need: inr(s.total_monthly_goal_rd_inr) }));
+        else lines.push(tpl("plnt_how_nofit", { sav: inr(s.year1_monthly_savings_inr), gap: inr(s.year1_shortfall_inr) }));
+      }
+      howBody.textContent = "";
+      lines.forEach((ln) => {
+        const p = document.createElement("p");
+        if (ln && ln.goal) { p.className = "how-goal"; p.textContent = ln.goal; } else p.textContent = ln;
+        howBody.appendChild(p);
+      });
+      howCard.classList.toggle("hidden", !lines.length);
+    }
+    const plainEl = document.getElementById("res-plain-summary");
+    if (plainEl) {
+      const nBanks = new Set(planDeposits.map((d) => d.bank)).size;
+      const common = { amt: compactINR(state.amount), d: planDeposits.length, b: nBanks, m: state.months };
+      plainEl.textContent = state.goal === "income"
+        ? tpl("plnt_plain_income", Object.assign({ n: Math.round(s.monthly_net_income_inr || 0).toLocaleString("en-IN") }, common))
+        : state.goal === "growth"
+          ? tpl("plnt_plain_growth", Object.assign({ mat: compactINR(s.total_projected_maturity_inr) }, common))
+          : tpl("plnt_plain_goals", common);
+    }
     const whereSub = document.getElementById("res-where-sub");
     const whenSub = document.getElementById("res-when-sub");
-    if (whereSub) whereSub.textContent = `${compactINR(state.amount)} is spread across ${planDeposits.length} bank${planDeposits.length === 1 ? "" : "s"} within the ₹5L insured limit.`;
+    if (whereSub) whereSub.textContent = tpl("plnt_where_sub", { amt: compactINR(state.amount), n: planDeposits.length });
     const payKinds = new Set(planDeposits.map((d) => d.payout));
     if (whenSub) whenSub.textContent = state.goal === "income"
       ? (payKinds.has("Monthly") && payKinds.has("Cumulative")
-        ? "Monthly-payout deposits pay interest every month and return your principal on these dates. Cumulative ones pay everything on their date."
-        : payKinds.has("Cumulative") ? "Each deposit pays interest and principal together on these dates." : "Each deposit pays monthly and returns your principal on these dates.")
-      : "Each deposit compounds quarterly and matures on these dates.";
+        ? t("plnt_when_mixed")
+        : payKinds.has("Cumulative") ? t("plnt_when_cum") : t("plnt_when_mon"))
+      : t("plnt_when_grow");
 
     const donut = document.getElementById("res-donut-chart");
     if (donut && !isGoals) {
@@ -2357,14 +2289,14 @@
       const legend = top4.map((d, i) => {
         const pct = Math.round((d.amount / total) * 100);
         const isSfb = d.tier === "SFB";
-        return `<div class="legend-row" data-dep="${d.letter}" tabindex="0"><span><i class="legend-dot legend-dot-${i % 4}"></i> <strong>${d.letter}</strong> · ${esc(d.bank)} (${pct}%)</span><span class="tabular-nums">${compactINR(d.amount)} · ${isSfb ? "⚠ Small finance bank" : "🛡 DICGC"}</span></div>`;
+        return `<div class="legend-row" data-dep="${d.letter}" tabindex="0"><span><i class="legend-dot legend-dot-${i % 4}"></i> <strong>${d.letter}</strong> · ${esc(d.bank)} (${pct}%)</span><span class="tabular-nums">${compactINR(d.amount)} · ${isSfb ? t("plnt_sfb_badge") : t("plnt_dicgc_badge")}</span></div>`;
       }).join("");
       const allSfb = planDeposits.length > 0 && planDeposits.every((d) => d.tier === "SFB");
       const anySfb = planDeposits.some((d) => d.tier === "SFB");
       const sfbNote = anySfb
-        ? `<p class="muted">${allSfb ? "All the banks here are small finance banks. " : ""}Small finance banks are RBI-regulated and insured by DICGC up to ₹5L per bank, like larger banks. They offer higher rates because they compete for deposits, and they carry more risk than big banks. Each amount here stays within the insured limit.</p>`
+        ? `<p class="muted">${allSfb ? t("plnt_sfb_all") : ""}${t("plnt_sfb_note")}</p>`
         : "";
-      donut.innerHTML = `<div class="donut-layout"><svg viewBox="0 0 42 42" width="120" height="120" role="img" aria-label="Where your money goes">${segs}</svg><div class="donut-legend">${legend}</div></div>${sfbNote}`;
+      donut.innerHTML = `<div class="donut-layout"><svg viewBox="0 0 42 42" width="120" height="120" role="img" aria-label="${t("plnt_where")}">${segs}</svg><div class="donut-legend">${legend}</div></div>${sfbNote}`;
     }
 
     const ladder = document.getElementById("res-ladder-chart");
@@ -2379,11 +2311,11 @@
     const checklist = document.getElementById("res-checklist");
     if (checklist) {
       checklist.innerHTML = planDeposits.map((d, i) => {
-        return `<details class="card" data-dep="${d.letter}"><summary><strong>${d.goalName ? `${d.letter} · Open RD for ${esc(d.goalName)} · ${esc(d.bank)}` : `${d.letter} · Open FD · ${esc(d.bank)}`}</strong><div class="muted tabular-nums">${compactINR(d.amount)} | ${d.tenure} mo | ${d.rate.toFixed(2)}%</div></summary><p class="muted">Payout: ${d.payout} · Tier: ${esc(d.tier)}</p>${d.amount < 25000 && !d.goalName ? `<p class="muted">Small amount: check the bank's minimum deposit before opening. You can add it to the largest deposit instead; the plan stays within the insured limit as long as that deposit stays under ₹5L.</p>` : ""}<button type="button" class="btn btn-secondary btn-sm btn-copy-dep" data-copy="${esc(d.bank)} | ${compactINR(d.amount)} | ${d.tenure}m | ${d.rate.toFixed(2)}%">Copy details</button></details>`;
+        return `<details class="card" data-dep="${d.letter}"><summary><strong>${d.goalName ? `${d.letter} · ${tpl("plnt_open_rd", { g: esc(d.goalName), b: esc(d.bank) })}` : `${d.letter} · ${tpl("plnt_open_fd", { b: esc(d.bank) })}`}</strong><div class="muted tabular-nums">${compactINR(d.amount)} | ${d.tenure} ${t("plnt_mo")} | ${d.rate.toFixed(2)}%</div></summary><p class="muted">${tpl("plnt_payout_line", { p: payLbl(d.payout), t: esc(d.tier) })}</p>${d.amount < 25000 && !d.goalName ? `<p class="muted">${t("plnt_small_dep")}</p>` : ""}<button type="button" class="btn btn-secondary btn-sm btn-copy-dep" data-copy="${esc(d.bank)} | ${compactINR(d.amount)} | ${d.tenure}m | ${d.rate.toFixed(2)}%">${t("plnt_copy")}</button></details>`;
       }).join("");
       checklist.querySelectorAll(".btn-copy-dep").forEach((b) => {
         b.addEventListener("click", async () => {
-          try { await navigator.clipboard.writeText(b.dataset.copy || ""); showToast("Deposit details copied"); } catch {}
+          try { await navigator.clipboard.writeText(b.dataset.copy || ""); showToast(t("plnt_copied")); } catch {}
         });
       });
     }
@@ -2411,10 +2343,10 @@
 
     const mathPanel = document.getElementById("res-math-panel");
     if (mathPanel) {
-      const rateStr = s.weighted_avg_rate_pct ? `${s.weighted_avg_rate_pct}% avg rate` : "Engine-optimized RD rates";
-      const taxStr = `${state.tax}% tax slab (${state.senior ? "Senior 60+: ₹1L TDS threshold" : "Under 60: ₹50k TDS threshold"})`;
-      const matStr = s.total_projected_maturity_inr ? `Projected maturity: ${compactINR(s.total_projected_maturity_inr)}` : `5-yr surplus: ${compactINR(s.projected_5yr_surplus_corpus_inr || 0)}`;
-      mathPanel.innerHTML = `<div class="checklist-grid"><div><strong>Compounding:</strong> Quarterly (Indian Bank Standard)</div><div><strong>Rate:</strong> ${rateStr}</div><div><strong>Tax &amp; TDS:</strong> ${taxStr}</div><div><strong>Outcome:</strong> ${matStr}</div></div>`;
+      const rateStr = s.weighted_avg_rate_pct ? tpl("plnt_m_rate_avg", { r: s.weighted_avg_rate_pct }) : t("plnt_m_rate_rd");
+      const taxStr = tpl(state.senior ? "plnt_m_tax_v_s" : "plnt_m_tax_v_u", { tax: state.tax });
+      const matStr = s.total_projected_maturity_inr ? tpl("plnt_m_mat", { n: compactINR(s.total_projected_maturity_inr) }) : tpl("plnt_m_sur", { n: compactINR(s.projected_5yr_surplus_corpus_inr || 0) });
+      mathPanel.innerHTML = `<div class="checklist-grid"><div><strong>${t("plnt_m_comp")}:</strong> ${t("plnt_m_comp_v")}</div><div><strong>${t("plnt_m_rate")}:</strong> ${rateStr}</div><div><strong>${t("plnt_m_tax")}:</strong> ${taxStr}</div><div><strong>${t("plnt_m_out")}:</strong> ${matStr}</div></div>`;
     }
   }
 
@@ -2462,7 +2394,7 @@
       if (body) body.classList.remove("hidden");
       if (errCard) errCard.classList.remove("hidden");
       const msg = document.getElementById("res-error-msg");
-      if (msg) msg.textContent = err.message || "No eligible banks or invalid inputs.";
+      if (msg) msg.textContent = err.message || t("plnt_no_banks");
     }
   }
 
@@ -2496,6 +2428,17 @@
     });
     closeBtn?.addEventListener("click", close);
     backdrop?.addEventListener("click", close);
+    // Keyboard: Escape closes, Tab stays inside the open sheet.
+    sheet?.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); close(); return; }
+      if (e.key !== "Tab") return;
+      const f = Array.from(sheet.querySelectorAll("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])"))
+        .filter((el) => !el.disabled && el.offsetParent !== null);
+      if (!f.length) return;
+      const first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
     return close;
   }
 
@@ -2511,17 +2454,17 @@
   const closeHistory = bindSheet("btn-open-history", "history-sheet", "history-sheet-backdrop", "btn-close-history-sheet");
   document.getElementById("btn-open-history")?.addEventListener("click", async () => {
     const body = document.getElementById("history-sheet-body");
-    if (body) body.textContent = "Loading...";
+    if (body) body.textContent = t("plnt_loading");
     try {
       const sess = await apiFetch("/api/session");
       const hist = (sess.history || []).slice(0, 3);
       if (body) {
         body.innerHTML = hist.length
-          ? hist.map((h) => `<div class="card"><strong>${esc(h.mode || "Plan")}</strong> · <span class="muted">${esc(String(h.created_at || "").slice(0, 10))}</span></div>`).join("")
-          : `<p class="muted">No saved plans yet.</p>`;
+          ? hist.map((h) => `<div class="card"><strong>${esc(h.mode || t("plnt_hist_plan"))}</strong> · <span class="muted">${esc(String(h.created_at || "").slice(0, 10))}</span></div>`).join("")
+          : `<p class="muted">${t("plnt_hist_none")}</p>`;
       }
     } catch {
-      if (body) body.textContent = "Unable to load history.";
+      if (body) body.textContent = t("plnt_hist_err");
     }
   });
   document.getElementById("btn-history-reset")?.addEventListener("click", async () => {
@@ -2543,7 +2486,7 @@
     state.banks = checked.map((c) => c.value);
     const step3Btn = document.getElementById("btn-step3-banks");
     if (step3Btn) {
-      if (!state.banks.length) step3Btn.textContent = "Banks: Best rates for you (auto) ›";
+      if (!state.banks.length) step3Btn.textContent = t("plnt_sel_auto");
       else {
         const names = state.banks.slice(0, 2).map((b) => b.toUpperCase());
         step3Btn.textContent = `Banks: ${names.join(", ")}${state.banks.length > 2 ? ` +${state.banks.length - 2}` : ""} ›`;
@@ -2553,7 +2496,7 @@
     if (warn) {
       const needed = Math.ceil(state.amount / 500000);
       if (state.banks.length > 0 && state.banks.length < needed && state.goal !== "goals") {
-        warn.textContent = `Needs at least ${needed} banks for ${compactINR(state.amount)} within ₹5L DICGC cap.`;
+        warn.textContent = tpl("plnt_banks_need", { n: needed, amt: compactINR(state.amount) });
         warn.classList.remove("hidden");
       } else {
         warn.classList.add("hidden");
@@ -2574,7 +2517,7 @@
       if (match) shown++;
     });
     const live = document.getElementById("bank-search-live");
-    if (live) live.textContent = `${shown} banks shown`;
+    if (live) live.textContent = tpl("plnt_banks_shown", { n: shown });
   });
 
   document.getElementById("btn-reset-tune")?.addEventListener("click", () => {
@@ -2586,20 +2529,139 @@
     cb.addEventListener("change", updateBankPickerUI);
   });
 
-  document.getElementById("wiz-nl-form")?.addEventListener("submit", async (e) => {
+  // ---- Describe it instead: check -> "here is what I understood" -> build ----
+  const nlEl = (id) => document.getElementById(id);
+  const nlErrText = (err) => {
+    const code = err && err.code;
+    if (code === "too_short" || code === "unsafe" || code === "off_topic") return tt("plnx_err_" + code, err.message);
+    return err && err.message ? err.message : tt("plnx_err_generic", "Could not read that. Try including an amount and a duration.");
+  };
+  const nlShowCompose = () => { nlEl("nl-compose")?.classList.remove("hidden"); nlEl("nl-understood")?.classList.add("hidden"); nlEl("wiz-nl-input")?.focus(); };
+  const nlFmt = (it) => {
+    const inr = (n) => "₹" + Number(n || 0).toLocaleString("en-IN");
+    switch (it.key) {
+      case "monthly_savings": return inr(it.value) + " / " + tt("plnx_u_month", "month");
+      case "step_up": case "tax": return Number(it.value) + "%";
+      case "amount": case "income": return inr(it.value) + (it.key === "income" ? " / " + tt("plnx_u_month", "month") : "");
+      case "months": { const m = Number(it.value); return m % 12 === 0 ? (m / 12) + " " + tt("plnx_u_years", "years") : m + " " + tt("plnx_u_months", "months"); }
+      case "senior": return it.value ? tt("plnx_yes", "Yes") : tt("plnx_no", "No");
+      case "goals": return (it.value || []).map((g) => g.name + " " + inr(g.target) + " / " + g.every_years + "y").join("; ");
+      default: return String(it.value);
+    }
+  };
+  function nlRenderUnderstood(data) {
+    const dl = nlEl("nl-u-list");
+    if (!dl) return;
+    dl.textContent = "";
+    (data.items || []).forEach((it) => {
+      const dt = document.createElement("dt");
+      dt.textContent = tt("plnx_k_" + it.key, it.key);
+      const dd = document.createElement("dd");
+      dd.textContent = nlFmt(it);
+      if (it.assumed) {
+        const tag = document.createElement("span");
+        tag.className = "nl-assumed";
+        tag.textContent = tt("plnx_assumed", "assumed");
+        dd.append(" ", tag);
+      }
+      dl.append(dt, dd);
+    });
+    nlEl("nl-compose")?.classList.add("hidden");
+    nlEl("nl-understood")?.classList.remove("hidden");
+    nlEl("btn-nl-build")?.focus();
+  }
+  let nlBusy = false;
+  nlEl("wiz-nl-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const txt = (document.getElementById("wiz-nl-input")?.value || "").trim();
-    const errEl = document.getElementById("wiz-nl-error");
+    if (nlBusy) return;
+    const txt = (nlEl("wiz-nl-input")?.value || "").trim();
+    const errEl = nlEl("wiz-nl-error");
     if (errEl) errEl.textContent = "";
+    if (txt.length < 6) { if (errEl) errEl.textContent = tt("plnx_err_too_short", "Please add an amount and how long."); return; }
+    nlBusy = true;
+    try {
+      const data = await apiFetch("/api/plan/understand", { method: "POST", body: JSON.stringify({ prompt: txt }) });
+      nlRenderUnderstood(data);
+    } catch (err) {
+      if (errEl) errEl.textContent = nlErrText(err);
+    } finally { nlBusy = false; }
+  });
+  nlEl("btn-nl-edit")?.addEventListener("click", nlShowCompose);
+  nlEl("btn-nl-build")?.addEventListener("click", async () => {
+    if (nlBusy) return;
+    const txt = (nlEl("wiz-nl-input")?.value || "").trim();
+    const errEl = nlEl("wiz-nl-error");
+    nlBusy = true;
     try {
       const res = await apiFetch("/api/plan/natural", { method: "POST", body: JSON.stringify({ prompt: txt }) });
+      // Keep the wizard's state in step with what was actually built, so the results page reads correctly.
+      const pi = res.parsed_input || {};
+      if (res.parsed_mode === "monthly_goals") {
+        state.goal = "goals";
+        state.amount = Number(pi.monthly_savings_inr || state.amount);
+        if (goalListEl && Array.isArray(pi.goals) && pi.goals.length) {
+          goalListEl.textContent = "";
+          pi.goals.slice(0, 3).forEach((g) => addWizGoal(g.name, g.target_amount_inr, [1, 2, 3, 5].reduce((a, b) => (Math.abs(b - g.cadence_years) < Math.abs(a - g.cadence_years) ? b : a)), true));
+        }
+        if (pi.annual_step_up_pct !== undefined) state.stepUp = Number(pi.annual_step_up_pct);
+      } else {
+        state.goal = Number(pi.expected_monthly_income_inr || 0) > 0 ? "income" : "growth";
+        state.amount = Number(pi.corpus_inr || state.amount);
+        if (pi.horizon_months) state.months = Number(pi.horizon_months);
+        const ti = document.getElementById("wiz-target-income");
+        if (ti) ti.value = state.goal === "income" ? String(Math.round(pi.expected_monthly_income_inr)) : "";
+      }
+      if (pi.tax_slab_pct !== undefined) state.tax = Number(pi.tax_slab_pct);
+      state.senior = !!pi.senior_citizen;
       closeNl();
+      nlShowCompose();
       showStep(4);
       renderResults(res);
     } catch (err) {
-      if (errEl) errEl.textContent = err.message || "Could not parse goal. Try including an amount and duration.";
-    }
+      nlShowCompose();
+      if (errEl) errEl.textContent = nlErrText(err);
+    } finally { nlBusy = false; }
   });
+
+  // ---- Voice input (browser Web Speech API; opt-in; hidden when unsupported) ----
+  (function initVoice() {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const btn = nlEl("btn-nl-mic");
+    if (!SR || !btn) return;
+    btn.classList.remove("hidden");
+    nlEl("nl-voice-note")?.classList.remove("hidden");
+    const status = nlEl("nl-voice-status");
+    const input = nlEl("wiz-nl-input");
+    let rec = null, listening = false, base = "";
+    const setUi = (on, msg) => {
+      listening = on;
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.textContent = on ? tt("plnx_mic_stop", "Stop") : tt("plnx_mic", "Speak");
+      if (status) status.textContent = msg || "";
+    };
+    btn.addEventListener("click", () => {
+      if (listening && rec) { rec.stop(); return; }
+      rec = new SR();
+      const lg = i18n.getLang();
+      rec.lang = lg === "hi" ? "hi-IN" : lg === "kn" ? "kn-IN" : "en-IN";
+      rec.interimResults = true;
+      rec.continuous = false;
+      rec.maxAlternatives = 1;
+      base = (input.value || "").trim();
+      rec.onresult = (ev) => {
+        let txt = "";
+        for (let i = 0; i < ev.results.length; i++) txt += ev.results[i][0].transcript;
+        input.value = ((base ? base + " " : "") + txt).slice(0, 350);
+      };
+      rec.onerror = (ev) => {
+        const denied = ev.error === "not-allowed" || ev.error === "service-not-allowed";
+        setUi(false, denied ? tt("plnx_voice_denied", "Microphone is blocked. Allow it in your browser, or type instead.") : tt("plnx_voice_err", "Could not hear that. Try again or type."));
+      };
+      rec.onend = () => { if (listening) setUi(false, ""); };
+      try { rec.start(); setUi(true, tt("plnx_listening", "Listening…")); } catch (e) { setUi(false, tt("plnx_voice_err", "Could not hear that. Try again or type.")); }
+    });
+    window.addEventListener("vs:lang-changed", () => { if (rec && listening) rec.stop(); setUi(false, ""); });
+  })();
 
   document.getElementById("btn-apply-tune")?.addEventListener("click", () => {
     state.tax = Number(document.getElementById("tune-tax")?.value || 20);
@@ -2609,26 +2671,33 @@
     if (state.step === 4) runPlan();
   });
 
-  const infoCopy = {
-    dicgc: ["₹5 Lakh DICGC Cap", "RBI's DICGC insures up to ₹5,00,000 (principal + interest) per bank per depositor."],
-    tds: ["Section 194A (now 393(1)) TDS", "Banks deduct 10% TDS if annual FD interest exceeds ₹50,000 (₹1,00,000 for Seniors 60+). Submit Form 15G/15H if eligible."],
-    compounding: ["Quarterly Compounding", "Indian bank FDs compound interest every quarter, increasing your effective annual yield."],
-    disclaimer: ["Educational Estimate", "VaultStep provides deterministic math and educational scenarios only, not SEBI-registered investment advice."],
-  };
+  let infoOpener = null;
+  const infoCopy = () => ({
+    dicgc: [t("plnt_i_dicgc_t"), t("plnt_i_dicgc_b")],
+    tds: [t("plnt_i_tds_t"), t("plnt_i_tds_b")],
+    compounding: [t("plnt_i_comp_t"), t("plnt_i_comp_b")],
+    disclaimer: [t("plnt_i_disc_t"), t("plnt_i_disc_b")],
+  });
   document.querySelectorAll(".info-trigger").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const [t, b] = infoCopy[btn.dataset.info] || ["Info", ""];
+      const [ttl, bdy] = infoCopy()[btn.dataset.info] || ["", ""];
       const titleEl = document.getElementById("info-sheet-title");
       const bodyEl = document.getElementById("info-sheet-body");
-      if (titleEl) titleEl.textContent = t;
-      if (bodyEl) bodyEl.textContent = b;
+      if (titleEl) titleEl.textContent = ttl;
+      if (bodyEl) bodyEl.textContent = bdy;
       document.getElementById("info-sheet")?.classList.remove("hidden");
       document.getElementById("info-sheet-backdrop")?.classList.remove("hidden");
+      infoOpener = btn;
+      document.getElementById("btn-close-info-sheet")?.focus();
     });
+  });
+  document.getElementById("info-sheet")?.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") document.getElementById("btn-close-info-sheet")?.click();
   });
   document.getElementById("btn-close-info-sheet")?.addEventListener("click", () => {
     document.getElementById("info-sheet")?.classList.add("hidden");
     document.getElementById("info-sheet-backdrop")?.classList.add("hidden");
+    if (infoOpener) infoOpener.focus();
   });
   document.getElementById("info-sheet-backdrop")?.addEventListener("click", () => {
     document.getElementById("info-sheet")?.classList.add("hidden");
@@ -3126,23 +3195,6 @@
     } else {
       resetIdleTimers(0);
     }
-    const mfaPanel = document.getElementById("mfa-settings-panel");
-    if (mfaPanel) {
-      mfaPanel.classList.toggle("hidden", !isLoggedIn);
-      const mfaOn = Boolean(data.current_user && data.current_user.mfa_enabled);
-      const btnSetup = document.getElementById("btn-mfa-setup");
-      const btnDisable = document.getElementById("btn-mfa-disable");
-      const mfaStatusText = document.getElementById("mfa-status-text");
-      if (btnSetup) btnSetup.classList.toggle("hidden", mfaOn);
-      if (btnDisable) btnDisable.classList.toggle("hidden", !mfaOn);
-      if (mfaStatusText) {
-        mfaStatusText.textContent = mfaOn
-          ? `TOTP MFA is ENABLED (Platform policy: ${data.mfa_policy || "off"}).`
-          : `TOTP MFA is not enabled yet (Platform policy: ${data.mfa_policy || "off"}).`;
-      }
-    }
-    const superMfaSelect = document.getElementById("superadmin-mfa-policy");
-    if (superMfaSelect && data.mfa_policy) superMfaSelect.value = data.mfa_policy;
     const isSuper = Boolean(data.current_user && data.current_user.role === "superadmin");
     const hasByok = isLoggedIn && Boolean(sessionStorage.getItem("vs_byok_gemini_key"));
     if (byokBox) byokBox.classList.toggle("hidden", !isLoggedIn || isSuper);
@@ -3171,7 +3223,7 @@
         <span>${esc(data.preferences.notes_summary)}</span><br/>
         <span class="muted">Community feedback signals logged: ${data.global_feedback_stats.total_feedback}</span>
       `;
-      if (data.current_user && data.current_user.role === "SENIOR") {
+      if (data.current_user && (data.current_user.is_senior || data.current_user.role === "SENIOR")) {
         const ls = document.getElementById("lump_senior");
         const gs = document.getElementById("goals_senior");
         if (ls) ls.checked = true;

@@ -203,19 +203,15 @@ class TestSecurityAndAPI(unittest.TestCase):
         for k in all_keys:
             self.assertEqual(i18n_src.count(f"{k}:"), 3, f"Key '{k}' must exist in EN, HI, and KN")
 
+    def login_as(self, username: str, role: str = "USER", **kwargs) -> str:
+        from tests._helpers import login_cookie_jar
+        return login_cookie_jar(self.db_path, self.cookies, lambda: self._get("/api/session"), username, role, **kwargs)
+
     def test_horizontal_idor_isolation_xss_and_payload_security(self) -> None:
         from datetime import date, timedelta
 
         # User Alpha registers & adds private deposit + alert + plan
-        _, _, s_a = self._get("/api/session")
-        csrf_a = json.loads(s_a.decode("utf-8"))["csrf_token"]
-        st_reg_a, b_a = self._post_json(
-            "/api/auth/register",
-            {"username": "alpha_user", "display_name": "Alpha", "role": "USER", "password": "Alpha1234"},
-            csrf_token=csrf_a,
-        )
-        self.assertEqual(st_reg_a, 201)
-        csrf_a = b_a["csrf_token"]
+        csrf_a = self.login_as("alpha_user", display_name="Alpha")
 
         today = date.today()
         st_dep, dep_res = self._post_json(
@@ -238,15 +234,8 @@ class TestSecurityAndAPI(unittest.TestCase):
 
         # Switch to User Beta (separate browser session)
         self.cookies.clear()
-        _, h_b, s_b = self._get("/api/session")
-        csrf_b = json.loads(s_b.decode("utf-8"))["csrf_token"]
-        st_reg_b, b_b = self._post_json(
-            "/api/auth/register",
-            {"username": "beta_user", "display_name": "Beta", "role": "USER", "password": "Beta1234"},
-            csrf_token=csrf_b,
-        )
-        self.assertEqual(st_reg_b, 201)
-        csrf_b = b_b["csrf_token"]
+        csrf_b = self.login_as("beta_user", display_name="Beta")
+        h_b = {}
 
         # IDOR prevention: User Beta sees 0 deposits from Alpha & cannot delete Alpha's deposit (404)
         _, _, beta_port_bytes = self._get("/api/portfolio")
@@ -259,7 +248,7 @@ class TestSecurityAndAPI(unittest.TestCase):
             ("/api/portfolio", {"deposit_type": "FD"}),
             ("/api/account/notifications", {"email": "x@example.com"}),
             ("/api/notifications/test", {}),
-            ("/api/admin/users/role", {"user_id": 1, "role": "ADMIN"}),
+            ("/api/superadmin/users/decision", {"user_id": 1, "approve": True}),
             ("/api/admin/users/delete", {"user_id": 1}),
         ]:
             st_nc, _ = self._post_json(route, body, csrf_token=None)
@@ -341,11 +330,7 @@ class TestSecurityAndAPI(unittest.TestCase):
         self.assertEqual(p2["pagination"]["total_pages"], 2)
 
         # 3. /api/notifications, /api/admin/users, /api/superadmin/dashboard pagination
-        seed_superadmin(self.db_path, "pg_super", "Pager1234", "pg@example.com", "9876543210", "ALL")
-        st_login, _ = self._post_json(
-            "/api/auth/login", {"username": "pg_super", "password": "Pager1234"}, csrf_token=csrf
-        )
-        self.assertEqual(st_login, 200)
+        self.login_as("pg_super", "SUPERADMIN", email="pg@example.com", phone="+919876543210", notify_channel="ALL")
         # Login adopts the guest portfolio; refreshing it dispatches the maturity notifications (3 channels x 2 deposits).
         self._get("/api/portfolio")
         # Sample deposits already triggered 2*3=6 outbox notifications; verify page 2 of size 4 has 2 rows
@@ -357,17 +342,9 @@ class TestSecurityAndAPI(unittest.TestCase):
 
         # Register 2nd user & verify admin/superadmin pagination (page_size=1, page=2)
         self.cookies.clear()
-        _, _, s2_raw = self._get("/api/session")
-        csrf2 = json.loads(s2_raw.decode("utf-8"))["csrf_token"]
-        self._post_json(
-            "/api/auth/register",
-            {"username": "pg_user2", "role": "USER", "password": "Pager1234"},
-            csrf_token=csrf2,
-        )
+        self.login_as("pg_user2")
         self.cookies.clear()
-        _, _, s3_raw = self._get("/api/session")
-        csrf3 = json.loads(s3_raw.decode("utf-8"))["csrf_token"]
-        self._post_json("/api/auth/login", {"username": "pg_super", "password": "Pager1234"}, csrf_token=csrf3)
+        self.login_as("pg_super", "SUPERADMIN")
 
         st_au, _, au_bytes = self._get("/api/admin/users?page=2&page_size=1")
         self.assertEqual(st_au, 200)

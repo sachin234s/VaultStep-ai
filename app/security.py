@@ -6,7 +6,6 @@ import hashlib
 import hmac
 import html
 import re
-import secrets
 import time
 import uuid
 from collections import defaultdict, deque
@@ -15,7 +14,6 @@ from threading import Lock
 from typing import Any
 
 from app.config import (
-    ADMIN_INVITE_CODE,
     MAX_CORPUS_INR,
     MAX_MONTHLY_SAVINGS_INR,
     MIN_CORPUS_INR,
@@ -29,28 +27,12 @@ VALID_BANK_TIERS = ("PSU", "PRIVATE", "SFB")
 VALID_BANK_IDS = tuple(b["bank_id"] for b in SUPPORTED_BANKS)
 VALID_POLICY_STANCES = ("RATE_CUT_EXPECTED", "HOLD_NEUTRAL", "RATE_HIKE_EXPECTED")
 VALID_LANGUAGES = ("en", "hi", "kn")
-VALID_ROLES = ("USER", "SENIOR", "ADMIN", "SUPERADMIN")
-ADMIN_ROLES = ("ADMIN", "SUPERADMIN")
+VALID_ROLES = ("USER", "SUPERADMIN")  # "60+" is a profile flag (users.is_senior), not a role
+ADMIN_ROLES = ("SUPERADMIN",)
 VALID_DEPOSIT_TYPES = ("FD", "RD")
 VALID_NOTIFY_CHANNELS = ("IN_APP", "EMAIL", "WHATSAPP", "SMS", "ALL")
 
 
-_PBKDF2_ITERATIONS = 310_000
-_MIN_PBKDF2_ITERATIONS = 100_000
-_COMMON_WEAK_PASSWORDS = frozenset(
-    {
-        "password1",
-        "password123",
-        "12345678",
-        "123456789",
-        "qwerty123",
-        "abc12345",
-        "welcome1",
-        "letmein1",
-        "passw0rd",
-        "vaultstep123",
-    }
-)
 _PAN_RE = re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")
 _AADHAAR_RE = re.compile(r"(?<!\d)[2-9]\d{3}[\s-]?\d{4}[\s-]?\d{4}(?!\d)")
 
@@ -90,36 +72,28 @@ def is_admin_role(role: str | None) -> bool:
     return str(role or "").upper() in ADMIN_ROLES
 
 
-def is_valid_admin_invite(code: Any) -> bool:
-    """Verify secondary admin invite code in constant time."""
-    invite = sanitize_text(code or "", max_len=100)
-    return bool(invite) and hmac.compare_digest(invite, ADMIN_INVITE_CODE)
+# One table decides who may do what. Add a capability here, then guard the endpoint with it.
+PERMISSIONS: dict[str, frozenset[str]] = {
+    "users.view_directory": frozenset({"SUPERADMIN"}),
+    "users.delete": frozenset({"SUPERADMIN"}),
+    "guests.purge": frozenset({"SUPERADMIN"}),
+    "rates.publish": frozenset({"SUPERADMIN"}),  # plus a Google re-login within the last 10 minutes
+    "dashboard.view": frozenset({"SUPERADMIN"}),
+    "copilot.server_key": frozenset({"SUPERADMIN"}),
+    "users.approve": frozenset({"SUPERADMIN"}),
+    "users.suspend": frozenset({"SUPERADMIN"}),
+    "settings.approval_mode": frozenset({"SUPERADMIN"}),
+}
 
 
-def hash_password(password: str) -> str:
-    """Hash password with PBKDF2-HMAC-SHA256 (310k iterations) and random 16-byte salt."""
-    salt = secrets.token_hex(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), _PBKDF2_ITERATIONS).hex()
-    return f"pbkdf2_sha256${_PBKDF2_ITERATIONS}${salt}${dk}"
+def has_permission(role: str | None, permission: str) -> bool:
+    """True when the role is allowed the named capability. Unknown permissions are denied."""
+    return str(role or "").upper() in PERMISSIONS.get(permission, frozenset())
 
 
-def verify_password(password: str, stored_hash: str) -> bool:
-    """Verify password against stored PBKDF2 hash in constant time."""
-    parts = stored_hash.split("$")
-    if len(parts) != 4 or parts[0] != "pbkdf2_sha256":
-        return False
-    try:
-        iters = int(parts[1])
-    except ValueError:
-        return False
-    if iters < _MIN_PBKDF2_ITERATIONS or iters > 2_000_000:
-        return False
-    salt, expected = parts[2], parts[3]
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), iters).hex()
-    return hmac.compare_digest(dk, expected)
-
-
-DUMMY_PBKDF2_HASH = hash_password("VaultStep-Timing-Guard-123")
+def can_delete_user(actor_role: str | None, target_role: str | None) -> bool:
+    """Only the SuperAdmin deletes accounts (the last-SuperAdmin rule is enforced elsewhere)."""
+    return str(actor_role or "").upper() == "SUPERADMIN"
 
 
 class ValidationError(ValueError):
@@ -463,74 +437,6 @@ def validate_notification_settings_payload(data: dict[str, Any]) -> dict[str, st
     return {"email": email, "phone": phone, "notify_channel": notify_channel}
 
 
-def validate_register_payload(
-    data: dict[str, Any],
-    allow_admin_bootstrap: bool = False,
-    allow_superadmin_with_invite: bool = False,
-) -> dict[str, Any]:
-    errors: dict[str, str] = {}
-    username = sanitize_text(data.get("username", ""), max_len=32).lower()
-    if not re.match(r"^[a-z0-9_.-]{3,32}$", username):
-        errors["username"] = "Username must be 3–32 characters (letters, numbers, ., _, -)."
-    display_name = sanitize_text(data.get("display_name", ""), max_len=60) or username
-    password = data.get("password", "")
-    if (
-        not isinstance(password, str)
-        or len(password) < 8
-        or len(password) > 128
-        or not re.search(r"[A-Za-z]", password)
-        or not re.search(r"\d", password)
-    ):
-        errors["password"] = "Password must be 8–128 characters with at least 1 letter and 1 number."
-    elif password.lower() in _COMMON_WEAK_PASSWORDS or (username and password.lower() == username):
-        errors["password"] = "Choose a stronger password that is not a common default or equal to your username."
-    role = sanitize_text(data.get("role", "USER"), max_len=20).upper()
-    if role not in VALID_ROLES:
-        errors["role"] = f"Role must be one of {VALID_ROLES}."
-    invite_ok = is_valid_admin_invite(data.get("admin_invite_code", ""))
-    if role == "SUPERADMIN":
-        if allow_admin_bootstrap:
-            pass
-        elif allow_superadmin_with_invite:
-            if not invite_ok:
-                errors["admin_invite_code"] = "Enter your Admin Invite Code to claim the initial SuperAdmin role."
-        else:
-            errors["role"] = (
-                "A SuperAdmin already exists on this instance. Please Sign In on the left, "
-                "or register as USER/SENIOR and ask your SuperAdmin to promote you."
-            )
-    elif role == "ADMIN" and not allow_admin_bootstrap and not invite_ok:
-        errors["admin_invite_code"] = (
-            "Valid Admin Invite Code is required once an Admin already exists. "
-            "Ask an existing Admin/SuperAdmin to promote your account or share the invite code."
-        )
-    email, phone, notify_channel = _validate_contact_fields(data, errors)
-    if errors:
-        raise ValidationError(errors)
-    return {
-        "username": username,
-        "display_name": display_name,
-        "password": password,
-        "role": role,
-        "email": email,
-        "phone": phone,
-        "notify_channel": notify_channel,
-    }
-
-
-def validate_login_payload(data: dict[str, Any]) -> dict[str, str]:
-    errors: dict[str, str] = {}
-    username = sanitize_text(data.get("username", ""), max_len=32).lower()
-    password = data.get("password", "")
-    if not username:
-        errors["username"] = "Enter your username."
-    if not isinstance(password, str) or not password:
-        errors["password"] = "Enter your password."
-    if errors:
-        raise ValidationError(errors)
-    return {"username": username, "password": password}
-
-
 def validate_deposit_payload(data: dict[str, Any]) -> dict[str, Any]:
     errors: dict[str, str] = {}
     holder_name = sanitize_text(data.get("holder_name", "Self"), max_len=50) or "Self"
@@ -624,52 +530,10 @@ def security_headers() -> dict[str, str]:
         "X-Content-Type-Options": "nosniff",
         "X-Frame-Options": "DENY",
         "Referrer-Policy": "strict-origin-when-cross-origin",
-        "Permissions-Policy": "geolocation=(), camera=(), microphone=(), payment=(), usb=()",
+        "Permissions-Policy": "geolocation=(), camera=(), microphone=(self), payment=(), usb=()",
         "Cross-Origin-Opener-Policy": "same-origin",
         "Cross-Origin-Resource-Policy": "same-origin",
         "X-Permitted-Cross-Domain-Policies": "none",
     }
 
 
-def generate_totp_secret() -> str:
-    """Generate a 160-bit Base32 TOTP secret (RFC 6238)."""
-    import base64
-    return base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
-
-
-def generate_totp_code(secret: str, for_time: int | None = None, step: int = 30, digits: int = 6) -> str:
-    """Compute an RFC 6238 6-digit TOTP code using HMAC-SHA1."""
-    import base64
-    import struct
-    clean = (secret or "").strip().upper().replace(" ", "")
-    if not clean:
-        return ""
-    pad = (-len(clean)) % 8
-    key = base64.b32decode(clean + ("=" * pad), casefold=True)
-    counter = int((for_time if for_time is not None else time.time()) // step)
-    msg = struct.pack(">Q", counter)
-    digest = hmac.new(key, msg, hashlib.sha1).digest()
-    offset = digest[-1] & 0x0F
-    code_int = struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF
-    return str(code_int % (10**digits)).zfill(digits)
-
-
-def verify_totp_code(secret: str, code: str, window: int = 1, step: int = 30) -> bool:
-    """Verify a 6-digit TOTP code with ±window time-step tolerance (constant-time)."""
-    clean_code = re.sub(r"\s+", "", str(code or ""))
-    if not re.fullmatch(r"\d{6}", clean_code):
-        return False
-    now = int(time.time())
-    for delta in range(-window, window + 1):
-        expected = generate_totp_code(secret, for_time=now + delta * step, step=step)
-        if expected and hmac.compare_digest(expected, clean_code):
-            return True
-    return False
-
-
-def build_totp_uri(secret: str, username: str, issuer: str = "VaultStep") -> str:
-    """Build an otpauth://totp/... URI compatible with Google Authenticator / Authy."""
-    from urllib.parse import quote
-
-    label = quote(f"{issuer}:{username}")
-    return f"otpauth://totp/{label}?secret={quote(secret)}&issuer={quote(issuer)}&algorithm=SHA1&digits=6&period=30"

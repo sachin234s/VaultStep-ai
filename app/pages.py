@@ -92,7 +92,7 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="/static/styles.css?v=28" />
+  <link rel="stylesheet" href="/static/styles.css?v=35" />
 </head>
 <body data-page="{escape_html(path)}">
   <div id="top-load-bar" class="top-load-bar{' is-active' if path in ('/', '/portfolio', '/equity', '/rates', '/account') else ''}" role="progressbar" aria-label="Loading page content" aria-hidden="true"></div>
@@ -217,8 +217,8 @@ def _layout(path: str, csrf_token: str, body_html: str) -> str:
   </aside>
   <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
-  <script src="/static/i18n.js?v=22" defer></script>
-  <script src="/static/app.js?v=41" defer></script>
+  <script src="/static/i18n.js?v=37" defer></script>
+  <script src="/static/app.js?v=60" defer></script>
 </body>
 </html>"""
 
@@ -304,14 +304,14 @@ def render_plan_wizard_page(csrf_token: str) -> str:
         </div>
         <div id="wiz-target-income-wrap" class="form-field">
           <div class="label-with-hint">
-            <label for="wiz-target-income">Target monthly income after tax (₹, optional)</label>
-            <span id="wiz-income-hint" class="hint-badge tabular-nums">Auto: highest sustainable</span>
+            <label for="wiz-target-income" data-i18n="plnt_target_inc">Target monthly income after tax (₹, optional)</label>
+            <span id="wiz-income-hint" class="hint-badge tabular-nums" data-i18n="plnt_inc_auto">Auto: highest sustainable</span>
           </div>
           <input id="wiz-target-income" type="number" class="tabular-nums" min="0" max="10000000" step="500" placeholder="Auto: highest sustainable income" />
         </div>
         <div id="wiz-stepup-wrap" class="form-field hidden">
           <div class="label-with-hint">
-            <label for="wiz-stepup-input">Yearly savings increment (%)</label>
+            <label for="wiz-stepup-input" data-i18n="plnt_stepup_lbl">Yearly savings increment (%)</label>
             <span id="wiz-stepup-val" class="hint-badge tabular-nums">10%</span>
           </div>
           <input id="wiz-stepup-input" type="range" min="0" max="30" step="5" value="10" aria-label="Yearly increment percentage" />
@@ -328,17 +328,17 @@ def render_plan_wizard_page(csrf_token: str) -> str:
 
       <!-- Step 3 (Goals): Your goals -->
       <section id="wiz-step-goals" class="wizard-step card hidden" data-step="goals">
-        <h1 tabindex="-1" class="wizard-h1">Your goals (max 3)</h1>
+        <h1 tabindex="-1" class="wizard-h1" data-i18n="plnx_goals_title">Your goals</h1>
         <div class="label-with-hint">
-          <span class="muted">Each goal uses its own recurring cycle.</span>
-          <button id="btn-add-goal" type="button" class="btn btn-secondary btn-sm">+ Add goal</button>
+          <span class="muted" data-i18n="plnx_goals_sub">Start with one goal. Add up to two more, or remove any you don't need.</span>
+          <button id="btn-add-goal" type="button" class="btn btn-secondary btn-sm" data-i18n="plnx_goal_add">+ Add goal</button>
         </div>
-        <div class="tier-select-row" aria-label="Quick-add goal types">
-          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Travel" data-gamt="120000" data-gyrs="1">Travel</button>
-          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Jewellery" data-gamt="500000" data-gyrs="3">Jewellery</button>
-          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Gadgets" data-gamt="100000" data-gyrs="2">Gadgets</button>
-          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Education" data-gamt="300000" data-gyrs="3">Education</button>
-          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Custom" data-gamt="150000" data-gyrs="2">Custom</button>
+        <div class="tier-select-row" role="group" aria-label="Quick-add goal types">
+          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Travel" data-gamt="120000" data-gyrs="1" data-i18n="plnx_chip_travel">Travel</button>
+          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Jewellery" data-gamt="500000" data-gyrs="3" data-i18n="plnx_chip_jewellery">Jewellery</button>
+          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Gadgets" data-gamt="100000" data-gyrs="2" data-i18n="plnx_chip_gadgets">Gadgets</button>
+          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Education" data-gamt="300000" data-gyrs="3" data-i18n="plnx_chip_education">Education</button>
+          <button type="button" class="btn btn-secondary btn-sm goal-type-chip" data-gname="Custom" data-gamt="150000" data-gyrs="2" data-i18n="plnx_chip_custom">Custom</button>
         </div>
         <div id="wiz-goals-list" class="checklist-grid">
           <div class="input-row wiz-goal-row">
@@ -350,16 +350,7 @@ def render_plan_wizard_page(csrf_token: str) -> str:
               <option value="3">Every 3Y</option>
               <option value="5">Every 5Y</option>
             </select>
-          </div>
-          <div class="input-row wiz-goal-row">
-            <input type="text" class="wg-name" value="Jewellery" placeholder="Goal name" aria-label="Goal name" />
-            <input type="number" class="wg-amt tabular-nums" value="500000" min="5000" step="5000" placeholder="Cost ₹" aria-label="Goal cost" />
-            <select class="wg-yrs" aria-label="Every N years">
-              <option value="1">Every 1Y</option>
-              <option value="2">Every 2Y</option>
-              <option value="3" selected>Every 3Y</option>
-              <option value="5">Every 5Y</option>
-            </select>
+            <button type="button" class="btn btn-secondary btn-sm wg-remove" aria-label="Remove goal">✕</button>
           </div>
         </div>
         <div id="wiz-goals-error" class="field-error" role="alert"></div>
@@ -367,8 +358,8 @@ def render_plan_wizard_page(csrf_token: str) -> str:
           <button id="btn-goals-banks" type="button" class="btn btn-secondary btn-block">Banks: Best rates for you (auto) ›</button>
         </div>
         <div class="wizard-actions">
-          <button id="wiz-back-goals" type="button" class="btn btn-secondary">Back</button>
-          <button id="wiz-submit-goals" type="button" class="btn btn-primary btn-lg">See my plan</button>
+          <button id="wiz-back-goals" type="button" class="btn btn-secondary" data-i18n="plnt_back">Back</button>
+          <button id="wiz-submit-goals" type="button" class="btn btn-primary btn-lg" data-i18n="plnt_see_plan">See my plan</button>
         </div>
       </section>
 
@@ -382,7 +373,7 @@ def render_plan_wizard_page(csrf_token: str) -> str:
           <button type="button" class="seg-btn" data-months="60">5Y</button>
         </div>
         <div class="form-field">
-          <label for="wiz-months-custom">Or custom months (6–120)</label>
+          <label for="wiz-months-custom" data-i18n="plnt_custom_months">Or custom months (6–120)</label>
           <input id="wiz-months-custom" type="number" class="tabular-nums" min="6" max="120" value="36" />
         </div>
         <div class="form-field">
@@ -406,34 +397,40 @@ def render_plan_wizard_page(csrf_token: str) -> str:
           <div class="card hero-result-card">
             <h1 tabindex="-1" id="res-hero-number" class="hero-number tabular-nums">₹0</h1>
             <p id="res-hero-caption" class="muted"></p>
+            <p id="res-plain-summary" class="plain-summary" role="note"></p>
             <p id="res-assumptions-line" class="assumptions-line muted">
               <span id="res-assumptions-text">20% tax · Standard · Neutral RBI · Auto banks</span>
-              <button id="btn-tune-inline" type="button" class="btn-link">Tune</button>
+              <button id="btn-tune-inline" type="button" class="btn-link" data-i18n="plnt_tune_inline">Tune</button>
             </p>
             <p id="res-choices-changed" class="muted"></p>
             <p class="muted disclaimer-line">
-              Educational estimate, not investment advice
+              <span data-i18n="plnt_disclaimer">Educational estimate, not investment advice</span>
               <button type="button" class="info-trigger" data-info="disclaimer" aria-label="About this estimate">ⓘ</button>
             </p>
           </div>
 
+          <div id="res-how" class="card hidden">
+            <h2 data-i18n="plnt_how_title">How this reaches your goal</h2>
+            <div id="res-how-body" class="how-body"></div>
+          </div>
+
           <div id="res-error-card" class="card hidden" role="alert">
-            <strong id="res-error-title">Unable to generate plan</strong>
+            <strong id="res-error-title" data-i18n="plnt_err_title">Unable to generate plan</strong>
             <p id="res-error-msg" class="muted"></p>
-            <button id="btn-reset-filters" type="button" class="btn btn-secondary btn-sm">Reset filters &amp; retry</button>
+            <button id="btn-reset-filters" type="button" class="btn btn-secondary btn-sm" data-i18n="plnt_reset">Reset filters &amp; retry</button>
           </div>
 
           <div id="res-visuals-lump" class="visuals-grid">
             <div class="card">
               <div class="card-header">
-                <h2>Where your money goes <button type="button" class="info-trigger" data-info="dicgc" aria-label="DICGC ₹5L cap info">ⓘ</button></h2>
+                <h2><span data-i18n="plnt_where">Where your money goes</span> <button type="button" class="info-trigger" data-info="dicgc" aria-label="DICGC ₹5L cap info">ⓘ</button></h2>
                 <p id="res-where-sub" class="muted"></p>
               </div>
               <div id="res-donut-chart" class="chart-wrap"></div>
             </div>
             <div class="card">
               <div class="card-header">
-                <h2>When you get it back <button type="button" class="info-trigger" data-info="compounding" aria-label="Quarterly compounding info">ⓘ</button></h2>
+                <h2><span data-i18n="plnt_when">When you get it back</span> <button type="button" class="info-trigger" data-info="compounding" aria-label="Quarterly compounding info">ⓘ</button></h2>
                 <p id="res-when-sub" class="muted"></p>
               </div>
               <div id="res-ladder-chart" class="chart-wrap"></div>
@@ -442,29 +439,29 @@ def render_plan_wizard_page(csrf_token: str) -> str:
 
           <div id="res-visuals-goals" class="card hidden">
             <div class="card-header">
-              <h2>Monthly deposit vs goal cost</h2>
+              <h2 data-i18n="plnt_chart_goal">Monthly deposit vs goal cost</h2>
             </div>
             <div id="res-stepup-chart" class="chart-wrap"></div>
           </div>
 
           <div class="card">
-            <h2>Do this next</h2>
+            <h2 data-i18n="plnt_next">Do this next</h2>
             <div id="res-checklist" class="checklist-grid"></div>
           </div>
 
           <details class="guide-toggle">
-            <summary>Show the math <button type="button" class="info-trigger" data-info="tds" aria-label="TDS 194A info">ⓘ</button></summary>
+            <summary><span data-i18n="plnt_math">Show the math</span> <button type="button" class="info-trigger" data-info="tds" aria-label="TDS 194A info">ⓘ</button></summary>
             <div id="res-math-panel" class="muted"></div>
           </details>
         </div>
 
         <div class="sticky-action-bar">
-          <button id="btn-wiz-save" type="button" class="btn btn-primary">Save plan</button>
-          <button id="btn-wiz-tune" type="button" class="btn btn-secondary">Tune</button>
-          <button id="btn-wiz-restart" type="button" class="btn-link btn-danger-link">Start over</button>
+          <button id="btn-wiz-save" type="button" class="btn btn-primary" data-i18n="plnt_save">Save plan</button>
+          <button id="btn-wiz-tune" type="button" class="btn btn-secondary" data-i18n="plnt_tune">Tune</button>
+          <button id="btn-wiz-restart" type="button" class="btn-link btn-danger-link" data-i18n="plnt_restart">Start over</button>
           <span id="restart-confirm-bar" class="hidden">
-            <button id="btn-wiz-restart-yes" type="button" class="btn btn-secondary btn-sm">Confirm</button>
-            <button id="btn-wiz-restart-no" type="button" class="btn-link btn-sm">Cancel</button>
+            <button id="btn-wiz-restart-yes" type="button" class="btn btn-secondary btn-sm" data-i18n="plnt_confirm">Confirm</button>
+            <button id="btn-wiz-restart-no" type="button" class="btn-link btn-sm" data-i18n="plnt_cancel">Cancel</button>
           </span>
         </div>
       </section>
@@ -474,13 +471,30 @@ def render_plan_wizard_page(csrf_token: str) -> str:
     <div id="nl-sheet-backdrop" class="sheet-backdrop hidden" aria-hidden="true"></div>
     <div id="nl-sheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-label="Describe your goal">
       <div class="sheet-head">
-        <h2>Describe your goal</h2>
+        <h2 data-i18n="plnx_title">Describe your goal</h2>
         <button id="btn-close-nl-sheet" type="button" class="btn btn-secondary btn-sm" aria-label="Close">✕</button>
       </div>
       <form id="wiz-nl-form" novalidate>
-        <textarea id="wiz-nl-input" rows="3" maxlength="350" placeholder="e.g. Invest ₹10 lakh for 3 years for monthly income"></textarea>
-        <div id="wiz-nl-error" class="field-error" role="alert"></div>
-        <button type="submit" class="btn btn-primary btn-block">Build plan</button>
+        <div id="nl-compose">
+          <textarea id="wiz-nl-input" rows="3" maxlength="350" data-i18n-placeholder="plnx_hint" placeholder="e.g. Invest ₹10 lakh for 3 years for monthly income" aria-describedby="wiz-nl-error nl-voice-note"></textarea>
+          <div class="nl-tools">
+            <button id="btn-nl-mic" type="button" class="btn btn-secondary btn-sm hidden" aria-pressed="false" data-i18n="plnx_mic">Speak</button>
+            <span id="nl-voice-status" class="muted" role="status" aria-live="polite"></span>
+          </div>
+          <p id="nl-voice-note" class="muted nl-note hidden" data-i18n="plnx_voice_note">Voice uses your browser's speech service, which may send audio to its provider. VaultStep does not store audio. You can edit the text before anything is built.</p>
+          <p class="muted nl-note" data-i18n="plnx_privacy_note">Please don't type PAN, Aadhaar, account numbers or passwords.</p>
+          <div id="wiz-nl-error" class="field-error" role="alert"></div>
+          <button id="btn-nl-check" type="submit" class="btn btn-primary btn-block" data-i18n="plnx_check">Check my request</button>
+        </div>
+        <div id="nl-understood" class="hidden" aria-live="polite">
+          <h3 class="nl-u-title" data-i18n="plnx_understood">Here is what I understood</h3>
+          <dl id="nl-u-list" class="nl-u-list"></dl>
+          <p class="muted nl-note" data-i18n="plnx_assumed_note">Items marked "assumed" were not in your words. Edit your words if any are wrong.</p>
+          <div class="nl-u-actions">
+            <button id="btn-nl-edit" type="button" class="btn btn-secondary" data-i18n="plnx_edit">Edit my words</button>
+            <button id="btn-nl-build" type="button" class="btn btn-primary" data-i18n="plnx_build">Build this plan</button>
+          </div>
+        </div>
       </form>
     </div>
 
@@ -488,13 +502,13 @@ def render_plan_wizard_page(csrf_token: str) -> str:
     <div id="tune-sheet-backdrop" class="sheet-backdrop hidden" aria-hidden="true"></div>
     <div id="tune-sheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-label="Tune plan assumptions">
       <div class="sheet-head">
-        <h2>Tune plan</h2>
+        <h2 data-i18n="plnt_tune_title">Tune plan</h2>
         <button id="btn-close-tune-sheet" type="button" class="btn btn-secondary btn-sm" aria-label="Close">✕</button>
       </div>
       <div class="form-field">
-        <label for="tune-tax">Tax Bracket (%)</label>
+        <label for="tune-tax" data-i18n="plnt_tax_lbl">Tax bracket (%)</label>
         <select id="tune-tax">
-          <option value="0">0% (Exempt)</option>
+          <option value="0" data-i18n="plnt_tax_zero">0% (Exempt)</option>
           <option value="5">5%</option>
           <option value="10">10%</option>
           <option value="20" selected>20%</option>
@@ -502,11 +516,11 @@ def render_plan_wizard_page(csrf_token: str) -> str:
         </select>
       </div>
       <div class="form-field">
-        <label for="tune-policy">RBI Rate Outlook</label>
+        <label for="tune-policy" data-i18n="plnt_rbi_lbl">RBI rate outlook</label>
         <select id="tune-policy">
-          <option value="NEUTRAL" selected>Neutral</option>
-          <option value="RATE_CUT_EXPECTED">Rate Cut Expected</option>
-          <option value="RATE_HIKE_EXPECTED">Rate Hike Expected</option>
+          <option value="NEUTRAL" selected data-i18n="plnt_rbi_neutral">Neutral</option>
+          <option value="RATE_CUT_EXPECTED" data-i18n="plnt_rbi_cut">Rate cut expected</option>
+          <option value="RATE_HIKE_EXPECTED" data-i18n="plnt_rbi_hike">Rate hike expected</option>
         </select>
       </div>
       <div class="form-field">
@@ -640,6 +654,10 @@ def render_rates_page(csrf_token: str) -> str:
           <label class="checkline"><input id="adm-confirm" type="checkbox" /> <span data-i18n="rx_adm_confirm">I understand this is published for everyone</span></label>
           <button id="adm-publish" type="submit" class="btn btn-danger btn-sm" disabled data-i18n="rx_adm_btn">Publish</button>
         </form>
+        <div id="adm-reauth" class="info-box hidden">
+          <p data-i18n="rx_adm_reauth_p">For safety, confirm it's you with Google before publishing. The confirmation lasts 10 minutes.</p>
+          <a class="btn btn-secondary btn-sm" href="/auth/google/start?fresh=1" data-i18n="rx_adm_reauth_btn">Confirm with Google</a>
+        </div>
         <p id="adm-status" class="info-box hidden" aria-live="polite"></p>
       </div>
     </section>
@@ -856,7 +874,7 @@ def render_equity_page(csrf_token: str) -> str:
 def render_account_page(csrf_token: str) -> str:
     body = """
     <section class="page-header">
-      <h1 data-i18n="acc_title">Account, Family Roles &amp; Access Control</h1>
+      <h1 data-i18n="acc_title">Your account</h1>
       <p class="muted" data-i18n="acc_sub">Guest planning works without signing in. Create an optional profile to sync deposits across sessions or enable Senior Citizen / Rate Admin capabilities.</p>
     </section>
 
@@ -864,91 +882,67 @@ def render_account_page(csrf_token: str) -> str:
       <span class="loading-inline"><span class="spinner" aria-hidden="true"></span> Loading current session identity...</span>
     </section>
 
-    <section class="lower-grid">
-      <div class="card">
-        <h2 data-i18n="acc_login_h">Sign In</h2>
-        <form id="login-form" class="mode-form" novalidate>
-          <div class="form-field">
-            <label for="login_username" data-i18n="acc_lbl_user">Username</label>
-            <input id="login_username" type="text" maxlength="32" required placeholder="e.g. sachin_saver" />
-            <span class="field-error" data-err="username"></span>
-          </div>
-          <div class="form-field">
-            <label for="login_password" data-i18n="acc_lbl_pass">Password</label>
-            <input id="login_password" type="password" maxlength="128" required />
-            <span class="field-error" data-err="password"></span>
-          </div>
-          <div id="login-totp-row" class="form-field hidden">
-            <label for="login_totp_code">6-Digit Authenticator Code (MFA)</label>
-            <input id="login_totp_code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="123456" />
-          </div>
-          <div id="login-form-error" class="form-alert hidden" role="alert"></div>
-          <button type="submit" class="btn btn-primary btn-block" data-i18n="acc_btn_signin">Sign In</button>
-          <button id="btn-passkey-login" type="button" class="btn btn-secondary btn-block">Sign in with Passkey / Fingerprint</button>
-        </form>
+    <nav id="acc-tabs" class="acc-tabs hidden" role="tablist" aria-label="Account sections"></nav>
+    <div class="acc-panels">
+    <section id="acc-auth" class="acc-auth" data-tab="account">
+      <div id="acc-card-google" class="card hidden">
+        <h2 data-i18n="acc4_g_h">Sign in to VaultStep</h2>
+        <p class="muted" data-i18n="acc4_g_sub">Sign in with your Google account. New accounts are reviewed by the owner before they can save deposits and alerts.</p>
+        <div id="signin-error" class="form-alert hidden" role="alert"></div>
+        <a id="btn-google" class="btn btn-primary btn-block" href="/auth/google/start" data-i18n="acc4_g_btn">Continue with Google</a>
+        <p class="muted acc-fine" data-i18n="acc4_g_note">We receive only your name and verified email from Google, never your password.</p>
       </div>
-
-      <div class="card">
-        <h2 data-i18n="acc_reg_h">Create Account &amp; Choose Role</h2>
-        <form id="register-form" class="mode-form" novalidate>
+      <div id="acc-card-consent" class="card hidden">
+        <h2 data-i18n="acc4_c_h">Finish setting up</h2>
+        <p id="consent-email" class="muted"></p>
+        <form id="consent-form" class="mode-form" novalidate>
           <div class="form-field">
-            <label for="reg_username" data-i18n="acc_lbl_user">Username</label>
-            <input id="reg_username" type="text" maxlength="32" required placeholder="3–32 chars (letters, numbers, ., _)" />
-            <span class="field-error" data-err="username"></span>
+            <label for="cn_name" data-i18n="acc4_c_name">Your name</label>
+            <input id="cn_name" type="text" maxlength="60" autocomplete="name" required />
+            <span class="field-error" data-err="display_name"></span>
           </div>
           <div class="form-field">
-            <label for="reg_display" data-i18n="acc_lbl_display">Display Name</label>
-            <input id="reg_display" type="text" maxlength="60" placeholder="e.g. Sachin Sharma" />
-          </div>
-          <div class="form-grid-2">
-            <div class="form-field">
-              <label for="reg_email" data-i18n="acc_lbl_email_opt">Email (Optional — for Alerts)</label>
-              <input id="reg_email" type="email" maxlength="120" placeholder="e.g. sachin@example.com" />
-              <span class="field-error" data-err="email"></span>
-            </div>
-            <div class="form-field">
-              <label for="reg_phone" data-i18n="acc_lbl_phone_opt">WhatsApp / SMS Number (Optional)</label>
-              <input id="reg_phone" type="tel" maxlength="20" placeholder="e.g. 9876543210 or +919876543210" />
-              <span class="field-error" data-err="phone"></span>
-            </div>
+            <label for="cn_lang" data-i18n="acc4_c_lang">Language</label>
+            <select id="cn_lang"><option value="en">English</option><option value="hi">हिन्दी</option><option value="kn">ಕನ್ನಡ</option></select>
           </div>
           <div class="form-field">
-            <label for="reg_notify_channel" data-i18n="acc_lbl_notify_chan">Alert Delivery Channel (5D / 1M Maturity &amp; Rate Alerts)</label>
-            <select id="reg_notify_channel">
-              <option value="" selected>Auto (Email / WhatsApp / SMS if entered, else In-App)</option>
-              <option value="ALL">All Configured Channels (Email + WhatsApp + SMS)</option>
-              <option value="EMAIL">Email Only</option>
-              <option value="WHATSAPP">WhatsApp Only</option>
-              <option value="SMS">SMS Text Only</option>
-              <option value="IN_APP">In-App Alerts Only</option>
-            </select>
-            <span class="field-error" data-err="notify_channel"></span>
-          </div>
-          <div class="form-field">
-            <label for="reg_role" data-i18n="acc_lbl_role">Role</label>
-            <select id="reg_role">
-              <option value="USER" selected>Individual / Family Saver (USER)</option>
-              <option value="SENIOR">Senior Citizen 60+ (SENIOR — +0.50% &amp; ₹1L TDS)</option>
+            <label for="cn_slab" data-i18n="acc4_c_slab">Income tax slab</label>
+            <select id="cn_slab">
+              <option value="" data-i18n="acc4_c_slab_none">Not sure yet</option>
+              <option value="0">0%</option><option value="5">5%</option><option value="10">10%</option><option value="20">20%</option><option value="30">30%</option>
             </select>
           </div>
-          <div id="reg_bootstrap_hint" class="info-box hidden"></div>
-          <div id="reg_admin_code_box" class="form-field hidden">
-            <label for="reg_admin_code" data-i18n="acc_lbl_invite">Admin Invite Code</label>
-            <input id="reg_admin_code" type="password" maxlength="100" placeholder="Enter admin invite code" />
-            <span class="field-error" data-err="admin_invite_code"></span>
-          </div>
           <div class="form-field">
-            <label for="reg_password" data-i18n="acc_lbl_reg_pass">Password (min 8 chars, include letter &amp; number)</label>
-            <input id="reg_password" type="password" minlength="8" maxlength="128" required />
-            <span class="field-error" data-err="password"></span>
+            <label for="cn_phone" data-i18n="acc4_c_phone">Mobile number (optional)</label>
+            <input id="cn_phone" type="tel" maxlength="20" autocomplete="tel" />
+            <span class="field-error" data-err="phone"></span>
           </div>
-          <div id="register-form-error" class="form-alert hidden" role="alert"></div>
-          <button type="submit" class="btn btn-accent btn-block" data-i18n="acc_btn_create">Create Account &amp; Sign In</button>
+          <label class="senior-toggle"><input id="cn_senior" type="checkbox" /> <span data-i18n="acc2_role_senior">I am 60 or older (senior rates and the ₹1 lakh TDS limit)</span></label>
+          <label class="senior-toggle"><input id="cn_consent" type="checkbox" /> <span data-i18n="acc4_c_consent">I am 18 or older and agree to the Privacy Notice. VaultStep keeps my name, email, these details and the deposits and plans I add, only to run this service. I can download or erase my data at any time from Account, Privacy.</span></label>
+          <p class="muted"><a href="/privacy" target="_blank" rel="noopener" data-i18n="acc4_c_read">Read the Privacy Notice</a></p>
+          <span class="field-error" data-err="consent"></span>
+          <div id="consent-form-error" class="form-alert hidden" role="alert"></div>
+          <button type="submit" class="btn btn-accent btn-block" data-i18n="acc4_c_btn">Accept and continue</button>
         </form>
       </div>
+      <div id="acc-card-waiting" class="card hidden">
+        <h2 id="waiting-h"></h2>
+        <p id="waiting-sub" class="muted"></p>
+        <div class="ev-row">
+          <button id="btn-waiting-signout" type="button" class="btn btn-secondary btn-sm" data-i18n="acc2_signout">Sign out</button>
+        </div>
+      </div>
+      <details id="acc-erase-pending" class="acc-more hidden">
+        <summary data-i18n="acc4_w_erase_h">Delete my data</summary>
+        <div class="ev-row">
+          <input id="erase-confirm-email" type="email" maxlength="120" autocomplete="off" aria-label="Email" data-i18n-placeholder="acc4_w_erase_ph" placeholder="Type your email to confirm" />
+          <button id="btn-erase-pending" type="button" class="btn btn-secondary btn-sm" data-i18n="acc4_w_erase_btn">Delete</button>
+        </div>
+        <div id="erase-pending-msg" class="muted" aria-live="polite"></div>
+      </details>
     </section>
 
-    <section id="notify-settings-panel" class="card hidden">
+    <section id="notify-settings-panel" class="card hidden" data-tab="alerts">
       <div class="card-header">
         <div>
           <h2 data-i18n="notify_panel_h">Maturity &amp; Rate Alert Channels (Email / WhatsApp / SMS)</h2>
@@ -960,20 +954,20 @@ def render_account_page(csrf_token: str) -> str:
         <div class="form-grid">
           <div class="form-field">
             <label for="prof_email" data-i18n="lbl_email_addr">Email Address</label>
-            <input id="prof_email" type="email" maxlength="120" placeholder="you@example.com" />
+            <input id="prof_email" type="email" maxlength="120" readonly placeholder="you@example.com" data-i18n-placeholder="acc2_ph_email2" />
           </div>
           <div class="form-field">
             <label for="prof_phone" data-i18n="lbl_mobile_num">WhatsApp / SMS Mobile Number</label>
-            <input id="prof_phone" type="tel" maxlength="20" placeholder="9876543210 or +919876543210" />
+            <input id="prof_phone" type="tel" maxlength="20" placeholder="9876543210 or +919876543210" data-i18n-placeholder="acc2_ph_phone2" />
           </div>
           <div class="form-field">
             <label for="prof_notify_channel" data-i18n="lbl_pref_chan">Preferred Delivery Channel</label>
             <select id="prof_notify_channel">
-              <option value="IN_APP">In-App Alerts Only</option>
-              <option value="EMAIL">Email Only</option>
-              <option value="WHATSAPP">WhatsApp Only</option>
-              <option value="SMS">SMS Text Only</option>
-              <option value="ALL">All Configured Channels (Email + WhatsApp + SMS)</option>
+              <option value="IN_APP" data-i18n="acc2_ch_app">In-App Alerts Only</option>
+              <option value="EMAIL" data-i18n="acc2_ch_email">Email Only</option>
+              <option value="WHATSAPP" data-i18n="acc2_ch_wa">WhatsApp Only</option>
+              <option value="SMS" data-i18n="acc2_ch_sms">SMS Text Only</option>
+              <option value="ALL" data-i18n="acc2_ch_all">All Configured Channels (Email + WhatsApp + SMS)</option>
             </select>
           </div>
         </div>
@@ -985,12 +979,12 @@ def render_account_page(csrf_token: str) -> str:
         <table class="data-table" id="notify-outbox-table">
           <thead>
             <tr>
-              <th>Channel</th>
-              <th>Recipient</th>
-              <th>Trigger</th>
-              <th>Message</th>
-              <th>Status</th>
-              <th>Sent At (UTC)</th>
+              <th data-i18n="acc2_th_channel">Channel</th>
+              <th data-i18n="acc2_th_recipient">Recipient</th>
+              <th data-i18n="acc2_th_trigger">Trigger</th>
+              <th data-i18n="acc2_th_message">Message</th>
+              <th data-i18n="acc2_th_status">Status</th>
+              <th data-i18n="acc2_th_sent">Sent At (UTC)</th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -998,66 +992,48 @@ def render_account_page(csrf_token: str) -> str:
       </div>
       <div id="notify-outbox-pager" class="pager-bar hidden"></div>
 
-      <hr/>
+    </section>
+
+    <section id="privacy-panel" class="card hidden" data-tab="privacy">
+      <div class="card-header"><div>
+        <h2 data-i18n="acc2_privacy_h">Your data and privacy</h2>
+        <p class="muted" data-i18n="acc2_privacy_sub">You control what VaultStep keeps. Erasing is permanent.</p>
+      </div></div>
+      <div id="dpdp-export-box" class="dpdp-erasure-box">
+        <h3 data-i18n="acc5_exp_h">Download your data</h3>
+        <p class="muted" data-i18n="acc5_exp_sub">Get a copy of everything VaultStep keeps about you, as a JSON file.</p>
+        <a class="btn btn-secondary btn-sm" href="/api/account/export" download data-i18n="acc5_exp_btn">Download my data</a>
+      </div>
       <div class="dpdp-erasure-box">
         <h3 data-i18n="dpdp_erase_h">Right to Erasure (India DPDP Act, 2023)</h3>
         <p class="muted" data-i18n="dpdp_erase_sub">Permanently erase your account, saved FD/RD portfolio, notification history, and planner preferences.</p>
         <form id="self-delete-form" class="nl-row" novalidate>
-          <input id="self-delete-password" type="password" maxlength="128" required placeholder="Confirm current password" />
+          <input id="self-delete-password" type="password" maxlength="128" required placeholder="Confirm current password" data-i18n-placeholder="acc2_ph_pw_confirm" />
           <button type="submit" class="btn btn-secondary btn-sm" data-i18n="dpdp_erase_btn">Erase My Account</button>
         </form>
         <div id="self-delete-status" class="form-alert hidden" role="alert"></div>
       </div>
     </section>
-
-    <section id="mfa-settings-panel" class="card hidden">
-      <div class="card-header">
-        <div>
-          <h2>Two-Factor Authentication (Authenticator App / TOTP)</h2>
-          <p id="mfa-status-text" class="muted" aria-live="polite">Protect your VaultStep account with a 6-digit TOTP authenticator app (Google Authenticator / Authy).</p>
-        </div>
-        <button id="btn-mfa-setup" type="button" class="btn btn-primary btn-sm">Setup Authenticator MFA</button>
-        <button id="btn-mfa-disable" type="button" class="btn btn-secondary btn-sm hidden">Disable MFA</button>
-      </div>
-      <div id="mfa-setup-box" class="info-box hidden">
-        <p>
-          <strong>Step 1:</strong> Add this secret key to your Authenticator app:
-          <code id="mfa-secret-code"></code>
-          <button id="btn-mfa-copy" type="button" class="btn btn-secondary btn-sm">Copy Key</button>
-        </p>
-        <div class="input-row">
-          <input id="mfa-verify-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="Enter 6-digit code to verify" />
-          <button id="btn-mfa-verify" type="button" class="btn btn-primary btn-sm">Verify &amp; Enable</button>
-        </div>
-        <div id="mfa-setup-error" class="field-error" role="alert"></div>
-      </div>
-      <div id="mfa-disable-box" class="info-box hidden">
-        <p><strong>Confirm Disable MFA:</strong> Enter your current 6-digit authenticator code to disable two-factor authentication.</p>
-        <div class="input-row">
-          <input id="mfa-disable-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="Current 6-digit code" />
-          <button id="btn-mfa-disable-confirm" type="button" class="btn btn-primary btn-sm">Confirm Disable</button>
-        </div>
-        <div id="mfa-disable-error" class="field-error" role="alert"></div>
-      </div>
-    </section>
-
-    <section id="superadmin-dashboard-panel" class="card hidden">
+    <section id="superadmin-dashboard-panel" class="card hidden" data-tab="admin">
       <div class="card-header">
         <div>
           <h2 data-i18n="super_dash_h">SuperAdmin Platform &amp; User Activity Dashboard</h2>
-          <p id="superadmin-dash-sub" class="muted">Loading platform summary &amp; per-user activity...</p>
+          <p id="superadmin-dash-sub" class="muted" data-i18n="acc2_loading_sa">Loading platform summary &amp; per-user activity...</p>
         </div>
-        <button id="btn-refresh-superadmin" type="button" class="btn btn-secondary btn-sm" data-i18n="btn_refresh_act">Refresh Activity</button>
+        <div class="ev-row">
+          <button id="btn-purge-dormant" type="button" class="btn btn-secondary btn-sm" data-i18n="btn_purge_dormant">Purge Dormant Guest Sessions</button>
+          <button id="btn-refresh-superadmin" type="button" class="btn btn-secondary btn-sm" data-i18n="btn_refresh_act">Refresh Activity</button>
+        </div>
       </div>
-      <div id="superadmin-mfa-policy-bar" class="info-box">
-        <strong>Platform MFA Policy:</strong>
-        <select id="superadmin-mfa-policy" aria-label="Platform MFA Policy">
-          <option value="off">Off (Disabled globally)</option>
-          <option value="optional">Optional (Users can enable TOTP)</option>
-          <option value="required">Required (Enforce TOTP for all users)</option>
-        </select>
-        <button id="btn-save-mfa-policy" type="button" class="btn btn-secondary btn-sm">Save MFA Policy</button>
-        <span id="superadmin-mfa-status" class="muted" aria-live="polite"></span>
+      <div id="admin-action-status" class="info-box hidden" aria-live="polite"></div>
+      <h3 class="superadmin-sub-heading" data-i18n="acc4_ap_h">Sign-up approvals</h3>
+      <label class="senior-toggle"><input id="approval-switch" type="checkbox" /> <span data-i18n="acc4_ap_switch">Require my approval for every new sign-up</span></label>
+      <div id="approval-msg" class="muted" aria-live="polite"></div>
+      <div class="table-wrap">
+        <table class="data-table" id="pending-users-table">
+          <thead><tr><th data-i18n="acc4_ap_th_name">Name</th><th data-i18n="acc3_si_th_email">Email</th><th data-i18n="acc4_ap_th_when">Signed up (UTC)</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
       </div>
       <div id="superadmin-kpi-grid" class="kpi-grid"></div>
       <h3 class="superadmin-sub-heading" data-i18n="super_user_h">User-Specific Activity Summary</h3>
@@ -1065,14 +1041,15 @@ def render_account_page(csrf_token: str) -> str:
         <table class="data-table" id="superadmin-activity-table">
           <thead>
             <tr>
-              <th>User</th>
-              <th>Role</th>
-              <th>Status</th>
-              <th>Deposits (₹ Total)</th>
-              <th>Plans Run</th>
-              <th>Alerts</th>
-              <th>Feedback</th>
-              <th>Last Activity</th>
+              <th data-i18n="acc2_th_user">User</th>
+              <th data-i18n="acc2_th_role">Role</th>
+              <th data-i18n="acc2_th_status">Status</th>
+              <th data-i18n="acc2_th_deposits">Deposits (₹ Total)</th>
+              <th data-i18n="acc2_th_plans">Plans Run</th>
+              <th data-i18n="acc2_th_alerts">Alerts</th>
+              <th data-i18n="acc2_th_feedback">Feedback</th>
+              <th data-i18n="acc2_th_last">Last Activity</th>
+              <th data-i18n="acc4_ap_th_access">Access</th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -1084,45 +1061,34 @@ def render_account_page(csrf_token: str) -> str:
         <table class="data-table" id="superadmin-recent-table">
           <thead>
             <tr>
-              <th>Timestamp (UTC)</th>
-              <th>User / Actor</th>
-              <th>Action</th>
-              <th>Summary</th>
+              <th data-i18n="acc2_th_time">Timestamp (UTC)</th>
+              <th data-i18n="acc2_th_who">User / Actor</th>
+              <th data-i18n="acc2_th_action">Action</th>
+              <th data-i18n="acc2_th_summary">Summary</th>
             </tr>
           </thead>
           <tbody></tbody>
         </table>
       </div>
       <div id="superadmin-recent-pager" class="pager-bar hidden"></div>
-    </section>
 
-    <section id="admin-users-panel" class="card hidden">
-      <div class="card-header">
-        <div>
-          <h2 data-i18n="admin_users_h">Admin User &amp; Role Management</h2>
-          <p id="admin-guest-summary" class="muted">Loading user directory...</p>
-          <p id="admin-invite-hint" class="muted hidden"></p>
-        </div>
-        <button id="btn-purge-dormant" type="button" class="btn btn-secondary btn-sm" data-i18n="btn_purge_dormant">Purge Dormant Guest Sessions</button>
-      </div>
-      <div id="admin-action-status" class="info-box hidden" aria-live="polite"></div>
+      <h3 class="superadmin-sub-heading" data-i18n="acc2_audit_h">Admin action log</h3>
       <div class="table-wrap">
-        <table class="data-table" id="admin-users-table">
+        <table class="data-table" id="superadmin-audit-table">
           <thead>
             <tr>
-              <th>Username</th>
-              <th>Display Name</th>
-              <th>Role</th>
-              <th>Deposits</th>
-              <th>Status</th>
-              <th>Action</th>
+              <th data-i18n="acc2_th_time">Timestamp (UTC)</th>
+              <th data-i18n="acc2_th_who">User / Actor</th>
+              <th data-i18n="acc2_th_action">Action</th>
+              <th data-i18n="acc2_th_summary">Summary</th>
             </tr>
           </thead>
           <tbody></tbody>
         </table>
       </div>
-      <div id="admin-users-pager" class="pager-bar hidden"></div>
     </section>
+
+    </div>
     """
     return _layout("/account", csrf_token, body)
 
@@ -1130,41 +1096,24 @@ def render_account_page(csrf_token: str) -> str:
 def render_privacy_page(csrf_token: str) -> str:
     body = f"""
     <article class="card prose">
-      <h1 data-i18n="priv_title">Privacy Policy (Aligned with India DPDP Act, 2023)</h1>
-      <p class="muted">Effective Date: December 2026 • Data Fiduciary: {APP_NAME}</p>
-      <nav class="input-row" aria-label="Privacy policy sections">
-        <a href="#priv-1" class="chip">1. Data Minimization</a>
-        <a href="#priv-2" class="chip">2. Cookies</a>
-        <a href="#priv-3" class="chip">3. DPDP Rights</a>
-        <a href="#priv-4" class="chip">4. Grievance</a>
-      </nav>
-      <details id="priv-1" class="guide-toggle" open>
-        <summary data-i18n="priv_h1">1. Data Minimization &amp; Optional Alert Contacts</summary>
-        <p data-i18n="priv_p1">
-          {APP_NAME} is designed as a privacy-first financial planning simulator. We do not collect
-          Aadhaar numbers, PAN, or bank account credentials. During optional registration, you may optionally provide an
-          email address and/or mobile number (WhatsApp / SMS) strictly for receiving
-          FD/RD maturity reminders and triggered bank rate alerts.
-        </p>
-      </details>
-      <details id="priv-2" class="guide-toggle">
-        <summary data-i18n="priv_h2">2. Cookies &amp; Session Storage</summary>
-        <ul>
-          <li><strong>Essential Session Cookie ({APP_NAME}):</strong> A single HMAC-signed, <code>HttpOnly</code>, <code>SameSite=Lax</code> cookie keeps your planning requests, rate alerts, and learned preferences isolated to your browser.</li>
-          <li><strong>Optional Usage Analytics:</strong> Recorded only when you click <em>Allow Analytics</em> in the consent banner.</li>
-        </ul>
-      </details>
-      <details id="priv-3" class="guide-toggle">
-        <summary data-i18n="priv_h3">3. Your Rights Under DPDP Act, 2023</summary>
-        <p data-i18n="priv_p3">
-          You may erase all planning history, alerts, and feedback stored for your session at any time using the
-          Reset Session Data action on the planner or by contacting our Grievance Desk.
-        </p>
-      </details>
-      <details id="priv-4" class="guide-toggle">
-        <summary data-i18n="priv_h4">4. Grievance &amp; Contact</summary>
-        <p>{escape_html(GRIEVANCE_OFFICER)}<br/>{escape_html(CONTACT_ADDRESS)}<br/>Email: <a href="mailto:{escape_html(CONTACT_EMAIL)}">{escape_html(CONTACT_EMAIL)}</a></p>
-      </details>
+      <h1 data-i18n="pv_title">Privacy notice</h1>
+      <p class="muted">Effective: 22 December 2026 &bull; Data Fiduciary: {APP_NAME}</p>
+      <p data-i18n="pv_intro">This notice explains what VaultStep keeps about you, why, who else handles it and how you control it, under India's Digital Personal Data Protection Act, 2023 and the DPDP Rules, 2025.</p>
+      <h2 data-i18n="pv_h1">What we keep</h2>
+      <p data-i18n="pv_p1">If you use the planner without signing in, we keep your plans, rate alerts and preferences, linked only to one browser cookie. If you sign in, we also keep your name, email address and Google account ID from Google; the details you give us (language, tax slab, whether you are 60 or older, and an optional mobile number); and the deposits, equity holdings, plans, alerts and feedback you add. We never ask for Aadhaar, PAN, bank account numbers or passwords, and we block PAN and Aadhaar numbers typed into the planner or chat. VaultStep is for adults aged 18 or over.</p>
+      <h2 data-i18n="pv_h2">Why we keep it</h2>
+      <p data-i18n="pv_p2">Only to run VaultStep for you: to build FD/RD plans, track your deposits, send maturity and rate alerts, and keep the service secure. We do not sell your data or use it for advertising.</p>
+      <h2 data-i18n="pv_h3">Who else handles it</h2>
+      <p data-i18n="pv_p3">Google confirms your sign-in. Vercel hosts the website, Turso stores the database and Brevo delivers our emails. If you use VaultStep Copilot with your own Gemini key, your question and the deposit figures needed to answer it are sent to Google Gemini. These providers handle your data only to provide their service to us.</p>
+      <h2 data-i18n="pv_h4">How long we keep it</h2>
+      <p data-i18n="pv_p4">Your account data stays until you erase it or ask us to. Data from visitors who never signed in may be removed after 30 days without activity. Our server logs do not contain your name or email address and are kept only briefly by our hosting provider.</p>
+      <h2 data-i18n="pv_h5">Your rights</h2>
+      <p data-i18n="pv_p5">You can download a copy of your data and erase your account at any time from Account, Privacy. You can correct your details in Account. Erasing your account also withdraws your consent. You can name someone to use these rights for you if you die or cannot act, by writing to us. If our reply does not resolve your concern, you can complain to the Data Protection Board of India.</p>
+      <h2 data-i18n="pv_h6">Cookies</h2>
+      <p data-i18n="pv_p6">One essential cookie keeps you signed in and keeps your data separate from other visitors. Scripts on the page cannot read it. Usage analytics are recorded only if you choose Allow analytics in the cookie banner.</p>
+      <h2 data-i18n="pv_h7">Grievances and contact</h2>
+      <p data-i18n="pv_p7">Write to our Grievance and Data Protection Desk below. We reply as soon as we can, and always within 90 days as the DPDP Rules require.</p>
+      <p>{escape_html(GRIEVANCE_OFFICER)}<br/>{escape_html(CONTACT_ADDRESS)}<br/>Email: <a href="mailto:{escape_html(CONTACT_EMAIL)}">{escape_html(CONTACT_EMAIL)}</a></p>
     </article>
     """
     return _layout("/privacy", csrf_token, body)

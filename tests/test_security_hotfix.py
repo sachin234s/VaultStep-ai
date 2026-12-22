@@ -92,35 +92,36 @@ class TestSecurityHotfix(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertEqual(before, self._rates())
 
-    def test_public_registration_cannot_claim_admin_roles_on_empty_db(self) -> None:
+    def login_as(self, username: str, role: str = "USER", **kwargs) -> str:
+        from tests._helpers import login_cookie_jar
+        return login_cookie_jar(self.db_path, self.cookies, lambda: self._call("GET", "/api/session"), username, role, **kwargs)
+
+    def test_password_registration_and_login_no_longer_exist(self) -> None:
         _, sess = self._call("GET", "/api/session")
-        for role in ("SUPERADMIN", "ADMIN"):
-            status, _ = self._call(
-                "POST", "/api/auth/register",
-                {"username": f"evil_{role.lower()}", "display_name": "Evil", "role": role, "password": "Evil12345"},
-                sess["csrf_token"],
-            )
-            self.assertEqual(status, 422, role)
+        for path in ("/api/auth/register", "/api/auth/login"):
+            status, _ = self._call("POST", path, {"username": "evil", "role": "SUPERADMIN", "password": "Evil12345"}, sess["csrf_token"])
+            self.assertEqual(status, 404, path)
         self.assertEqual(self._admin_count(), 0)
 
-    def test_seeded_admin_can_still_publish_rates(self) -> None:
-        seed_superadmin(self.db_path, "owner", "Owner12345")
-        _, sess = self._call("GET", "/api/session")
-        status, login = self._call("POST", "/api/auth/login", {"username": "owner", "password": "Owner12345"}, sess["csrf_token"])
-        self.assertEqual(status, 200)
+    def test_seeded_superadmin_can_still_publish_rates(self) -> None:
+        from tests._helpers import mark_reauth
+        csrf = self.login_as("owner", "SUPERADMIN")
         before = self._rates()
-        status, body = self._call("POST", "/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, login["csrf_token"])
+        status, body = self._call("POST", "/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, csrf)
+        self.assertEqual((status, body.get("code")), (401, "reauth_required"))
+        self.assertEqual(before, self._rates(), "nothing is published without a fresh re-login")
+        mark_reauth(self.db_path, self.cookies["vaultstep_sid"])
+        status, body = self._call("POST", "/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, csrf)
         self.assertEqual(status, 200)
         self.assertEqual(body["updated_by"], "owner")
         self.assertNotEqual(before, self._rates(), "official publish must persist")
 
-    def test_register_response_never_exposes_invite_code(self) -> None:
-        _, sess = self._call("GET", "/api/session")
-        _, body = self._call(
-            "POST", "/api/auth/register",
-            {"username": "plain_user", "display_name": "P", "role": "USER", "password": "Plain12345"}, sess["csrf_token"],
-        )
-        self.assertNotIn("admin_invite_code", json.dumps(body))
+    def test_ordinary_user_cannot_publish_rates(self) -> None:
+        csrf = self.login_as("plain_user")
+        before = self._rates()
+        status, _ = self._call("POST", "/api/admin/rates/update", {"bank_id": "sbi", "delta_bps": 25}, csrf)
+        self.assertEqual(status, 403)
+        self.assertEqual(before, self._rates())
 
 
 if __name__ == "__main__":

@@ -397,10 +397,11 @@ def analyze_equity_wealth_bridge(
     deposits: list[dict[str, Any]],
     tax_slab_pct: float = 20.0,
     goal_prompt: str = "",
+    db_path: Path = DB_PATH,
 ) -> dict[str, Any]:
     """Unified Equity-vs-FD/RD risk, tax-harvesting, scenario triggers, and rebalancing intelligence."""
     today = date.today()
-    dep_enriched = enrich_portfolio(deposits) if deposits else {"summary": {"total_estimated_maturity_inr": 0.0, "total_deposits": 0}}
+    dep_enriched = enrich_portfolio(deposits, db_path=db_path) if deposits else {"summary": {"total_estimated_maturity_inr": 0.0, "total_deposits": 0}}
     fd_total_inr = float(dep_enriched["summary"].get("total_estimated_maturity_inr", 0.0))
 
     total_invested = 0.0
@@ -615,10 +616,14 @@ _BLOCKED_PATTERNS = (
 
 def is_in_domain_query(query: str) -> bool:
     """Ensure the AI Copilot only answers Indian FD, RD, bank-rate, and equity-bridge queries."""
-    q = (query or "").strip().lower()
-    if any(bad in q for bad in _BLOCKED_PATTERNS):
+    from app.planner_guard import _UNSAFE, normalize_text
+
+    raw = (query or "").strip()
+    q = normalize_text(raw)
+    if any(bad in q for bad in _BLOCKED_PATTERNS) or _UNSAFE.search(raw) or _UNSAFE.search(q):
         return False
-    return any(kw in q for kw in _DOMAIN_KEYWORDS)
+    # Match whole words (or word starts), so "migrate" no longer counts as "rate".
+    return any(re.search(rf"\b{re.escape(kw)}", q) for kw in _DOMAIN_KEYWORDS)
 
 
 def run_vaultstep_copilot(
@@ -628,6 +633,7 @@ def run_vaultstep_copilot(
     tax_slab_pct: float = 20.0,
     include_live_search: bool = False,
     api_key_override: str = "",
+    allow_server_key: bool = False,
 ) -> dict[str, Any]:
     """Multi-agent orchestrator: local verified tool execution + optional Gemini Interactions & Google Search."""
     clean_prompt = sanitize_text(prompt, max_len=500)
@@ -665,7 +671,7 @@ def run_vaultstep_copilot(
             trace.append("Deposit Risk Agent: Audited DICGC ₹5L caps, Sec 194A TDS & maturity alerts")
             return res
         if name == "analyze_equity_wealth_bridge":
-            res = analyze_equity_wealth_bridge(holdings, deposits, tax_slab_pct=tax_slab_pct, goal_prompt=clean_prompt)
+            res = analyze_equity_wealth_bridge(holdings, deposits, tax_slab_pct=tax_slab_pct, goal_prompt=clean_prompt, db_path=db_path)
             tool_outputs["equity_analysis"] = res
             trace.append("Equity Quant & Tax Agent: Computed STCG/LTCG, concentration & FD sweep bridge")
             return {k: v for k, v in res.items() if k != "holdings"} | {"top_holdings": res["holdings"][:8]}
@@ -689,7 +695,9 @@ def run_vaultstep_copilot(
             return {"top_rates": top, "policy_profiles": POLICY_PROFILES}
         return {"error": f"Unknown tool: {name}"}
 
-    active_gemini_key = (api_key_override or "").strip() or GEMINI_API_KEY
+    # The operator's server key is only for callers the server has authorised (SuperAdmin). Everyone else
+    # uses their own key (BYOK) or gets the deterministic local engine, so guests cannot spend our quota.
+    active_gemini_key = (api_key_override or "").strip() or (GEMINI_API_KEY if allow_server_key else "")
     if active_gemini_key:
         tools_spec = [
             {
@@ -742,7 +750,7 @@ def run_vaultstep_copilot(
                     "tools": tools_spec,
                     "input": clean_prompt,
                 },
-                api_key=GEMINI_API_KEY,
+                api_key=active_gemini_key,
             )
             for _ in range(3):
                 calls = [s for s in (resp.get("steps") or []) if s.get("type") == "function_call"]
@@ -767,7 +775,7 @@ def run_vaultstep_copilot(
                         "previous_interaction_id": resp["id"],
                         "input": results_input,
                     },
-                    api_key=GEMINI_API_KEY,
+                    api_key=active_gemini_key,
                 )
             answer_text, _ = _extract_steps_text_and_citations(resp)
             if answer_text:
@@ -784,7 +792,7 @@ def run_vaultstep_copilot(
                             f"to monitor for Indian NSE stocks: {tickers}. Keep concise, factual, with no buy/sell advice."
                         ),
                     },
-                    api_key=GEMINI_API_KEY,
+                    api_key=active_gemini_key,
                 )
                 g_text, g_cites = _extract_steps_text_and_citations(g_resp)
                 if g_text:

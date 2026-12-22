@@ -10,22 +10,19 @@ from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-from app.config import ADMIN_INVITE_CODE
+from app.config import SESSION_SECRET
 from app.db import init_db
 from app.rates_policy import seed_rates_if_empty
 from app.security import (
     SlidingWindowRateLimiter,
     ValidationError,
     contains_sensitive_indian_id,
-    hash_password,
     mask_email,
     mask_phone,
     sanitize_text,
-    validate_register_payload,
-    verify_password,
 )
 from app.telemetry import _JsonLogFormatter, configure_logging, get_logger
-from tests._helpers import seed_superadmin
+from tests._helpers import login_cookie_jar, seed_superadmin, seed_user
 from tests.test_security_and_api import _InMemoryHandler, _parse_raw_http_response
 
 
@@ -82,24 +79,13 @@ class TestSecurityHardening(unittest.TestCase):
             self.cookies[k.strip()] = v.strip()
         return status, headers, resp_body
 
-    def test_no_static_admin_secret_and_crypto_strength(self) -> None:
-        self.assertNotEqual(ADMIN_INVITE_CODE, "VAULTSTEP-ADMIN-POC")
-        self.assertGreaterEqual(len(ADMIN_INVITE_CODE), 16)
+    def login_as(self, username: str, role: str = "USER", **kwargs) -> str:
+        return login_cookie_jar(self.db_path, self.cookies, lambda: self._req("GET", "/api/session"), username, role, **kwargs)
 
-        hashed = hash_password("StrongPass99!")
-        self.assertIn("$310000$", hashed)
-        self.assertTrue(verify_password("StrongPass99!", hashed))
-
-        # Forged downgrade hash (< 100k iterations) must be rejected
-        forged_parts = hashed.split("$")
-        forged_parts[1] = "100"
-        self.assertFalse(verify_password("StrongPass99!", "$".join(forged_parts)))
-
-        # Common / username-equal passwords rejected
-        with self.assertRaises(ValidationError):
-            validate_register_payload({"username": "good_user1", "password": "password123", "role": "USER"})
-        with self.assertRaises(ValidationError):
-            validate_register_payload({"username": "tester99", "password": "tester99", "role": "USER"})
+    def test_session_secret_is_strong_and_no_shared_admin_code_exists(self) -> None:
+        self.assertGreaterEqual(len(SESSION_SECRET), 32)
+        import app.config as cfg
+        self.assertFalse(hasattr(cfg, "ADMIN_INVITE_CODE"), "the shared admin code was retired with ADMIN accounts")
 
     def test_bidi_strip_masking_and_indian_pii_detection(self) -> None:
         # Unicode RLO spoofing stripped
@@ -156,19 +142,18 @@ class TestSecurityHardening(unittest.TestCase):
         _, _, s_body = self._req("GET", "/api/session")
         csrf = json.loads(s_body.decode("utf-8"))["csrf_token"]
 
-        # Rotate fake X-Forwarded-For headers locally -> must STILL trip after 8 auth attempts
-        statuses = []
-        for i in range(9):
-            st, _, _ = self._req(
-                "POST",
-                "/api/auth/login",
-                {"username": f"attacker_{i}", "password": "WrongPassword1"},
-                csrf=csrf,
-                extra_headers={"X-Forwarded-For": f"203.0.113.{i + 10}"},
-            )
-            statuses.append(st)
-        self.assertEqual(statuses.count(401), 8)
-        self.assertEqual(statuses[-1], 429)
+        # Rotate fake X-Forwarded-For headers locally -> must STILL trip after 8 sign-in starts
+        import os
+        from unittest import mock
+        env = {"VAULTSTEP_GOOGLE_CLIENT_ID": "cid", "VAULTSTEP_GOOGLE_CLIENT_SECRET": "s", "VAULTSTEP_PUBLIC_URL": "https://x.example.com"}
+        outcomes = []
+        with mock.patch.dict(os.environ, env):
+            for i in range(9):
+                st, hdrs, _ = self._req("GET", "/auth/google/start", extra_headers={"X-Forwarded-For": f"203.0.113.{i + 10}"})
+                self.assertEqual(st, 302)
+                outcomes.append(hdrs["location"])
+        self.assertEqual(sum(1 for loc in outcomes if "accounts.google.com" in loc), 8)
+        self.assertEqual(outcomes[-1], "/account?signin_error=rate_limited")
 
         # Bounded key eviction prevents memory exhaustion DoS
         rl = SlidingWindowRateLimiter(max_requests=2, window_seconds=60, max_keys=100)
@@ -208,73 +193,19 @@ class TestSecurityHardening(unittest.TestCase):
         _, _, s_body = self._req("GET", "/api/session")
         csrf = json.loads(s_body.decode("utf-8"))["csrf_token"]
 
-        # Bootstrap SuperAdmin
-        seed_superadmin(self.db_path, "sec_super", "SuperSecure123")
-        st_sup, _, sup_raw = self._req(
-            "POST", "/api/auth/login", {"username": "sec_super", "password": "SuperSecure123"}, csrf=csrf
-        )
-        self.assertEqual(st_sup, 200)
-        sup_csrf = json.loads(sup_raw.decode("utf-8"))["csrf_token"]
-
-        # Sole SUPERADMIN self-delete must fail cleanly (422)
-        st_sole, _, _ = self._req(
-            "POST", "/api/account/delete", {"password": "SuperSecure123"}, csrf=sup_csrf
-        )
+        # Sole SUPERADMIN self-delete must fail cleanly (422) even with the right confirmation
+        sup_csrf = self.login_as("sec_super", "SUPERADMIN", email="owner@example.com")
+        st_sole, _, _ = self._req("POST", "/api/account/delete", {"confirm_email": "owner@example.com"}, csrf=sup_csrf)
         self.assertEqual(st_sole, 422)
 
-        # Registering a second SUPERADMIN even WITH invite code must remain blocked (422)
-        _, _, sup_out_raw = self._req("POST", "/api/auth/logout", {}, csrf=sup_csrf)
-        out_csrf = json.loads(sup_out_raw.decode("utf-8"))["csrf_token"]
-        st_dup_sup, _, _ = self._req(
-            "POST",
-            "/api/auth/register",
-            {
-                "username": "second_super",
-                "password": "SuperSecure123",
-                "role": "SUPERADMIN",
-                "admin_invite_code": ADMIN_INVITE_CODE,
-            },
-            csrf=out_csrf,
-        )
-        self.assertEqual(st_dup_sup, 422)
-
-        # Log back in as sec_super to continue test cleanly
-        _, _, relogin_raw = self._req(
-            "POST",
-            "/api/auth/login",
-            {"username": "sec_super", "password": "SuperSecure123"},
-            csrf=out_csrf,
-        )
-        sup_csrf = json.loads(relogin_raw.decode("utf-8"))["csrf_token"]
-
-        # Sign out and register a regular saver with Email + Mobile
-        _, _, out_raw = self._req("POST", "/api/auth/logout", {}, csrf=sup_csrf)
-        g_csrf = json.loads(out_raw.decode("utf-8"))["csrf_token"]
-        st_reg, _, reg_raw = self._req(
-            "POST",
-            "/api/auth/register",
-            {
-                "username": "dpdp_saver",
-                "display_name": "DPDP Saver",
-                "password": "SaverPass123",
-                "email": "private.saver@example.com",
-                "phone": "9876543210",
-                "role": "USER",
-            },
-            csrf=g_csrf,
-        )
-        self.assertEqual(st_reg, 201)
-        u_csrf = json.loads(reg_raw.decode("utf-8"))["csrf_token"]
-
-        # Add a sample deposit under dpdp_saver, then switch back to sec_super to check masked PII in /api/admin/users
+        # A regular saver with email + mobile, who adds a deposit
+        self._req("POST", "/api/auth/logout", {}, csrf=sup_csrf)
+        u_csrf = self.login_as("dpdp_saver", display_name="DPDP Saver", email="private.saver@example.com", phone="+919876543210")
         self._req("POST", "/api/portfolio/sample", {}, csrf=u_csrf)
-        _, _, out2 = self._req("POST", "/api/auth/logout", {}, csrf=u_csrf)
-        _, _, lin = self._req(
-            "POST",
-            "/api/auth/login",
-            {"username": "sec_super", "password": "SuperSecure123"},
-            csrf=json.loads(out2.decode("utf-8"))["csrf_token"],
-        )
+
+        # The SuperAdmin sees masked contact details only
+        self._req("POST", "/api/auth/logout", {}, csrf=u_csrf)
+        self.login_as("sec_super", "SUPERADMIN")
         _, _, admin_raw = self._req("GET", "/api/admin/users")
         admin_text = admin_raw.decode("utf-8")
         self.assertNotIn("private.saver@example.com", admin_text)
@@ -282,42 +213,25 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertIn("pr***@example.com", admin_text)
         self.assertIn("+91******3210", admin_text)
 
-        # Log back in as dpdp_saver -> wrong password rejected (401), right password erases account + deposits
-        _, _, out3 = self._req(
-            "POST", "/api/auth/logout", {}, csrf=json.loads(lin.decode("utf-8"))["csrf_token"]
-        )
-        _, _, ulin = self._req(
-            "POST",
-            "/api/auth/login",
-            {"username": "dpdp_saver", "password": "SaverPass123"},
-            csrf=json.loads(out3.decode("utf-8"))["csrf_token"],
-        )
-        u_csrf2 = json.loads(ulin.decode("utf-8"))["csrf_token"]
-
-        st_bad_pw, _, _ = self._req("POST", "/api/account/delete", {"password": "WrongPassword9"}, csrf=u_csrf2)
-        self.assertEqual(st_bad_pw, 401)
+        # The saver erases themselves: a wrong confirmation is refused, the right email erases account + deposits
+        self._req("POST", "/api/auth/logout", {}, csrf=json.loads(self._req("GET", "/api/session")[2].decode("utf-8"))["csrf_token"])
+        u_csrf2 = self.login_as("dpdp_saver")
+        st_bad, _, _ = self._req("POST", "/api/account/delete", {"confirm_email": "someone.else@example.com"}, csrf=u_csrf2)
+        self.assertEqual(st_bad, 401)
 
         with self.assertLogs("vaultstep", level="INFO") as cm:
-            st_del, _, del_raw = self._req(
-                "POST", "/api/account/delete", {"password": "SaverPass123"}, csrf=u_csrf2
-            )
+            st_del, _, del_raw = self._req("POST", "/api/account/delete", {"confirm_email": "Private.Saver@Example.com"}, csrf=u_csrf2)
         self.assertEqual(st_del, 200)
         self.assertTrue(json.loads(del_raw.decode("utf-8"))["deleted"])
         self.assertTrue(any("Account erased by owner role=USER" in line for line in cm.output))
 
-        # Session rotated to empty guest + login now fails (401)
+        # Session rotated to an empty guest and the account row is gone
         _, _, ses_after = self._req("GET", "/api/session")
         parsed_after = json.loads(ses_after.decode("utf-8"))
         self.assertIsNone(parsed_after["current_user"])
         self.assertEqual(parsed_after["portfolio_summary"]["total_deposits"], 0)
-
-        st_gone, _, _ = self._req(
-            "POST",
-            "/api/auth/login",
-            {"username": "dpdp_saver", "password": "SaverPass123"},
-            csrf=parsed_after["csrf_token"],
-        )
-        self.assertEqual(st_gone, 401)
+        from app.db import get_user_by_username
+        self.assertIsNone(get_user_by_username("dpdp_saver", db_path=self.db_path))
 
     def test_certin_ist_timestamp_in_json_logs(self) -> None:
         configure_logging(level="INFO", fmt="json")
@@ -463,16 +377,14 @@ class TestSecurityHardening(unittest.TestCase):
             ses_json = json.loads(ses_bytes.decode("utf-8"))
             ses_cookie = next(v for k, v in ses_hdrs_list if k.lower() == "set-cookie").split(";", 1)[0]
 
-            chunked_payload = json.dumps(
-                {"username": "chunked_user1", "password": "ChunkedPass123", "role": "USER"}
-            ).encode("utf-8")
+            chunked_payload = json.dumps({"bank_id": "sbi", "delta_bps": 10}).encode("utf-8")
             reg_cap = {}
             reg_bytes = b"".join(
                 wsgi_app(
                     {
                         "REQUEST_METHOD": "POST",
                         "PATH_INFO": "/api/index.py",
-                        "QUERY_STRING": "__vs_route=/api/auth/register",
+                        "QUERY_STRING": "__vs_route=/api/rates/simulate",
                         "HTTP_HOST": "app.vercel.app",
                         "CONTENT_TYPE": "application/json",
                         "CONTENT_LENGTH": "",
@@ -483,8 +395,8 @@ class TestSecurityHardening(unittest.TestCase):
                     lambda st, hdrs: reg_cap.update({"status": st}),
                 )
             )
-            self.assertEqual(reg_cap["status"], "201 Created")
-            self.assertEqual(json.loads(reg_bytes.decode("utf-8"))["user"]["username"], "chunked_user1")
+            self.assertEqual(reg_cap["status"], "200 OK")
+            self.assertIn("simulation", json.loads(reg_bytes.decode("utf-8")))
 
         # Strict PEP 3333 WSGI validation via wsgiref.validate (exact str headers/status)
         from wsgiref.validate import validator

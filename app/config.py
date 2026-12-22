@@ -28,6 +28,18 @@ def _load_or_create_secret() -> bytes:
     env_secret = os.environ.get("VAULTSTEP_SESSION_SECRET")
     if env_secret:
         return env_secret.encode("utf-8")
+    # Serverless instances do not share a disk, so a generated file secret differs per instance and
+    # signs users out whenever a request lands on another instance. Derive one stable key from
+    # secrets that every instance already shares (never logged, never stored).
+    shared = [
+        os.environ.get(k, "").strip()
+        for k in ("VAULTSTEP_TURSO_TOKEN", "VAULTSTEP_GOOGLE_CLIENT_SECRET")
+    ]
+    shared = [v for v in shared if v]
+    if IS_VERCEL and shared:
+        import hashlib
+        import hmac as _hmac
+        return _hmac.new(b"vaultstep-session-key-v1", "\x00".join(shared).encode("utf-8"), hashlib.sha256).hexdigest().encode("ascii")
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     secret_file = DATA_DIR / ".session_secret"
     if secret_file.exists():
@@ -46,30 +58,6 @@ SESSION_COOKIE_NAME = "vaultstep_sid"
 SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30  # 30 days
 TRUST_PROXY = IS_VERCEL or (os.environ.get("VAULTSTEP_TRUST_PROXY", "false").strip().lower() in {"1", "true", "yes"})
 
-
-def _load_or_create_admin_code() -> str:
-    """Load VAULTSTEP_ADMIN_CODE or generate a cryptographically random invite code."""
-    env_code = os.environ.get("VAULTSTEP_ADMIN_CODE", "").strip()
-    if env_code:
-        return env_code
-    if IS_VERCEL:
-        return secrets.token_urlsafe(18)
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    code_file = DATA_DIR / ".admin_invite_code"
-    if code_file.exists():
-        existing = code_file.read_text(encoding="utf-8").strip()
-        if existing:
-            return existing
-    generated = f"VS-{secrets.token_urlsafe(16)}"
-    code_file.write_text(generated, encoding="utf-8")
-    try:
-        os.chmod(code_file, 0o600)
-    except OSError:
-        pass
-    return generated
-
-
-ADMIN_INVITE_CODE = _load_or_create_admin_code()
 
 # Indian Banking & Tax Guardrails
 DICGC_INSURANCE_CAP_INR = 500_000.0  # ₹5,00,000 per bank (principal + interest)
@@ -94,7 +82,12 @@ CONTACT_ADDRESS = os.environ.get(
     "VaultStep FinTech Lab, 4th Floor, Indiranagar 100 Feet Rd, Bengaluru, Karnataka 560038, India",
 ).strip()
 if os.environ.get("VERCEL_ENV") == "production" and "example.in" in CONTACT_EMAIL:
-    raise RuntimeError("VAULTSTEP_CONTACT_EMAIL must be set to a non-placeholder address in production.")
+    # Loud, but never take the whole site down: pages show the placeholder until this is set.
+    import logging as _logging
+
+    _logging.getLogger("vaultstep.config").error(
+        "VAULTSTEP_CONTACT_EMAIL is not set to a real address; the public footer and DPDP grievance contact show a placeholder."
+    )
 GRIEVANCE_OFFICER = "Grievance & Data Protection Desk (DPDP Act 2023)"
 
 # Optional Live Notification Gateways (falls back to POC Outbox when unset)
