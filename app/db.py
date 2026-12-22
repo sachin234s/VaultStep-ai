@@ -122,16 +122,17 @@ def init_db(db_path: Path = DB_PATH) -> None:
             SELECT name, sql FROM sqlite_master
             WHERE type='table' AND name IN (
                 'users', 'sessions', 'rate_alerts', 'user_deposits',
-                'notification_outbox', 'rate_snapshots', 'learned_preferences', 'equity_holdings', 'admin_audit_log', 'email_verifications', 'admin_invites'
+                'notification_outbox', 'rate_snapshots', 'learned_preferences', 'equity_holdings', 'admin_audit_log', 'email_verifications', 'admin_invites', 'oauth_flows'
             )
             """
         schema_rows = _execute_batch(conn, [(probe_sql, ())], close=False)[0].fetchall()
         schema_map = {str(r["name"]): str(r["sql"] or "") for r in schema_rows}
         already_modern = (
-            len(schema_map) == 11
+            len(schema_map) == 12
             and "notify_channel" in schema_map.get("users", "")
             and "is_senior" in schema_map.get("users", "")
             and "email_verified" in schema_map.get("users", "")
+            and "google_sub" in schema_map.get("users", "")
             and "user_id" in schema_map.get("sessions", "")
             and "owner_key" in schema_map.get("rate_alerts", "")
         )
@@ -156,7 +157,24 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 mfa_enabled INTEGER NOT NULL DEFAULT 0,
                 is_senior INTEGER NOT NULL DEFAULT 0,
                 email_verified INTEGER NOT NULL DEFAULT 0,
+                google_sub TEXT,
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                consent_at TEXT,
+                approved_at TEXT,
+                approved_by INTEGER,
+                language TEXT NOT NULL DEFAULT '',
+                tax_slab INTEGER,
                 created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS oauth_flows (
+                state_hash TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                nonce TEXT NOT NULL,
+                verifier TEXT NOT NULL,
+                fresh INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS email_verifications (
@@ -386,6 +404,26 @@ def init_db(db_path: Path = DB_PATH) -> None:
             if "email_verified" not in ucols2:
                 conn.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0;")
         conn.execute("UPDATE users SET is_senior = 1, role = 'USER' WHERE role = 'SENIOR'")
+
+        # Google sign-in (auth redesign): new identity/status/profile columns. Idempotent.
+        if "users" in schema_map:
+            ucols3 = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+            retire_legacy = "status" not in ucols3
+            for col, ddl in (
+                ("google_sub", "TEXT"),
+                ("status", "TEXT NOT NULL DEFAULT 'ACTIVE'"),
+                ("consent_at", "TEXT"),
+                ("approved_at", "TEXT"),
+                ("approved_by", "INTEGER"),
+                ("language", "TEXT NOT NULL DEFAULT ''"),
+                ("tax_slab", "INTEGER"),
+            ):
+                if col not in ucols3:
+                    conn.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl};")
+            if retire_legacy:
+                # every pre-existing account is a password account: retired, data kept until a SuperAdmin purges it
+                conn.execute("UPDATE users SET status = 'RETIRED'")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL")
 
         if "sessions" in schema_map and "user_id" not in schema_map["sessions"]:
             cols = [r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()]
@@ -1926,9 +1964,169 @@ def redeem_admin_invite(user_id: int, token: str, db_path: Path = DB_PATH) -> st
         return "ok"
 
 
+# ---------------------------------------------------------------------------
+# Google sign-in: OAuth flows, user lifecycle, approval
+# ---------------------------------------------------------------------------
+USER_STATUSES = ("PENDING_CONSENT", "PENDING_APPROVAL", "ACTIVE", "DECLINED", "SUSPENDED", "RETIRED")
+MAX_PENDING_APPROVALS = 100
+OAUTH_FLOW_TTL_MIN = 10
+_FULL_USER_COLS = (
+    "id, username, display_name, role, email, phone, notify_channel, is_senior, email_verified, "
+    "status, consent_at, approved_at, language, tax_slab, created_at"
+)
+
+
+def save_oauth_flow(state: str, session_id: str, nonce: str, verifier: str, fresh: bool, db_path: Path = DB_PATH) -> None:
+    now = datetime.now(timezone.utc)
+    with get_connection(db_path) as conn:
+        conn.execute("DELETE FROM oauth_flows WHERE expires_at < ?", (_iso(now),))
+        conn.execute(
+            "INSERT INTO oauth_flows (state_hash, session_id, nonce, verifier, fresh, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (_sha("oauthstate", state), session_id, nonce, verifier, 1 if fresh else 0, _iso(now), _iso(now + timedelta(minutes=OAUTH_FLOW_TTL_MIN))),
+        )
+
+
+def consume_oauth_flow(state: str, session_id: str, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    """Single use. The flow must belong to the browser session that started it (blocks login CSRF)."""
+    key = _sha("oauthstate", state)
+    with get_connection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM oauth_flows WHERE state_hash = ?", (key,)).fetchone()
+        if not row:
+            return None
+        conn.execute("DELETE FROM oauth_flows WHERE state_hash = ?", (key,))
+        if row["expires_at"] < _iso(datetime.now(timezone.utc)) or not hmac_compare(row["session_id"], session_id):
+            return None
+        return dict(row)
+
+
+def get_approval_required(db_path: Path = DB_PATH) -> bool:
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = 'approval_required'").fetchone()
+    return (row["value"] if row else "on") != "off"
+
+
+def set_approval_required(required: bool, db_path: Path = DB_PATH) -> None:
+    with get_connection(db_path) as conn:
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at) VALUES ('approval_required', ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            ("on" if required else "off", utc_now_iso()),
+        )
+
+
+def get_user_full(user_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    with get_connection(db_path) as conn:
+        row = conn.execute(f"SELECT {_FULL_USER_COLS} FROM users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def upsert_google_user(
+    sub: str, email: str, name: str, superadmin_email: str = "", db_path: Path = DB_PATH
+) -> tuple[dict[str, Any], bool]:
+    """Find the account for a Google identity, or create it. Returns (user, created).
+
+    The very first sign-in whose verified email equals ``superadmin_email`` becomes SUPERADMIN, but only
+    while no active SUPERADMIN exists; everyone else is a USER. Email changes at Google just update our copy.
+    """
+    email = email.strip().lower()
+    with get_connection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT id FROM users WHERE google_sub = ?", (sub,)).fetchone()
+        if row:
+            conn.execute("UPDATE users SET email = ?, email_verified = 1 WHERE id = ?", (email, row["id"]))
+            uid, created = int(row["id"]), False
+        else:
+            has_owner = conn.execute("SELECT 1 FROM users WHERE role = 'SUPERADMIN' AND status != 'RETIRED'").fetchone()
+            role = "SUPERADMIN" if (superadmin_email and email == superadmin_email.strip().lower() and not has_owner) else "USER"
+            username = "g" + _sha("googleuser", sub)[:15]
+            cur = conn.execute(
+                "INSERT INTO users (username, display_name, role, email, phone, notify_channel, password_hash, email_verified, "
+                "google_sub, status, language, created_at) VALUES (?, ?, ?, ?, '', 'IN_APP', '!', 1, ?, 'PENDING_CONSENT', '', ?)",
+                (username, (name or email.split("@")[0])[:60], role, email, sub, utc_now_iso()),
+            )
+            uid, created = int(cur.lastrowid), True
+    user = get_user_full(uid, db_path=db_path)
+    assert user is not None
+    return user, created
+
+
+def complete_consent_and_profile(
+    user_id: int,
+    display_name: str,
+    language: str,
+    tax_slab: int | None,
+    is_senior: bool,
+    phone: str,
+    approval_required: bool,
+    db_path: Path = DB_PATH,
+) -> dict[str, Any] | None:
+    """User's own step: accept the consent notice and give basic details. Moves PENDING_CONSENT onward.
+    Returns None if the account is not waiting for consent, or the approval queue is full."""
+    with get_connection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT role, status FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row or row["status"] != "PENDING_CONSENT":
+            return None
+        needs_approval = approval_required and row["role"] != "SUPERADMIN"
+        if needs_approval:
+            pending = conn.execute("SELECT COUNT(*) AS n FROM users WHERE status = 'PENDING_APPROVAL'").fetchone()["n"]
+            if int(pending) >= MAX_PENDING_APPROVALS:
+                return None
+        now = utc_now_iso()
+        conn.execute(
+            "UPDATE users SET display_name = ?, language = ?, tax_slab = ?, is_senior = ?, phone = ?, consent_at = ?, status = ?, "
+            "approved_at = CASE WHEN ? THEN NULL ELSE ? END WHERE id = ?",
+            (
+                display_name[:60], language, tax_slab, 1 if is_senior else 0, phone[:20], now,
+                "PENDING_APPROVAL" if needs_approval else "ACTIVE",
+                1 if needs_approval else 0, now, user_id,
+            ),
+        )
+    return get_user_full(user_id, db_path=db_path)
+
+
+def decide_user_approval(user_id: int, approve: bool, actor_id: int, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    """SuperAdmin decision on a PENDING_APPROVAL account. Returns the updated user or None."""
+    with get_connection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT status FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row or row["status"] != "PENDING_APPROVAL":
+            return None
+        conn.execute(
+            "UPDATE users SET status = ?, approved_at = ?, approved_by = ? WHERE id = ?",
+            ("ACTIVE" if approve else "DECLINED", utc_now_iso(), actor_id, user_id),
+        )
+    return get_user_full(user_id, db_path=db_path)
+
+
+def set_user_suspended(user_id: int, suspended: bool, db_path: Path = DB_PATH) -> dict[str, Any] | None:
+    """Suspend an ACTIVE USER, or reinstate a SUSPENDED one. The SuperAdmin account cannot be suspended."""
+    want_from, want_to = ("ACTIVE", "SUSPENDED") if suspended else ("SUSPENDED", "ACTIVE")
+    with get_connection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT role, status FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row or row["role"] != "USER" or row["status"] != want_from:
+            return None
+        conn.execute("UPDATE users SET status = ? WHERE id = ?", (want_to, user_id))
+        if suspended:
+            conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+    return get_user_full(user_id, db_path=db_path)
+
+
+def list_pending_users(limit: int = 50, db_path: Path = DB_PATH) -> list[dict[str, Any]]:
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, display_name, email, language, created_at FROM users WHERE status = 'PENDING_APPROVAL' ORDER BY id LIMIT ?",
+            (max(1, min(int(limit), 200)),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
 _AUDIT_ACTIONS = {
     "rates.publish", "users.change_role", "users.delete", "guests.purge",
     "invite.create", "invite.revoke", "invite.redeem", "invite.redeem_failed",
+    "users.approve", "users.decline", "users.suspend", "users.reinstate", "settings.approval_mode",
 }
 
 

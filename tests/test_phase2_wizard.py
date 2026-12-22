@@ -101,8 +101,9 @@ class TestPhase2Wizard(unittest.TestCase):
 
     def test_erasure_introspects_all_sqlite_tables(self) -> None:
         # admin_audit_log: retained security record (actor username, action, target) kept after user erasure; no financial data
+        # oauth_flows: 10-minute single-use sign-in state (hashed), no user content
         # admin_invites: hashed single-use tokens keyed by invitee email, expire in 48h, hold no user content
-        non_personal = {"rate_snapshots", "app_settings", "sqlite_sequence", "admin_audit_log", "admin_invites"}
+        non_personal = {"rate_snapshots", "app_settings", "sqlite_sequence", "admin_audit_log", "admin_invites", "oauth_flows"}
         with get_connection(self.db_path) as conn:
             tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
         classified_personal = {

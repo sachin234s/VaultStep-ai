@@ -100,6 +100,9 @@ PERMISSIONS: dict[str, frozenset[str]] = {
     "dashboard.view": frozenset({"SUPERADMIN"}),
     "copilot.server_key": frozenset({"SUPERADMIN"}),
     "invites.manage": frozenset({"SUPERADMIN"}),
+    "users.approve": frozenset({"SUPERADMIN"}),
+    "users.suspend": frozenset({"SUPERADMIN"}),
+    "settings.approval_mode": frozenset({"SUPERADMIN"}),
 }
 
 

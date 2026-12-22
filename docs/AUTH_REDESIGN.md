@@ -1,0 +1,27 @@
+# Auth redesign: Google sign-in, owner approval, two roles
+
+Decisions (Dec 2026): replace sign-up/login with Google; sachin234s@gmail.com is the SuperAdmin; new users give consent + basic details and wait for SuperAdmin approval (switchable); roles are USER and SUPERADMIN only; old password accounts are retired (not linked).
+
+## Flow
+1. `GET /auth/google/start` -> server stores single-use state/nonce/PKCE verifier (bound to the browser session, 10 min) -> redirect to Google.
+2. `GET /auth/google/callback` -> consume state (must match session) -> exchange code at Google's token endpoint (TLS, client secret) -> validate iss, aud, exp, nonce, `email_verified` -> find/create user by Google `sub`.
+3. Status machine: PENDING_CONSENT -> (user: consent + profile) -> PENDING_APPROVAL -> (SuperAdmin) ACTIVE or DECLINED. SUSPENDED / RETIRED can do nothing. If approval mode is off, or the user is the owner, consent goes straight to ACTIVE.
+4. Default-deny gate on every API: non-ACTIVE users reach only: session, profile/consent, logout, privacy (erasure/export).
+5. Approval email goes to the SuperAdmin with a link to the app (never one-click approve). Decision happens in the signed-in Admin tab (POST + CSRF). Users get an email on approve/decline.
+
+## Config (per Vercel project; never commit)
+`VAULTSTEP_GOOGLE_CLIENT_ID`, `VAULTSTEP_GOOGLE_CLIENT_SECRET` (Sensitive), `VAULTSTEP_PUBLIC_URL` (e.g. https://vault-step-ph2.vercel.app, no trailing slash), `VAULTSTEP_SUPERADMIN_EMAIL`. Redirect URI to register in Google: `<PUBLIC_URL>/auth/google/callback`. Staging and production use separate OAuth clients.
+
+## Security notes
+- Key by `sub`, not email. Redirect base from config, not the Host header. Token comes only from Google's endpoint (no browser-supplied tokens).
+- Only the first verified sign-in with the configured email becomes SUPERADMIN, and only while no active SUPERADMIN exists. Protect that Google account with a passkey/2-step sign-in. Break-glass: scripts/manage_users.py.
+- Rates publish (later step): SuperAdmin + fresh Google re-login (prompt=login, max_age=0) within 10 minutes.
+- Data collected: display name, email (from Google), language, tax slab, 60+ flag, optional phone. No PAN/Aadhaar. No profile photo stored.
+- Retired legacy accounts keep their data until a SuperAdmin purge (DPDP retention note to be set).
+
+## Build steps
+1. DONE: `app/google_auth.py`, schema (google_sub, status, consent_at, approved_*, language, tax_slab, oauth_flows), user lifecycle + approval functions, permissions, tests.
+2. Routes: start/callback, session user fields, status gate, consent/profile endpoint, approval + suspend + mode endpoints, emails, audit.
+3. UI: Continue with Google, consent/profile screen, pending screen, Admin tab (queue, users, approval switch), en/hi/kn.
+4. Cleanup: remove password login/register, MFA, passkeys, invites, email-code verification, ADMIN role, shared admin code; update tests.
+5. UBAC test sweep (cross-user access), rate publish re-auth, privacy/DPDP copy, docs.
