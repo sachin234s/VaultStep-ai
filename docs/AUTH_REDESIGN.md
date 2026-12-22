@@ -25,3 +25,6 @@ Decisions (Dec 2026): replace sign-up/login with Google; sachin234s@gmail.com is
 3. UI: Continue with Google, consent/profile screen, pending screen, Admin tab (queue, users, approval switch), en/hi/kn.
 4. Cleanup: remove password login/register, MFA, passkeys, invites, email-code verification, ADMIN role, shared admin code; update tests.
 5. UBAC test sweep (cross-user access), rate publish re-auth, privacy/DPDP copy, docs.
+
+## Progress
+- Step 2 done: /auth/google/start + /callback, waiting identity (sessions.pending_user_id), POST /api/account/consent, SuperAdmin decision/suspend/approval-switch endpoints (audited, emails), password flows return 410 once Google is configured, Google accounts erase by typing their email. UI is step 3.

@@ -22,7 +22,9 @@ from app.agent_engine import (
     run_vaultstep_copilot,
 )
 from app.ai_layer import apply_feedback_learning, generate_strategy_narrative, parse_natural_language_goal, understand_natural_goal
+from app import google_auth
 from app.planner_guard import GUARD_MESSAGES, check_planner_prompt
+from app.profile_rules import validate_consent_payload
 from app.assets import (
     FAVICON_SVG,
     get_apple_touch_png,
@@ -38,6 +40,17 @@ from app.db import (
     admin_purge_dormant,
     admin_update_user_role,
     attach_user_to_session,
+    attach_pending_user_to_session,
+    clear_pending_identity,
+    complete_consent_and_profile,
+    consume_oauth_flow,
+    decide_user_approval,
+    get_approval_required,
+    get_pending_identity,
+    save_oauth_flow,
+    set_approval_required,
+    set_user_suspended,
+    upsert_google_user,
     clear_equity_holdings,
     connection_scope,
     count_admin_users,
@@ -159,6 +172,8 @@ MAX_JSON_BODY_BYTES = 64 * 1024
 MAX_EQUITY_BODY_BYTES = 750 * 1024
 _LOG = get_logger("server")
 _DB_GET_PATHS = {
+    "/auth/google/start",
+    "/auth/google/callback",
     "/api/session",
     "/api/portfolio",
     "/api/equity",
@@ -261,6 +276,75 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 "Set-Cookie",
                 f"{SESSION_COOKIE_NAME}={signed}; Path=/; Max-Age={SESSION_MAX_AGE_SECONDS}; HttpOnly; SameSite=Lax{sec_flag}",
             )
+
+    def _send_redirect(self, location: str, sid: str | None = None, is_new: bool = False) -> None:
+        """Same-site redirect only (callers pass fixed paths or the Google authorization URL)."""
+        self._last_status = 302
+        self.send_response(302)
+        self._send_common_headers("text/plain; charset=utf-8", sid, is_new)
+        self.send_header("Location", location)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _google_start(self, sid: str, is_new: bool, qs: dict[str, list[str]]) -> None:
+        if not google_auth.is_configured():
+            self._send_redirect("/account?signin_error=not_configured", sid, is_new)
+            return
+        ok, _retry = self.auth_rate_limiter.allow(f"gstart:{self._client_ip()}")
+        if not ok:
+            self._send_redirect("/account?signin_error=rate_limited", sid, is_new)
+            return
+        flow = google_auth.new_flow()
+        fresh = qs.get("fresh", ["0"])[0] == "1"
+        save_oauth_flow(flow["state"], sid, flow["nonce"], flow["verifier"], fresh, db_path=self.db_path)
+        self._send_redirect(google_auth.build_auth_url(flow, fresh=fresh), sid, is_new)
+
+    def _google_callback(self, qs: dict[str, list[str]], sid: str, is_new: bool) -> None:
+        def fail(code: str) -> None:
+            _LOG.warning("Google sign-in failed: %s", code, extra={"event": "auth.google_failed", "status": 302})
+            self._send_redirect(f"/account?signin_error={code}", sid, is_new)
+
+        if not google_auth.is_configured():
+            fail("not_configured")
+            return
+        if qs.get("error"):
+            fail("access_denied")
+            return
+        code = (qs.get("code") or [""])[0]
+        state = (qs.get("state") or [""])[0]
+        if not code or not state or len(code) > 2048 or len(state) > 256:
+            fail("bad_request")
+            return
+        flow = consume_oauth_flow(state, sid, db_path=self.db_path)
+        if not flow:
+            fail("session_mismatch")
+            return
+        try:
+            tokens = google_auth.exchange_code(code, flow["verifier"])
+            identity = google_auth.validate_claims(google_auth.decode_id_token_claims(tokens["id_token"]), flow["nonce"])
+        except google_auth.GoogleAuthError as exc:
+            fail(exc.code)
+            return
+        user, created = upsert_google_user(
+            identity["sub"], identity["email"], identity["name"], google_auth.superadmin_email(), db_path=self.db_path
+        )
+        if user["status"] == "ACTIVE":
+            new_sid = attach_user_to_session(sid, int(user["id"]), db_path=self.db_path)
+        else:
+            new_sid = attach_pending_user_to_session(sid, int(user["id"]), db_path=self.db_path)
+        _LOG.info(
+            "Google sign-in ok role=%s status=%s created=%s", user["role"], user["status"], created,
+            extra={"event": "auth.google_login", "status": 302},
+        )
+        self._send_redirect("/account", new_sid, True)
+
+    def _notify_email(self, to: str, subject: str, body: str) -> None:
+        """Best-effort mail; the app never fails or leaks details if mail is unavailable."""
+        try:
+            dispatch_via_channel("EMAIL", to, subject, body)
+        except Exception:  # noqa: BLE001
+            _LOG.warning("Notification email could not be sent", extra={"event": "mail.failed"})
 
     def _send_html(self, status: int, body: str, sid: str, is_new: bool) -> None:
         self._last_status = status
@@ -476,6 +560,12 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                     self._emit_request_log("GET", path, t0)
 
     def _handle_get(self, parsed: Any, path: str, sid: str, is_new: bool, csrf: str) -> None:
+        if path == "/auth/google/start":
+            self._google_start(sid, is_new, parse_qs(parsed.query))
+            return
+        if path == "/auth/google/callback":
+            self._google_callback(parse_qs(parsed.query), sid, is_new)
+            return
 
         # Static assets & SEO files
         if path == "/favicon.svg":
@@ -570,6 +660,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/session":
             import os
+            pending_user, _promoted = get_pending_identity(sid, self.db_path)
             bundle = get_session_bundle(sid, self.db_path)
             portfolio_info = enrich_portfolio(bundle["deposits"], db_path=self.db_path)
             notifs = bundle["notifications"]
@@ -590,6 +681,14 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 {
                     "csrf_token": csrf,
                     "current_user": bundle["current_user"],
+                    "pending_user": (
+                        None if bundle["current_user"] or not pending_user else {
+                            k: pending_user[k]
+                            for k in ("display_name", "email", "status", "role", "language", "tax_slab", "is_senior")
+                        }
+                    ),
+                    "google_enabled": google_auth.is_configured(),
+                    "approval_required": get_approval_required(self.db_path),
                     "mfa_policy": get_mfa_policy(self.db_path),
                     "idle_timeout_seconds": max(60, int(os.environ.get("VAULTSTEP_IDLE_TIMEOUT_SECONDS", "900"))),
                     "has_admin": bundle["has_admin"],
@@ -924,6 +1023,9 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/auth/register":
+            if google_auth.is_configured():
+                self._send_json(410, {"error": "Password sign-in has been retired. Continue with Google.", "code": "password_retired"}, sid, is_new)
+                return
             client_ip = self._client_ip()
             ok_auth, retry_after = self.auth_rate_limiter.allow(f"auth-reg:{client_ip}")
             if not ok_auth:
@@ -974,6 +1076,9 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/auth/login":
+            if google_auth.is_configured():
+                self._send_json(410, {"error": "Password sign-in has been retired. Continue with Google.", "code": "password_retired"}, sid, is_new)
+                return
             client_ip = self._client_ip()
             try:
                 clean = validate_login_payload(data)
@@ -987,7 +1092,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 return
             user_row = get_user_by_username(clean["username"], db_path=self.db_path)
             stored_hash = user_row["password_hash"] if user_row else DUMMY_PBKDF2_HASH
-            if not verify_password(clean["password"], stored_hash) or not user_row:
+            if not verify_password(clean["password"], stored_hash) or not user_row or user_row.get("status", "ACTIVE") != "ACTIVE":
                 _LOG.warning("Authentication failed for login attempt", extra={"event": "auth.login_failed", "status": 401})
                 self._send_json(401, {"error": "Invalid username or password."}, sid, is_new)
                 return
@@ -1185,6 +1290,9 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/auth/passkey/login-verify":
+            if google_auth.is_configured():
+                self._send_json(410, {"error": "Password sign-in has been retired. Continue with Google.", "code": "password_retired"}, sid, is_new)
+                return
             ok_ip, retry_ip = self.auth_rate_limiter.allow(f"passkey-login:{client_ip}")
             if not ok_ip:
                 self._send_json(429, {"error": f"Too many attempts. Retry in {retry_ip}s."}, sid, is_new)
@@ -1219,10 +1327,10 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             update_passkey_sign_count(cred_id, verification.new_sign_count, db_path=self.db_path)
             with get_connection(self.db_path) as conn:
                 urow = conn.execute(
-                    "SELECT id, username, display_name, role, email, phone, notify_channel, is_senior, mfa_enabled, created_at FROM users WHERE id = ?",
+                    "SELECT id, username, display_name, role, email, phone, notify_channel, is_senior, mfa_enabled, status, created_at FROM users WHERE id = ?",
                     (int(passkey_row["user_id"]),),
                 ).fetchone()
-            if not urow:
+            if not urow or urow["status"] != "ACTIVE":
                 self._send_json(401, {"error": "Account not found."}, sid, is_new)
                 return
             user_dict = dict(urow)
@@ -1238,6 +1346,114 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 return
             deleted = delete_user_passkey(int(current_user["id"]), int(data.get("id") or 0), db_path=self.db_path)
             self._send_json(200, {"deleted": deleted}, sid, is_new)
+            return
+
+        if path == "/api/account/consent":
+            pending_user, _ = get_pending_identity(sid, self.db_path)
+            if not pending_user:
+                self._send_json(401, {"error": "Sign in with Google first."}, sid, is_new)
+                return
+            if pending_user["status"] != "PENDING_CONSENT":
+                self._send_json(409, {"error": "This step is already complete.", "status": pending_user["status"]}, sid, is_new)
+                return
+            try:
+                clean = validate_consent_payload(data)
+            except ValidationError as exc:
+                self._send_json(422, {"error": exc.message, "field_errors": exc.field_errors}, sid, is_new)
+                return
+            updated = complete_consent_and_profile(
+                int(pending_user["id"]), clean["display_name"], clean["language"], clean["tax_slab"],
+                clean["is_senior"], clean["phone"], get_approval_required(self.db_path), db_path=self.db_path,
+            )
+            if not updated:
+                self._send_json(503, {"error": "New sign-ups are temporarily full. Please try again later.", "code": "queue_full"}, sid, is_new)
+                return
+            if updated["status"] == "PENDING_APPROVAL":
+                owner_mail = google_auth.superadmin_email()
+                if owner_mail:
+                    self._notify_email(
+                        owner_mail,
+                        "VaultStep: a new sign-up is waiting for your approval",
+                        f"{updated['display_name']} ({updated['email']}) has signed up and accepted the privacy notice.\n"
+                        f"Review and approve or decline in the Admin tab after signing in: {google_auth.public_base_url()}/account",
+                    )
+            else:
+                get_pending_identity(sid, self.db_path)  # promotes this session to a normal signed-in one
+            self._send_json(200, {"status": updated["status"]}, sid, is_new)
+            return
+
+        if path == "/api/superadmin/users/decision":
+            if not self._check_admin_rate_limit(sid):
+                return
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user or not has_permission(current_user["role"], "users.approve"):
+                self._send_json(403, {"error": "Only the SuperAdmin can approve sign-ups."}, sid, is_new)
+                return
+            approve = data.get("approve")
+            try:
+                target_id = int(data.get("user_id", 0))
+            except (TypeError, ValueError):
+                target_id = 0
+            if not isinstance(approve, bool) or target_id <= 0:
+                self._send_json(422, {"error": "user_id and approve (true/false) are required."}, sid, is_new)
+                return
+            decided = decide_user_approval(target_id, approve, int(current_user["id"]), db_path=self.db_path)
+            if not decided:
+                self._send_json(404, {"error": "No pending sign-up with that id."}, sid, is_new)
+                return
+            record_admin_audit(
+                current_user, "users.approve" if approve else "users.decline", f"@{decided['username']}", "", db_path=self.db_path
+            )
+            if decided.get("email"):
+                self._notify_email(
+                    decided["email"],
+                    "VaultStep: your sign-up was " + ("approved" if approve else "not approved"),
+                    ("You can now sign in with Google at " + google_auth.public_base_url() + "/account and use all VaultStep features.")
+                    if approve
+                    else "Your VaultStep sign-up was not approved. You can still use the planner without signing in.",
+                )
+            self._send_json(200, {"status": decided["status"]}, sid, is_new)
+            return
+
+        if path == "/api/superadmin/users/suspend":
+            if not self._check_admin_rate_limit(sid):
+                return
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user or not has_permission(current_user["role"], "users.suspend"):
+                self._send_json(403, {"error": "Only the SuperAdmin can suspend accounts."}, sid, is_new)
+                return
+            suspended = data.get("suspended")
+            try:
+                target_id = int(data.get("user_id", 0))
+            except (TypeError, ValueError):
+                target_id = 0
+            if not isinstance(suspended, bool) or target_id <= 0:
+                self._send_json(422, {"error": "user_id and suspended (true/false) are required."}, sid, is_new)
+                return
+            changed = set_user_suspended(target_id, suspended, db_path=self.db_path)
+            if not changed:
+                self._send_json(404, {"error": "That account cannot be changed."}, sid, is_new)
+                return
+            record_admin_audit(
+                current_user, "users.suspend" if suspended else "users.reinstate", f"@{changed['username']}", "", db_path=self.db_path
+            )
+            self._send_json(200, {"status": changed["status"]}, sid, is_new)
+            return
+
+        if path == "/api/superadmin/settings/approval":
+            if not self._check_admin_rate_limit(sid):
+                return
+            _, current_user = resolve_owner_key(sid, self.db_path)
+            if not current_user or not has_permission(current_user["role"], "settings.approval_mode"):
+                self._send_json(403, {"error": "Only the SuperAdmin can change this setting."}, sid, is_new)
+                return
+            required = data.get("required")
+            if not isinstance(required, bool):
+                self._send_json(422, {"error": "required must be true or false."}, sid, is_new)
+                return
+            set_approval_required(required, self.db_path)
+            record_admin_audit(current_user, "settings.approval_mode", "approval", "on" if required else "off", db_path=self.db_path)
+            self._send_json(200, {"approval_required": required}, sid, is_new)
             return
 
         if path == "/api/account/email/send-code":
@@ -1434,6 +1650,7 @@ class VaultStepHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/auth/logout":
+            clear_pending_identity(sid, db_path=self.db_path)
             new_guest_sid = detach_user_from_session(sid, db_path=self.db_path)
             _LOG.info("User signed out", extra={"event": "auth.logout", "status": 200})
             self._send_json(
@@ -1446,17 +1663,28 @@ class VaultStepHandler(BaseHTTPRequestHandler):
 
         if path == "/api/account/delete":
             _, current_user = resolve_owner_key(sid, self.db_path)
-            if not current_user:
+            actor = current_user
+            if not actor:
+                actor, _promoted = get_pending_identity(sid, self.db_path)
+            if not actor:
                 self._send_json(401, {"error": "Sign in to delete your account."}, sid, is_new)
                 return
-            pw = data.get("password", "")
-            user_row = get_user_by_username(current_user["username"], db_path=self.db_path)
-            stored_hash = user_row["password_hash"] if user_row else DUMMY_PBKDF2_HASH
-            if not isinstance(pw, str) or not pw or not verify_password(pw, stored_hash):
-                _LOG.warning("Account self-deletion failed password check", extra={"event": "account.delete_failed", "status": 401})
-                self._send_json(401, {"error": "Current password verification failed."}, sid, is_new)
+            user_row = get_user_by_username(actor["username"], db_path=self.db_path)
+            if user_row and user_row["password_hash"] == "!":
+                # Google account: no password exists, so the owner confirms by typing their account email
+                typed = str(data.get("confirm_email", "")).strip().lower()
+                confirmed = bool(typed) and typed == str(actor.get("email", "")).strip().lower()
+                fail_msg = "Type your account email address exactly to confirm."
+            else:
+                pw = data.get("password", "")
+                stored_hash = user_row["password_hash"] if user_row else DUMMY_PBKDF2_HASH
+                confirmed = isinstance(pw, str) and bool(pw) and verify_password(pw, stored_hash)
+                fail_msg = "Current password verification failed."
+            if not confirmed:
+                _LOG.warning("Account self-deletion failed confirmation", extra={"event": "account.delete_failed", "status": 401})
+                self._send_json(401, {"error": fail_msg}, sid, is_new)
                 return
-            if current_user["role"] == "SUPERADMIN" and count_superadmins(self.db_path) <= 1:
+            if actor["role"] == "SUPERADMIN" and count_superadmins(self.db_path) <= 1:
                 self._send_json(
                     422,
                     {"error": "Cannot delete the sole SUPERADMIN account while active; promote another SuperAdmin first."},
@@ -1465,10 +1693,10 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 )
                 return
             new_guest_sid = detach_user_from_session(sid, db_path=self.db_path)
-            admin_delete_user(int(current_user["id"]), db_path=self.db_path)
+            admin_delete_user(int(actor["id"]), db_path=self.db_path)
             _LOG.info(
                 "Account erased by owner role=%s",
-                current_user["role"],
+                actor["role"],
                 extra={"event": "account.self_delete", "status": 200},
             )
             self._send_json(

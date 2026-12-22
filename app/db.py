@@ -133,6 +133,7 @@ def init_db(db_path: Path = DB_PATH) -> None:
             and "is_senior" in schema_map.get("users", "")
             and "email_verified" in schema_map.get("users", "")
             and "google_sub" in schema_map.get("users", "")
+            and "pending_user_id" in schema_map.get("sessions", "")
             and "user_id" in schema_map.get("sessions", "")
             and "owner_key" in schema_map.get("rate_alerts", "")
         )
@@ -236,6 +237,7 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 created_at TEXT NOT NULL,
                 last_seen_at TEXT NOT NULL,
                 consent_analytics INTEGER NOT NULL DEFAULT 0,
+                pending_user_id INTEGER,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
             );
 
@@ -423,6 +425,10 @@ def init_db(db_path: Path = DB_PATH) -> None:
             if retire_legacy:
                 # every pre-existing account is a password account: retired, data kept until a SuperAdmin purges it
                 conn.execute("UPDATE users SET status = 'RETIRED'")
+        if "sessions" in schema_map:
+            scols = [r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()]
+            if "pending_user_id" not in scols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN pending_user_id INTEGER;")
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL")
 
         if "sessions" in schema_map and "user_id" not in schema_map["sessions"]:
@@ -2110,7 +2116,7 @@ def set_user_suspended(user_id: int, suspended: bool, db_path: Path = DB_PATH) -
             return None
         conn.execute("UPDATE users SET status = ? WHERE id = ?", (want_to, user_id))
         if suspended:
-            conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM sessions WHERE user_id = ? OR pending_user_id = ?", (user_id, user_id))
     return get_user_full(user_id, db_path=db_path)
 
 
@@ -2121,6 +2127,57 @@ def list_pending_users(limit: int = 50, db_path: Path = DB_PATH) -> list[dict[st
             (max(1, min(int(limit), 200)),),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def attach_pending_user_to_session(session_id: str, user_id: int, db_path: Path = DB_PATH) -> str:
+    """Sign-in for an account that is not ACTIVE yet (consent / approval pending, declined, suspended).
+
+    The session records the identity in ``pending_user_id`` only. Every data path keys off ``sessions.user_id``,
+    so such a session behaves exactly like a guest everywhere: default-deny by construction.
+    """
+    new_sid = str(uuid.uuid4())
+    now = utc_now_iso()
+    with get_connection(db_path) as conn:
+        conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
+        conn.execute(
+            "INSERT INTO sessions (session_id, user_id, created_at, last_seen_at, consent_analytics, pending_user_id) VALUES (?, NULL, ?, ?, 0, ?)",
+            (new_sid, now, now, user_id),
+        )
+    return new_sid
+
+
+def get_pending_identity(session_id: str, db_path: Path = DB_PATH) -> tuple[dict[str, Any] | None, bool]:
+    """Returns (user, promoted). If the waiting account has meanwhile become ACTIVE, the session is upgraded
+    to a normal signed-in session and promoted=True is returned."""
+    import os
+    idle_limit = max(60, int(os.environ.get("VAULTSTEP_IDLE_TIMEOUT_SECONDS", "900")))
+    with get_connection(db_path) as conn:
+        row = conn.execute("SELECT pending_user_id, last_seen_at, user_id FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+        if not row or not row["pending_user_id"] or row["user_id"]:
+            return None, False
+        try:
+            last = datetime.fromisoformat(str(row["last_seen_at"]).replace("Z", "+00:00"))
+            if (datetime.now(timezone.utc) - last).total_seconds() > idle_limit:
+                conn.execute("UPDATE sessions SET pending_user_id = NULL WHERE session_id = ?", (session_id,))
+                return None, False
+        except ValueError:
+            pass
+        conn.execute("UPDATE sessions SET last_seen_at = ? WHERE session_id = ?", (utc_now_iso(), session_id))
+        uid = int(row["pending_user_id"])
+        user = conn.execute(f"SELECT {_FULL_USER_COLS} FROM users WHERE id = ?", (uid,)).fetchone()
+        if not user:
+            conn.execute("UPDATE sessions SET pending_user_id = NULL WHERE session_id = ?", (session_id,))
+            return None, False
+        user = dict(user)
+        if user["status"] == "ACTIVE":
+            conn.execute("UPDATE sessions SET user_id = ?, pending_user_id = NULL WHERE session_id = ?", (uid, session_id))
+            return user, True
+        return user, False
+
+
+def clear_pending_identity(session_id: str, db_path: Path = DB_PATH) -> None:
+    with get_connection(db_path) as conn:
+        conn.execute("UPDATE sessions SET pending_user_id = NULL WHERE session_id = ?", (session_id,))
 
 
 _AUDIT_ACTIONS = {
@@ -2175,7 +2232,7 @@ def admin_delete_user(user_id: int, db_path: Path = DB_PATH) -> bool:
             (f"DELETE FROM {tbl} WHERE owner_key = ?", (user_owner,))
             for tbl in ("notification_outbox", "user_deposits", "equity_holdings", "rate_alerts", "user_feedback", "strategy_responses", "planner_requests", "learned_preferences")
         ]
-        stmts.append(("DELETE FROM sessions WHERE user_id = ?", (user_id,)))
+        stmts.append(("DELETE FROM sessions WHERE user_id = ? OR pending_user_id = ?", (user_id, user_id)))
         stmts.append(("DELETE FROM email_verifications WHERE user_id = ?", (user_id,)))
         stmts.append(("DELETE FROM users WHERE id = ?", (user_id,)))
         cursors = _execute_batch(conn, stmts)
@@ -2331,4 +2388,6 @@ def superadmin_activity_dashboard(
             "recent_pagination": recent_pagination,
             "audit_log": list_admin_audit(30, db_path=db_path),
             "pending_invites": list_pending_invites(db_path=db_path),
+            "pending_users": list_pending_users(db_path=db_path),
+            "approval_required": get_approval_required(db_path),
         }
