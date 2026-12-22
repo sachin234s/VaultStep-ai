@@ -107,3 +107,32 @@ class TestIdleAndIsolation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SessionActivityTests(unittest.TestCase):
+    def test_any_request_keeps_a_signed_in_session_alive_and_a_real_gap_ends_it(self):
+        import tempfile
+        from datetime import datetime, timedelta, timezone
+        from pathlib import Path
+        from app.db import init_db, ensure_session, get_connection, resolve_owner_key, attach_user_to_session
+        from tests._helpers import seed_user
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.db"
+            init_db(db)
+            u = seed_user(db, "alice")
+            uid = u["id"] if isinstance(u, dict) else u
+            ensure_session("sidA", db)
+            new = attach_user_to_session("sidA", uid, db)
+            sid = new if isinstance(new, str) else (new or {}).get("session_id", "sidA")
+            def set_seen(minutes_ago):
+                ts = (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat()
+                with get_connection(db) as c:
+                    c.execute("UPDATE sessions SET last_seen_at = ? WHERE session_id = ?", (ts, sid))
+            set_seen(10)
+            ensure_session(sid, db)  # e.g. a planner page request, 10 minutes after the last one
+            set_seen(0)  # no-op marker: activity just now
+            ensure_session(sid, db)
+            self.assertIsNotNone(resolve_owner_key(sid, db)[1])
+            set_seen(40)
+            ensure_session(sid, db)
+            self.assertIsNone(resolve_owner_key(sid, db)[1])

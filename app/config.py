@@ -28,6 +28,18 @@ def _load_or_create_secret() -> bytes:
     env_secret = os.environ.get("VAULTSTEP_SESSION_SECRET")
     if env_secret:
         return env_secret.encode("utf-8")
+    # Serverless instances do not share a disk, so a generated file secret differs per instance and
+    # signs users out whenever a request lands on another instance. Derive one stable key from
+    # secrets that every instance already shares (never logged, never stored).
+    shared = [
+        os.environ.get(k, "").strip()
+        for k in ("VAULTSTEP_TURSO_TOKEN", "VAULTSTEP_GOOGLE_CLIENT_SECRET")
+    ]
+    shared = [v for v in shared if v]
+    if IS_VERCEL and shared:
+        import hashlib
+        import hmac as _hmac
+        return _hmac.new(b"vaultstep-session-key-v1", "\x00".join(shared).encode("utf-8"), hashlib.sha256).hexdigest().encode("ascii")
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     secret_file = DATA_DIR / ".session_secret"
     if secret_file.exists():

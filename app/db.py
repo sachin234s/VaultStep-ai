@@ -461,6 +461,21 @@ def _owner_key_in_conn(conn: sqlite3.Connection, session_id: str) -> str:
     return f"sess:{session_id}"
 
 
+def _refresh_session_activity(conn, row, now: str) -> None:
+    """Any request from a signed-in browser counts as activity; a real idle gap signs it out."""
+    import os
+    try:
+        last = datetime.fromisoformat(str(row["last_seen_at"] or now).replace("Z", "+00:00"))
+        gap = (datetime.fromisoformat(now.replace("Z", "+00:00")) - last).total_seconds()
+    except ValueError:
+        gap = 0
+    idle_limit = max(60, int(os.environ.get("VAULTSTEP_IDLE_TIMEOUT_SECONDS", "900")))
+    if row["user_id"] and gap > idle_limit:
+        conn.execute("UPDATE sessions SET user_id = NULL, last_seen_at = ? WHERE session_id = ?", (now, row["session_id"]))
+    elif gap >= 60:
+        conn.execute("UPDATE sessions SET last_seen_at = ? WHERE session_id = ?", (now, row["session_id"]))
+
+
 def ensure_session(session_id: str, db_path: Path = DB_PATH) -> dict[str, Any]:
     now = utc_now_iso()
     with get_connection(db_path) as conn:
@@ -492,10 +507,7 @@ def ensure_session(session_id: str, db_path: Path = DB_PATH) -> dict[str, Any]:
                 "last_seen_at": now,
                 "consent_analytics": 0,
             }
-        if str(row["last_seen_at"] or "")[:13] != now[:13]:
-            conn.execute(
-                "UPDATE sessions SET last_seen_at = ? WHERE session_id = ?", (now, session_id)
-            )
+        _refresh_session_activity(conn, row, now)
         return dict(row)
 
 

@@ -38,3 +38,7 @@ Decisions (Dec 2026): replace sign-up/login with Google; sachin234s@gmail.com is
 - `scripts/manage_users.py` is the break-glass CLI: list, approve, reinstate, approval on|off, restore-owner EMAIL (shows target DB host, requires typing YES).
 - DB tables/functions for MFA, passkeys, invites and email verification are intentionally retained (unreachable); purge later as a deliberate migration.
 - Next (step 5): fresh Google re-login for rate publish, UBAC sweep, DPDP copy.
+
+## Fix: unexpected sign-outs
+- Session signing key is now derived from shared Vercel secrets when VAULTSTEP_SESSION_SECRET is unset, so all serverless instances agree. Still recommended: set VAULTSTEP_SESSION_SECRET (long random) on staging and production.
+- Idle timeout is now real inactivity: any request refreshes the session; only a 15 minute gap signs out.
