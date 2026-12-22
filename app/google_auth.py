@@ -91,6 +91,9 @@ def build_auth_url(flow: dict[str, str], fresh: bool = False) -> str:
     }
     if fresh:
         params["max_age"] = "0"
+        # Google only puts auth_time in the ID token when it is asked for explicitly through `claims`
+        # (and "Session age claims" is enabled for the OAuth client in Google Auth Platform settings).
+        params["claims"] = json.dumps({"id_token": {"auth_time": {"essential": True}}}, separators=(",", ":"))
     return AUTH_URL + "?" + urllib.parse.urlencode(params)
 
 

@@ -130,6 +130,16 @@ class GoogleFlowTests(TestPortfolioAndRoles):
         self.assertEqual(q["redirect_uri"], ["https://staging.example.com/auth/google/callback"])
         self.assertEqual(q["code_challenge_method"], ["S256"])
 
+    def test_fresh_re_login_asks_google_for_auth_time(self) -> None:
+        b = Browser(self)
+        b.get("/api/session")
+        _, headers, _ = b.raw_get("/auth/google/start?fresh=1")
+        q = parse_qs(urlparse(headers["Location"]).query)
+        self.assertEqual((q["prompt"][0], q["max_age"][0]), ("login", "0"))
+        self.assertEqual(json.loads(q["claims"][0]), {"id_token": {"auth_time": {"essential": True}}})
+        _, headers, _ = b.raw_get("/auth/google/start")
+        self.assertNotIn("claims", parse_qs(urlparse(headers["Location"]).query))
+
     def test_not_configured_redirects_with_error(self) -> None:
         os.environ["VAULTSTEP_GOOGLE_CLIENT_ID"] = ""
         b = Browser(self)

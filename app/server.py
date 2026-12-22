@@ -312,7 +312,10 @@ class VaultStepHandler(BaseHTTPRequestHandler):
                 _LOG.info("Fresh re-login recorded role=%s", user["role"], extra={"event": "auth.reauth_ok", "status": 302})
                 self._send_redirect("/rates?reauth=ok", new_sid, True)
             else:
-                _LOG.warning("Fresh re-login not confirmed", extra={"event": "auth.reauth_failed", "status": 302})
+                _LOG.warning(
+                    "Fresh re-login not confirmed status=%s auth_time_present=%s", user["status"], "auth_time" in claims,
+                    extra={"event": "auth.reauth_failed", "status": 302},
+                )
                 self._send_redirect("/rates?reauth=failed", new_sid, True)
             return
         self._send_redirect("/account", new_sid, True)
